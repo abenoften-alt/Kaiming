@@ -17,6 +17,7 @@ import type { ChiefSessionApi } from '../../state/useSession';
 import type { TaskDetail, TaskMember } from '../../state/slot';
 import type { TaskMemberRow } from '../../chat/task-labels';
 import type { V6Route } from '../routes';
+import { useBacklog } from '../../project/project-model';
 import { V6TaskLedger } from './TaskLedger';
 
 export interface V6ChatScreenProps {
@@ -30,6 +31,7 @@ export interface V6ChatScreenProps {
   readonly draft: string | null;
   readonly onDraftConsumed: (inserted: boolean) => void;
   readonly onOpenInbox: () => void;
+  readonly onHandOff: (text: string) => void;
   readonly onOpenWorkspace: () => void;
   readonly onOpenFile: (path: string, taskId?: string) => void;
   readonly onOpenSettings: () => void;
@@ -65,6 +67,7 @@ export function V6ChatScreen({
   draft,
   onDraftConsumed,
   onOpenInbox,
+  onHandOff,
   onOpenWorkspace,
   onOpenFile,
   onOpenSettings,
@@ -82,6 +85,7 @@ export function V6ChatScreen({
   const [earlierLoading, setEarlierLoading] = useState(false);
   const [earlierMore, setEarlierMore] = useState(true);
   const pinned = useRef(true);
+  const backlog = useBacklog(session.rpc, projectId);
 
   const taskDetail: TaskDetail | null = slot.taskDetail;
   const openQuestions = slot.pending.filter((entry) => entry.resolved !== true);
@@ -296,6 +300,18 @@ export function V6ChatScreen({
                     </div>
                   ))}
                 </div>
+                {backlog.data.items.filter((item) => item.state === 'open' && item.ready).length > 0 && (
+                  <div className="v6-empty-list">
+                    <div className="cap">就绪的待办</div>
+                    {backlog.data.items.filter((item) => item.state === 'open' && item.ready).slice(0, 3).map((item) => (
+                      <button type="button" className="v6-empty-row" key={item.id} onClick={() => onHandOff(`实施 ${item.id}`)}>
+                        <span className="mono t11 f3">{item.id}</span>
+                        <span className="sp ell">{item.title}</span>
+                        <span className="t12 f2">预填“实施 {item.id}”</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="t12 f3">主区已被当前 Task 占用；这个会话如果开始写代码，会自动在新的 Worktree 里进行。</div>
               </div>
             ) : (

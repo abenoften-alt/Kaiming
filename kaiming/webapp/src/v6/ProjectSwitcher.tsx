@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectRow, ProjectSummary } from '../state/useWorkspace';
+import { DirField, type Browse } from '../app/DirField';
 import { useI18n } from '../i18n/I18nProvider';
 
 export interface V6ProjectSwitcherProps {
@@ -7,6 +8,7 @@ export interface V6ProjectSwitcherProps {
   readonly current: ProjectSummary | null;
   readonly onOpen: (path: string) => Promise<void>;
   readonly onRebind: (projectId: string, path: string) => Promise<void>;
+  readonly browse: Browse;
   readonly onClose: () => void;
   readonly onNotice: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
@@ -15,7 +17,7 @@ function nameOf(row: ProjectRow): string {
   return row.realPath.split('/').filter(Boolean).pop() ?? row.realPath;
 }
 
-export function V6ProjectSwitcher({ projects, current, onOpen, onRebind, onClose, onNotice }: V6ProjectSwitcherProps) {
+export function V6ProjectSwitcher({ projects, current, onOpen, onRebind, browse, onClose, onNotice }: V6ProjectSwitcherProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [path, setPath] = useState('');
@@ -127,21 +129,19 @@ export function V6ProjectSwitcher({ projects, current, onOpen, onRebind, onClose
         </div>
         <div className="hr" />
         <div className="cap">添加项目</div>
-        <div className="row">
-          <input
-            ref={inputRef}
-            className="fld"
-            style={{ flex: 1 }}
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            placeholder="项目目录，例如 /Users/you/work/project"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void open(path);
-              }
-            }}
-          />
+        <div className="row" style={{ alignItems: 'stretch' }}>
+          <div style={{ flex: 1 }}>
+            <DirField
+              inputRef={inputRef}
+              value={path}
+              onChange={setPath}
+              onEnter={() => void open(path)}
+              placeholder="项目目录，例如 /Users/you/work/project"
+              busy={busy}
+              testId="v6-project-path"
+              browse={browse}
+            />
+          </div>
           <button type="button" className="btn pri" disabled={busy || path.trim() === ''} onClick={() => void open(path)}>添加项目</button>
         </div>
         {error !== null && <div className="v6-alert" style={{ margin: 0 }}>{error}</div>}

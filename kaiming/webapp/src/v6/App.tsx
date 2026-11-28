@@ -445,6 +445,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
               notify(t(inserted ? 'project.handoffSent' : 'project.handoffKept'), inserted ? 'info' : 'error');
             }}
             onOpenInbox={() => goV6({ view: 'inbox' })}
+            onHandOff={(text) => setDraft(text)}
             onOpenWorkspace={() => goV6({ view: 'workspace' })}
             onOpenFile={(path, taskId) => goV6({ view: 'files', filePath: path, taskId })}
             onOpenSettings={() => goV6({ view: 'settings', settingsTab: 'models' })}
@@ -473,6 +474,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
           current={workspace.project}
           onOpen={openProject}
           onRebind={workspace.rebindProject}
+          browse={(path) => rpc.call('fs.browse', path === undefined ? {} : { path })}
           onClose={() => setSwitcherOpen(false)}
           onNotice={notify}
         />
