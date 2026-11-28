@@ -3,6 +3,7 @@
  * requirements, project files and recovery inspection. Nothing here calls a model, writes project
  * files, or accepts a caller-chosen path outside a project.
  */
+import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
@@ -50,6 +51,8 @@ export interface ReadMethodsOptions {
   readonly blockedOf?: (sessionId: string) => { code: string; detail: string } | null;
   /** Live service sandbox status; independent of any input's recorded history. */
   readonly sandbox?: () => SandboxStatus;
+  /** Global specialist concurrency cap; 0 means the cap is disabled. */
+  readonly maxConcurrentSpecialists?: number;
 }
 
 export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptions): void {
@@ -120,6 +123,10 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
             sessionCount: row.sessionCount,
             taskCount: row.taskCount,
             lastActivityAt: row.lastActivityAt,
+            runningSessions: row.runningSessions,
+            pendingDecisions: row.pendingDecisions,
+            worktreeCount: row.worktreeCount,
+            residualCount: row.residualCount,
             updatedAt: row.updatedAt,
           };
         }),
@@ -129,6 +136,26 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
             : null,
       };
     },
+  });
+
+  router.register('runtime.status', {
+    // Global runtime facts the shell shows once, not per session: specialist capacity and the
+    // live sandbox probe. Read-only; no model call and no state transition.
+    write: false,
+    run: (): unknown => ({
+      specialists: {
+        used: store.countProcessingSpecialists(),
+        max: options.maxConcurrentSpecialists ?? 0,
+      },
+      sandbox: options.sandbox?.() ?? null,
+    }),
+  });
+
+  router.register('project.worktrees', {
+    // Read-only Git facts for the workspace page. This runs on demand: the page opens or the user
+    // refreshes, never on a polling loop. Every command is a fixed, non-shell invocation.
+    write: false,
+    run: (params): unknown => worktreesOf(store, requireProject(store, params)),
   });
 
   router.register('fs.browse', {
@@ -310,6 +337,19 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
           activity: activityOfCounts(row.processing, row.queued, row.stopping),
           lastActivityAt: row.lastActivityAt,
           currentTaskId: row.currentTaskId,
+          task: row.currentTaskId === null ? null : (() => {
+            const task = store.getTask(row.currentTaskId);
+            return task === undefined
+              ? null
+              : {
+                  taskId: task.id,
+                  goal: task.goal,
+                  phase: task.phase,
+                  status: task.status,
+                  workspaceState: task.workspaceState,
+                  branchName: task.branchName,
+                };
+          })(),
           queuedInputs: row.queued,
         }))
         // Newest activity first; a session with no input yet is the newest and sorts first, which
@@ -365,6 +405,9 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
           inputId: interaction.inputId,
           taskId: interaction.taskId,
           sourceSessionId: interaction.sessionId,
+          chiefSessionId: interaction.taskId === null
+            ? interaction.sessionId
+            : (store.getTask(interaction.taskId)?.chiefSessionId ?? interaction.sessionId),
           revision: interaction.revision,
           createdAt: interaction.createdAt,
         })),
@@ -1018,6 +1061,143 @@ function titleOf(payload: string | null): string | null {
     out += point;
   }
   return `${out}…`;
+}
+
+/**
+ * Git is read with fixed arguments, never a shell string. A project that is not a Git repository
+ * still gets a useful answer: `git: false` and the Task rows it already knows about.
+ */
+function gitRead(cwd: string, args: readonly string[]): string | null {
+  try {
+    return execFileSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4_000,
+      maxBuffer: 2 * 1024 * 1024,
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function gitCount(cwd: string, range: string): number | null {
+  const value = gitRead(cwd, ['rev-list', '--count', range]);
+  return value === null || !/^\d+$/.test(value) ? null : Number(value);
+}
+
+function dirtyFilesOf(cwd: string): number | null {
+  const value = gitRead(cwd, ['status', '--porcelain']);
+  if (value === null) return null;
+  return value === '' ? 0 : value.split('\n').length;
+}
+
+function changedPathsOf(cwd: string, base: string | null, branch: string): readonly string[] {
+  if (base === null) return [];
+  const value = gitRead(cwd, ['diff', '--name-only', `${base}..${branch}`]);
+  return value === null || value === '' ? [] : value.split('\n').filter((path) => path !== '');
+}
+
+function worktreesOf(
+  store: Store,
+  project: { readonly id: string; readonly realPath: string },
+): unknown {
+  const tasks = store.listTasks(project.id);
+  const mainBranch = gitRead(project.realPath, ['symbolic-ref', '--short', 'HEAD']);
+  const mainDirty = dirtyFilesOf(project.realPath);
+  const mainStatus = gitRead(project.realPath, ['status', '--porcelain']);
+  const mainPaths =
+    mainStatus === null || mainStatus === ''
+      ? []
+      : mainStatus
+          .split('\n')
+          .map((line) => line.slice(3).trim())
+          .filter((path) => path !== '');
+  const usage = (task: TaskRow) => ({
+    taskId: task.id,
+    goal: task.goal,
+    status: task.status,
+    phase: task.phase,
+    revision: task.revision,
+    branchName: task.branchName,
+    workspaceState: task.workspaceState,
+    sessionIds: [task.chiefSessionId, ...store.listTaskSessions(task.id).map((member) => member.sessionId)],
+  });
+  const mainTasks = tasks
+    .filter((task) => OPEN_TASK_STATUSES.includes(task.status) && (task.workspaceState === 'legacy' || task.workspaceState === 'in_place'))
+    .map(usage);
+  const active = tasks.filter((task) => task.workspaceState === 'active' && task.workspacePath !== null);
+  const worktrees = active.map((task) => {
+    const path = task.workspacePath ?? '';
+    const branch = task.branchName;
+    const exists = path !== '' && existsSync(path);
+    const ahead = branch === null ? null : gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`);
+    const behind = branch === null ? null : gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`);
+    const dirty = exists ? dirtyFilesOf(path) : null;
+    const changedPaths = branch === null ? [] : changedPathsOf(project.realPath, task.baseCommit, branch);
+    return {
+      ...usage(task),
+      path,
+      exists,
+      ahead,
+      behind,
+      dirtyFiles: dirty,
+      changedPaths,
+      expected:
+        behind !== null && behind > 0
+          ? 'rebase'
+          : dirty !== null && dirty > 0
+            ? 'keep_branch'
+            : 'fast_forward',
+      removable: task.status === 'completed' || task.status === 'cancelled',
+    };
+  });
+  const residual = tasks
+    .filter(
+      (task) =>
+        (task.status === 'completed' || task.status === 'cancelled') &&
+        task.branchName !== null &&
+        (task.workspaceState === 'branch_kept' || task.workspaceState === 'removed') &&
+        gitRead(project.realPath, ['rev-parse', '--verify', task.branchName]) !== null,
+    )
+    .map((task) => {
+      const branch = task.branchName ?? '';
+      return {
+        ...usage(task),
+        path: task.workspacePath,
+        exists: task.workspacePath !== null && existsSync(task.workspacePath),
+        ahead: gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`),
+        behind: gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`),
+        dirtyFiles: 0,
+        changedPaths: changedPathsOf(project.realPath, task.baseCommit, branch),
+        expected: 'manual_merge',
+        removable: true,
+      };
+    });
+  const paths = new Map<string, string[]>();
+  for (const row of [...worktrees, ...residual]) {
+    for (const path of row.changedPaths) {
+      paths.set(path, [...(paths.get(path) ?? []), row.taskId]);
+    }
+  }
+  return {
+    projectId: project.id,
+    git: mainBranch !== null,
+    main: {
+      path: project.realPath,
+      branch: mainBranch,
+      dirtyFiles: mainDirty,
+      changedPaths: mainPaths,
+      tasks: mainTasks,
+    },
+    worktrees,
+    residual,
+    overlaps: [...paths.entries()]
+      .filter(([, taskIds]) => new Set(taskIds).size > 1)
+      .map(([path, taskIds]) => ({ path, taskIds: [...new Set(taskIds)] })),
+    worktreeCount: worktrees.length,
+    residualCount: residual.length,
+    reclaimedCount: tasks.filter((task) => task.workspaceState === 'removed').length,
+  };
 }
 
 

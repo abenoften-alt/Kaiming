@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置 · 外观</title>
+</head>
+<body style="margin:0;background:#e9ebee">
+<!-- 开明工作台 · 第六版设计原型：设置 · 外观。静态示意，数据为假数据。说明见 HANDOFF.md -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.km{--bg:#F5F6F7;--sf:#FFFFFF;--in:#ECEEF1;--ln:#E0E3E8;--ln2:#C6CBD3;--fg:#15181C;--f2:#49525E;--f3:#5F6978;--ink:#15181C;--inkfg:#FFFFFF;--sel:#E8EBEF;
+--run:#1F5FD1;--runbg:#EAF1FD;--dec:#A04E08;--decbg:#FBF0E1;--ok:#17794A;--okbg:#E6F4EC;--bad:#BF352E;--badbg:#FBEAE9;--unk:#6D45B8;--unkbg:#F0EAFA;
+font-family:Inter,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;font-size:14px;line-height:1.6;color:var(--fg);background:var(--bg);box-sizing:border-box;-webkit-font-smoothing:antialiased;overflow:hidden}
+.km.dark{--bg:#0E1013;--sf:#14171B;--in:#1B1F24;--ln:#252A31;--ln2:#39404A;--fg:#E4E7EB;--f2:#A9B1BC;--f3:#8A93A1;--ink:#E4E7EB;--inkfg:#0E1013;--sel:#1F242B;
+--run:#74B3FF;--runbg:#132338;--dec:#F0B656;--decbg:#2E2413;--ok:#63CF8D;--okbg:#12281B;--bad:#FF8279;--badbg:#321715;--unk:#B9A0FF;--unkbg:#211A36}
+.km *{box-sizing:border-box}
+.km p,.km h1,.km h2,.km h3,.km ul,.km ol{margin:0}
+.km button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;font-size:12.5px;letter-spacing:0}
+.row{display:flex;align-items:center;gap:8px}
+.col{display:flex;flex-direction:column}
+.sp{flex:1;min-width:0}
+.f2{color:var(--f2)}.f3{color:var(--f3)}
+.t11{font-size:11px}.t12{font-size:12px}.t13{font-size:13px}.t16{font-size:16px}.t20{font-size:20px;line-height:1.35}.t28{font-size:28px;line-height:1.25}
+.b5{font-weight:500}.b6{font-weight:600}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cap{font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--f3);text-transform:uppercase}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:8px}
+.hr{height:1px;background:var(--ln);flex:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--ln2);background:var(--sf);font-size:13px;font-weight:500;white-space:nowrap}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:var(--inkfg)}
+.btn.gh{border-color:transparent;background:transparent;color:var(--f2)}
+.btn.sm{height:26px;padding:0 8px;font-size:12px}
+.btn.ic{width:32px;padding:0}
+.btn.ic.sm{width:26px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:5px;border:1px solid var(--ln);background:var(--sf);font-size:12px;color:var(--f2);white-space:nowrap}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:4px;border:1px solid var(--ln2);background:var(--sf);font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:var(--f2)}
+.st{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px 0 6px;border-radius:11px;font-size:12px;font-weight:500;white-space:nowrap}
+.st.run{color:var(--run);background:var(--runbg)}.st.dec{color:var(--dec);background:var(--decbg)}.st.ok{color:var(--ok);background:var(--okbg)}
+.st.bad{color:var(--bad);background:var(--badbg)}.st.unk{color:var(--unk);background:var(--unkbg)}.st.idle{color:var(--f2);background:var(--in)}
+.c-run{color:var(--run)}.c-dec{color:var(--dec)}.c-ok{color:var(--ok)}.c-bad{color:var(--bad)}.c-unk{color:var(--unk)}
+.g{flex:none;display:block}
+.rail{width:248px;flex:none;background:var(--bg);border-right:1px solid var(--ln);display:flex;flex-direction:column;padding:12px 8px 8px;gap:2px}
+.ri{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:6px;font-size:13.5px;color:var(--f2);border:0;background:transparent;width:100%;text-align:left;text-decoration:none}
+.ri.on{background:var(--sel);color:var(--fg);font-weight:600}
+.ss{display:flex;align-items:flex-start;gap:9px;padding:7px 10px;border-radius:6px;text-decoration:none}
+.ss.on{background:var(--sf);box-shadow:0 0 0 1px var(--ln)}
+.hd{height:52px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--ln);background:var(--sf)}
+.u{align-self:flex-end;max-width:86%;background:var(--in);border-radius:10px 10px 2px 10px;padding:9px 14px}
+.tl{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--ln);border-radius:6px;background:var(--sf);font-size:13px}
+.code{font-family:"JetBrains Mono",Menlo,monospace;font-size:12.5px;background:var(--in);padding:1px 5px;border-radius:4px}
+.pre{font-family:"JetBrains Mono",Menlo,monospace;font-size:12.5px;line-height:1.65;background:var(--in);border-radius:6px;padding:10px 12px;white-space:pre;overflow:hidden}
+.caret{display:inline-block;width:7px;height:15px;background:var(--fg);vertical-align:-2px;margin-left:2px}
+.comp{border:1px solid var(--ln2);border-radius:10px;background:var(--sf);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.tab{height:36px;padding:0 2px;border:0;background:transparent;font-size:13px;color:var(--f2);border-bottom:2px solid transparent}
+.tab.on{color:var(--fg);font-weight:600;border-bottom-color:var(--ink)}
+.ph{display:flex;gap:10px;position:relative;padding-bottom:14px}
+.ph .ln{position:absolute;left:6.5px;top:18px;bottom:0;width:1px;background:var(--ln2)}
+.ph .ln.dash{background:none;border-left:1px dashed var(--ln2)}
+.ph .ln.run{background:var(--run)}
+.fld{height:34px;border:1px solid var(--ln2);border-radius:6px;background:var(--sf);padding:0 10px;display:flex;align-items:center;gap:8px;font-size:13px}
+.opt{display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--sf);width:100%;text-align:left;min-height:44px}
+.opt.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.th{font-size:11px;font-weight:600;letter-spacing:.05em;color:var(--f3);text-transform:uppercase;padding:8px 12px;text-align:left;border-bottom:1px solid var(--ln)}
+.td{padding:9px 12px;border-bottom:1px solid var(--ln);font-size:13px;vertical-align:middle}
+.tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:600;background:var(--in);color:var(--f2);white-space:nowrap}
+.tag.new{background:var(--runbg);color:var(--run)}
+.tbar{height:60px;flex:none;border-top:1px solid var(--ln);background:var(--sf);display:flex}
+.tbi{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;color:var(--f3);text-decoration:none;min-height:48px}
+.tbi.on{color:var(--fg);font-weight:600}
+</style>
+<div class="km" style="width: 1440px; height: 900px; display: flex">
+<div class="col" style="width:100%;height:100%;min-width:0;position:relative"><header class="row" style="height:48px;flex:none;padding:0 16px;gap:4px;background:var(--sf);border-bottom:1px solid var(--ln)"><span class="row" style="gap:8px;padding-right:14px;color:var(--fg)"><span style="width:24px;height:24px;border-radius:6px;background:var(--ink);color:var(--inkfg);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px">开</span><span class="b6">开明</span></span><span class="t12 f3" style="padding-right:6px">运行中</span><a href="01-chat.html" class="row" style="height:32px;padding:0 12px;gap:8px;border-radius:6px;text-decoration:none;background:var(--sel);color:var(--fg)"><svg class="g" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" style="fill:none;stroke:var(--run);stroke-width:2"></circle><circle cx="8" cy="8" r="2.6" style="fill:var(--run)"></circle></svg><span class="t13 b6">aigrouptool</span><span class="t12" style="opacity:.7">2 在跑</span></a><a href="01-chat.html" class="row" style="height:32px;padding:0 12px;gap:8px;border-radius:6px;text-decoration:none;color:var(--f2)"><svg class="g" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7 7-7 7-7-7z" style="fill:var(--dec)"></path><path d="M8 4.6v4.2" style="stroke:var(--sf);stroke-width:1.8;stroke-linecap:round"></path><circle cx="8" cy="11.2" r="1" style="fill:var(--sf)"></circle></svg><span class="t13 ">dex-bsc</span><span class="t12" style="opacity:.7">等你</span></a><a href="01-chat.html" class="row" style="height:32px;padding:0 12px;gap:8px;border-radius:6px;text-decoration:none;color:var(--f2)"><svg class="g" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" style="fill:none;stroke:var(--run);stroke-width:2"></circle><circle cx="8" cy="8" r="2.6" style="fill:var(--run)"></circle></svg><span class="t13 ">suangua</span><span class="t12" style="opacity:.7">1 在跑</span></a><a href="12-project-switcher.html" class="row" style="height:32px;padding:0 10px;gap:6px;border-radius:6px;text-decoration:none;color:var(--f2);font-size:13px;">其他 4 个项目<svg class="g" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round"><path d="M3.5 6L8 10.5 12.5 6"></path></svg></a><span class="sp"></span><span class="row t12 f2" style="gap:6px;padding:0 12px">专业<span style="display:flex;gap:2px"><i style="display:block;width:7px;height:12px;border-radius:2px;background:var(--run)"></i><i style="display:block;width:7px;height:12px;border-radius:2px;background:var(--run)"></i><i style="display:block;width:7px;height:12px;border-radius:2px;background:var(--run)"></i><i style="display:block;width:7px;height:12px;border-radius:2px;background:var(--ln2)"></i></span><span style="font-family:JetBrains Mono,Menlo,monospace;font-size:12px">3/4</span></span><span class="row t12 f2" style="gap:6px;padding-right:6px"><svg class="g" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" style="fill:var(--ok)"></circle><path d="M4.8 8.3l2.2 2.1 4.2-4.6" style="fill:none;stroke:var(--sf);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"></path></svg>沙箱 auto</span><a href="15-settings-models.html" class="btn gh ic sm" aria-label="设置"><svg class="g" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round"><circle cx="8" cy="8" r="2"></circle><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M3.8 12.2l1.1-1.1M11.1 4.9l1.1-1.1"></path></svg></a></header><div class="row sp" style="align-items:stretch;overflow:hidden"><nav class="rail" style="width:264px" aria-label="设置"><div class="col" style="padding:4px 10px 12px;gap:2px"><span class="b6" style="font-size:15px">设置</span><span class="t12 f2">当前项目：aigrouptool</span></div><a class="ri" href="13-settings-providers.html">Providers</a><a class="ri" href="15-settings-models.html">模型</a><a class="ri" href="16-settings-usage.html">用量</a><a class="ri on" href="17-settings-appearance.html">外观</a><div class="sp"></div><div class="col t12 f2" style="gap:4px;padding:10px;border-top:1px solid var(--ln)"><span class="b6" style="color:var(--fg)">启动时设定，界面只读</span><span>沙箱：auto</span><span style="font-family:JetBrains Mono,Menlo,monospace;font-size:12px;font-size:11px;word-break:break-all;color:var(--f3)">KAIMING_SANDBOX</span><span>专业名额：4</span><span style="font-family:JetBrains Mono,Menlo,monospace;font-size:12px;font-size:11px;word-break:break-all;color:var(--f3)">KAIMING_MAX_CONCURRENT_SPECIALISTS</span><span class="f3">修改后重启工作台生效；当前状态见顶栏。</span></div><a href="01-chat.html" class="ri f2"><svg class="g" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round"><path d="M10 3.5L5.5 8l4.5 4.5"></path></svg>回到项目</a></nav><main class="col sp" style="padding:24px 32px;gap:16px;overflow:hidden;background:var(--bg)"><div class="row" style="align-items:flex-start"><div class="col sp" style="gap:4px"><span class="t20 b6">外观</span><span class="t13 f2">主题、界面语言与密度。只保存在这台浏览器。</span></div></div><div class="col" style="gap:12px;max-width:640px"><div class="col card" style="padding:16px 18px;gap:10px"><span class="b6">主题</span><span class="row" style="border:1px solid var(--ln2);border-radius:6px;overflow:hidden"><button class="btn sm gh" style="border:0;border-radius:0;" aria-pressed="false">深色</button><button class="btn sm" style="border:0;border-radius:0;background:var(--sel);font-weight:600" aria-pressed="true">浅色</button><button class="btn sm gh" style="border:0;border-radius:0;" aria-pressed="false">跟随系统</button></span></div><div class="col card" style="padding:16px 18px;gap:10px"><span class="b6">语言</span><span class="row" style="border:1px solid var(--ln2);border-radius:6px;overflow:hidden"><button class="btn sm" style="border:0;border-radius:0;background:var(--sel);font-weight:600" aria-pressed="true">中文</button><button class="btn sm gh" style="border:0;border-radius:0;" aria-pressed="false">English</button></span><span class="t12 f2">切换不刷新页面</span></div><div class="col card" style="padding:16px 18px;gap:10px"><span class="b6">密度</span><span class="row" style="border:1px solid var(--ln2);border-radius:6px;overflow:hidden"><button class="btn sm" style="border:0;border-radius:0;background:var(--sel);font-weight:600" aria-pressed="true">舒适</button><button class="btn sm gh" style="border:0;border-radius:0;" aria-pressed="false">紧凑</button></span><span class="t12 f2">紧凑模式整体缩小一档间距</span></div></div></main></div></div>
+</div>
+</body>
+</html>

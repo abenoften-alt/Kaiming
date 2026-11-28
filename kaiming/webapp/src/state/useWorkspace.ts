@@ -37,6 +37,11 @@ export interface ProjectRow {
   readonly taskCount: number;
   readonly lastActivityAt: string | null;
   readonly updatedAt: string;
+  /** Cross-project counts the v6 shell reads from one aggregate query. */
+  readonly runningSessions?: number;
+  readonly pendingDecisions?: number;
+  readonly worktreeCount?: number;
+  readonly residualCount?: number;
 }
 
 /**
@@ -56,6 +61,14 @@ export interface SessionRow {
   readonly activity: SessionActivity;
   readonly updatedAt: string | null;
   readonly currentTaskId: string | null;
+  readonly task?: {
+    readonly taskId: string;
+    readonly goal: string;
+    readonly phase: string;
+    readonly status: string;
+    readonly workspaceState: string;
+    readonly branchName: string | null;
+  } | null;
   readonly queuedInputs: number;
 }
 
@@ -128,6 +141,7 @@ export function useWorkspace(rpc: RpcClient): WorkspaceApi {
           activity: row.activity,
           updatedAt: row.lastActivityAt ?? null,
           currentTaskId: row.currentTaskId,
+          task: row.task ?? null,
           queuedInputs: row.queuedInputs,
         })),
         nextCursor: read.nextCursor,

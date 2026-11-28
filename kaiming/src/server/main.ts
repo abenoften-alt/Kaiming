@@ -216,6 +216,7 @@ export async function startWorkbench(options: StartOptions): Promise<{
     blockedOf,
     attachmentDir: server.agentDir,
     sandbox: () => sandbox.status,
+    maxConcurrentSpecialists: Number(process.env['KAIMING_MAX_CONCURRENT_SPECIALISTS'] ?? 4),
   });
 
   // Live events (M4): the runner publishes what Pi reports, the write surface publishes invalidations.

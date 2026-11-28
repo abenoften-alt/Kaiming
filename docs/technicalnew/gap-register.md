@@ -501,3 +501,8 @@
 | **N1 / N2 / N3** | 补齐 `web_search`/`web_fetch`/`browser` 外部工具、自定义 provider 图片 `input` 声明与前端图片上传/渲染 | **已关闭（2026-10-22）** — `npm run check:tools` 4/4 |
 | **D1～D10(初版) / S1～S4 / C1～C4 / U1～U10** | 模型项目级覆盖、抽屉焦点陷阱、后台暂停轮询、`project.list`/`session.list`、Task 变更推送、阻断横幅快照、全屏文件与报告查看画布（`FileViewer`）、历史反向翻页等 26 项基础缺口 | **已关闭（2026-10-22 ～ 2026-10-26）** — 见 [UI 设计契约](ui-design.md) |
 | **D11～D16** | Provider 协议必选、显示名与编辑弹框、主管会话自定义改名（`session.rename`）、项目内按角色配置模型与 `config.clear`、Task 成员行内联与刷新可见 | **已关闭（2026-10-23 ～ 2026-10-24）** — 见 [验证记录](validation.md#2026-10-23-provider-命名协议与会话命名) |
+
+
+### V6 双壳（2026-11-28）
+- `/v6` 已独立挂载第六版浅色页面；经典 `/` 保留。只读聚合与 `project.worktrees` 已接入。
+- 未关闭：真实 Git worktree 的 ahead/behind fixture、v6 外观深色（当前固定浅色）、onboarding 模型表单的完整内联保存、4 条 classic browser 用例的独立复现。

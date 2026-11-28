@@ -860,6 +860,52 @@ describe('read-only query surface', () => {
     expect(errorCode(bad.body)).toBe('INVALID_ARGUMENT');
   });
 
+  it('exposes the v6 aggregate counts and runtime status read-only', async () => {
+    const h = await harness();
+    const listed = await h.call('project.list', {});
+    const projects = resultOf<{
+      projects: Array<{
+        projectId: string;
+        runningSessions: number;
+        pendingDecisions: number;
+        worktreeCount: number;
+        residualCount: number;
+      }>;
+    }>(listed.body).projects;
+    expect(projects.find((entry) => entry.projectId === h.projectId)).toMatchObject({
+      runningSessions: 0,
+      pendingDecisions: 0,
+      worktreeCount: 0,
+      residualCount: 0,
+    });
+
+    const runtime = await h.call('runtime.status', {});
+    expect(runtime.status).toBe(200);
+    const status = resultOf<{ specialists: { used: number; max: number }; sandbox: unknown }>(runtime.body);
+    expect(status.specialists.used).toBe(0);
+    expect(status.specialists.max).toBeGreaterThanOrEqual(0);
+    expect(status).toHaveProperty('sandbox');
+  });
+
+  it('returns a read-only worktree view for a project that is not a Git repository', async () => {
+    const h = await harness();
+    const read = await h.call('project.worktrees', { projectId: h.projectId });
+    expect(read.status).toBe(200);
+    const view = resultOf<{
+      git: boolean;
+      main: { path: string; branch: string | null; dirtyFiles: number | null; tasks: unknown[] };
+      worktrees: unknown[];
+      residual: unknown[];
+      overlaps: unknown[];
+    }>(read.body);
+    expect(view.git).toBe(false);
+    expect(view.main.path).toBe(realpathSync(h.projectRoot));
+    expect(view.main.branch).toBeNull();
+    expect(view.worktrees).toEqual([]);
+    expect(view.residual).toEqual([]);
+    expect(view.overlaps).toEqual([]);
+  });
+
   it('walks the history backwards from the oldest message a reader already has', async () => {
     const h = await harness();
     // Four messages on disk: a tail of two can be extended back one page at a time.

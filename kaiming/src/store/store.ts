@@ -2287,19 +2287,43 @@ export class Store {
     sessionCount: number;
     taskCount: number;
     lastActivityAt: string | null;
+    runningSessions: number;
+    pendingDecisions: number;
+    worktreeCount: number;
+    residualCount: number;
   }> {
     const rows = this.stmt(`SELECT p.*,
             (SELECT COUNT(*) FROM sessions s WHERE s.projectId = p.id) AS sessionCount,
             (SELECT COUNT(*) FROM tasks t WHERE t.projectId = p.id) AS taskCount,
-            (SELECT MAX(i.updatedAt) FROM session_inputs i WHERE i.projectId = p.id) AS lastActivityAt
+            (SELECT MAX(i.updatedAt) FROM session_inputs i WHERE i.projectId = p.id) AS lastActivityAt,
+            (SELECT COUNT(DISTINCT i.sessionId) FROM session_inputs i
+              WHERE i.projectId = p.id AND i.status = 'processing') AS runningSessions,
+            (SELECT COUNT(*) FROM interactions x
+              WHERE x.projectId = p.id AND x.state = 'pending') AS pendingDecisions,
+            (SELECT COUNT(*) FROM tasks t
+              WHERE t.projectId = p.id AND t.workspaceState = 'active') AS worktreeCount,
+            (SELECT COUNT(*) FROM tasks t
+              WHERE t.projectId = p.id AND t.workspaceState = 'branch_kept') AS residualCount
        FROM projects p
       ORDER BY p.updatedAt DESC, p.id`,)
-      .all() as unknown as Array<Record<string, unknown> & { sessionCount: number; taskCount: number; lastActivityAt: string | null }>;
+      .all() as unknown as Array<Record<string, unknown> & {
+        sessionCount: number;
+        taskCount: number;
+        lastActivityAt: string | null;
+        runningSessions: number;
+        pendingDecisions: number;
+        worktreeCount: number;
+        residualCount: number;
+      }>;
     return rows.map((row) => ({
       ...toProjectRow(row),
       sessionCount: row.sessionCount ?? 0,
       taskCount: row.taskCount ?? 0,
       lastActivityAt: row.lastActivityAt ?? null,
+      runningSessions: row.runningSessions ?? 0,
+      pendingDecisions: row.pendingDecisions ?? 0,
+      worktreeCount: row.worktreeCount ?? 0,
+      residualCount: row.residualCount ?? 0,
     }));
   }
 

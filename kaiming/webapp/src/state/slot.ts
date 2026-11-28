@@ -70,6 +70,7 @@ export interface TaskSummaryView {
   flowVersion?: number;
   reworkCount?: number;
   revision: number;
+  chiefSessionId?: string;
   goal: string;
   scope: string;
   nextStep: string | null;
@@ -77,6 +78,7 @@ export interface TaskSummaryView {
   createdAt?: string;
   updatedAt?: string;
   requiresTest?: boolean;
+  verificationProfile?: string | null;
   workspaceState?: string;
   worktreeRoot?: string | null;
   workspacePath?: string | null;

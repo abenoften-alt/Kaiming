@@ -431,6 +431,9 @@ export interface TaskRowSummary {
   readonly flowVersion?: number;
   readonly reworkCount?: number;
   readonly requiresTest?: boolean;
+  readonly workspaceState?: string;
+  readonly branchName?: string | null;
+  readonly workspacePath?: string | null;
   readonly backlogIds?: readonly string[];
   readonly status: string;
   readonly goal: string;

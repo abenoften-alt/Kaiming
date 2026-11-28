@@ -293,3 +293,11 @@
 - **补充**：Task 创建比较同项目其他活动写 Task 的 Plan「范围」，返回非阻断 overlap 警告；TaskStrip 显示 Worktree/branch_kept，TaskDrawer 提供清理按钮。服务端 75/786，webapp 146/146。
 
 - **补充**：FileViewer 透传 taskId，项目文件列表/正文按活动 Worktree 读取；服务端 75/786，webapp 146/146。
+
+
+### 2026-11-28 · v6 双壳前端与只读聚合
+
+- **实现**：新增 `webapp/src/v6/`，在 `/v6` 独立挂载浅色工作台；经典 `/` 页面、组件和 CSS 保持。v6 覆盖顶栏项目页签、项目左栏、会话分组、Task 账本、项目待办/任务/模块、等你决定、文件、Git 工作区、设置；文件与工作区复用现有 `taskId`/`task.workspace.remove`。
+- **只读接口**：`project.list` 增加 `runningSessions/pendingDecisions/worktreeCount/residualCount`；`session.list` 增加 `task` 摘要；`interaction.list` 增加 `chiefSessionId`；新增 `runtime.status` 与 `project.worktrees`。Git 命令固定参数、按需读取，不写工作树。
+- **证据**：server 全量 75/788、webapp 21/146、server/webapp typecheck、build 通过；v6 browser 2/2、classic smoke 10/10。全量 browser 复跑 74/78；4 条 classic 用例（Task strip、状态栏模型宽、报告 md-body、project 页 reload）失败，非 v6 用例，仍须独立复现/处置，不能记为全绿。
+- **边界**：v6 固定浅色（外观页给出说明）；“本会话完全信任”未实现；清理仍遵循 merged 删分支、branch_kept 保留分支；worktree 只读 non-Git 分支已测，真实 Git worktree 的 ahead/behind 仍需 fixture。
