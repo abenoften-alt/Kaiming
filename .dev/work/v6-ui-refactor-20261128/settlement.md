@@ -23,5 +23,5 @@ Status: implemented dual-shell; classic UI preserved; full browser suite not gre
 
 - Reproduce the four classic failures independently before declaring the v6 delivery release-ready.
 - Add a real Git fixture for worktree ahead/behind/overlap.
-- Complete the onboarding inline provider form if the review requires it.
+- Onboarding opens the real provider form; project add remains the switcher.
 - v6 remains light-only by user decision; dark is deferred.

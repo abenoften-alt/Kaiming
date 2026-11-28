@@ -30,5 +30,6 @@
 ## Known gaps
 
 - Real Git worktree fixture for ahead/behind/overlap.
-- Full onboarding provider form; current welcome routes to the real provider settings.
+- Onboarding now opens the real provider form; project add remains the switcher.
 - Classic browser failures: Task strip, status-bar model width, report md-body, project page reload.
+- Task table reports are openable in the detail pane; backlog has title/body save and close actions.

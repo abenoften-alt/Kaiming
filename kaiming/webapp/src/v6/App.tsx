@@ -20,6 +20,8 @@ import { V6FilesPage } from './files/FilesPage';
 import { V6WorkspacePage } from './workspace/WorkspacePage';
 import { V6SettingsPage } from './settings/SettingsPage';
 import { V6WelcomePage } from './welcome/WelcomePage';
+import { ProviderForm } from '../settings/ProviderForm';
+import { useCatalog } from '../settings/config-model';
 import { goV6, useV6Route, type V6Route } from './routes';
 import type { SandboxStatusView } from '../api/stream';
 import './v6.css';
@@ -59,6 +61,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
   const [rpc] = useState(() => new RpcClient({}));
   const [auth, setAuth] = useState<'unknown' | 'ready' | 'required'>('unknown');
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [providerFormOpen, setProviderFormOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
@@ -66,6 +69,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
   const [projects, setProjects] = useState<readonly ProjectRow[]>([]);
   const restoredProject = useRef<string | null>(null);
 
+  const catalog = useCatalog(rpc);
   const workspace = useWorkspace(rpc);
   const sessionRef = useMemo<SessionRef | null>(
     () => (workspace.projectId === '' || workspace.sessionId === '' ? null : { projectId: workspace.projectId, sessionId: workspace.sessionId }),
@@ -359,6 +363,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
             projects={projects}
             onAddProject={() => setSwitcherOpen(true)}
             onOpenSettings={() => goV6({ view: 'settings', settingsTab: 'providers' })}
+            onAddProvider={() => setProviderFormOpen(true)}
             onStart={() => goV6({ view: 'chat' })}
           />
         ) : route.view === 'settings' ? (
@@ -449,6 +454,19 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
           />
         )}
       </div>
+      {providerFormOpen && (
+        <ProviderForm
+          rpc={rpc}
+          editing={{ providerId: null, revision: null }}
+          provider={undefined}
+          catalog={catalog.models}
+          onSaved={(message) => {
+            notify(message, 'success');
+            setProviderFormOpen(false);
+          }}
+          onClose={() => setProviderFormOpen(false)}
+        />
+      )}
       {switcherOpen && (
         <V6ProjectSwitcher
           projects={projects}
