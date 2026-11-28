@@ -548,3 +548,8 @@
 .v6 .provider-inline .rl .inp { width: 100%; height: 32px; border: 1px solid var(--ln2); border-radius: 6px; padding: 0 8px; background: var(--sf); color: var(--fg); }
 .v6 .provider-inline .btns { display: flex; gap: 8px; }
 .v6 .v6-welcome-card .provider-dlg { max-height: none; }
+.v6-file-head { flex-wrap: wrap; height: auto; min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
+.v6-file-head .path { flex: 1 1 220px; }
+.v6-ph .member { width: 100%; text-align: left; border-radius: 4px; padding: 2px 4px; margin-left: -4px; }
+.v6-ph .member:not(:disabled):hover { background: var(--in); }
+.v6-ph .member:disabled { cursor: default; }

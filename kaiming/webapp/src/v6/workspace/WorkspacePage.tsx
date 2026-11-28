@@ -16,6 +16,7 @@ interface WorkspaceTask {
   readonly ahead?: number | null;
   readonly behind?: number | null;
   readonly dirtyFiles?: number | null;
+  readonly dirtyPaths?: readonly string[];
   readonly changedPaths?: readonly string[];
   readonly expected?: string;
   readonly removable?: boolean;
@@ -249,7 +250,12 @@ export function V6WorkspacePage({ rpc, projectId, onOpenSession, onOpenFiles, no
               {confirm.status === 'cancelled' ? '这个 Task 已取消，' : '这个 Task 已结束，'}没有会话在用。清理会：
             </div>
             <div className="line" style={{ display: 'flex', gap: 8 }}><b>删除目录</b><span className="mono t12">{confirm.path}</span></div>
-            {(confirm.dirtyFiles ?? 0) > 0 && <div className="line destructive">丢弃其中 {confirm.dirtyFiles} 个未提交文件（不可恢复）</div>}
+            {(confirm.dirtyFiles ?? 0) > 0 && (
+              <div className="destructive" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <b>丢弃其中 {confirm.dirtyFiles} 个未提交文件（不可恢复）</b>
+                {(confirm.dirtyPaths ?? []).map((path) => <span key={path} className="mono t12">{path}</span>)}
+              </div>
+            )}
             <div className="line">保留分支 <span className="mono t12">{confirm.branchName}</span>，以后仍可查看历史报告</div>
             <div className="note">Task 未结束的工作区不能清理；未合入分支不会在这里删除。</div>
             <div className="row" style={{ justifyContent: 'flex-end' }}>

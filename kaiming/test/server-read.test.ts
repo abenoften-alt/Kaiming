@@ -906,6 +906,51 @@ describe('read-only query surface', () => {
     expect(view.overlaps).toEqual([]);
   });
 
+
+  it('predicts branch keeping when the main checkout is dirty', async () => {
+    const h = await harness();
+    const git = (args: string[]): string =>
+      execFileSync('git', ['-C', h.projectRoot, ...args], { encoding: 'utf8' }).trim();
+    git(['init', '-b', 'main']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    git(['add', '.']);
+    git(['commit', '-m', 'base']);
+    const base = git(['rev-parse', 'HEAD']);
+    const worktree = join(h.projectRoot, '..', 't-git-wt');
+    git(['worktree', 'add', '-b', 't-git', worktree, base]);
+    h.store.createSession({ id: 's-git', projectId: h.projectId, roleId: 'chief', cwd: h.projectRoot });
+    h.store.createTask({
+      id: 't-git',
+      projectId: h.projectId,
+      chiefSessionId: 's-git',
+      ownerEpoch: 1,
+      type: 'write',
+      requiresTest: false,
+      goal: 'git task',
+      scope: 's',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: { storage: 'project', path: join(h.projectRoot, '.dev', 'work', 't-git', 'plan.md'), sha256: 'plan' },
+      authorizationRefs: ['input:i-user'],
+      sourceInputId: 'i-user',
+      workspaceState: 'active',
+      workspacePath: worktree,
+      worktreeRoot: worktree,
+      branchName: 't-git',
+      baseCommit: base,
+      baseBranch: 'main',
+    });
+    writeFileSync(join(h.projectRoot, 'dirty.txt'), 'dirty\n');
+    const read = await h.call('project.worktrees', { projectId: h.projectId });
+    const view = resultOf<{ main: { dirtyFiles: number }; worktrees: Array<{ taskId: string; expected: string; dirtyFiles: number; dirtyPaths: string[] }> }>(read.body);
+    expect(view.main.dirtyFiles).toBe(1);
+    const task = view.worktrees.find((row) => row.taskId === 't-git');
+    expect(task?.expected).toBe('keep_branch');
+    expect(task?.dirtyFiles).toBe(0);
+    expect(task?.dirtyPaths).toEqual([]);
+  });
+
   it('walks the history backwards from the oldest message a reader already has', async () => {
     const h = await harness();
     // Four messages on disk: a tail of two can be extended back one page at a time.

@@ -412,6 +412,7 @@ export function V6ChatScreen({
         onPause={() => void control('pause')}
         onResume={() => void control('resume')}
         onCancel={() => void control('cancel')}
+        onFollowMember={(sessionId) => setFollow(sessionId)}
         controlPending={taskAction}
       />
       {follow !== null && followedMember !== undefined && (

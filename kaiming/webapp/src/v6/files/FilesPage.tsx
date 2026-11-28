@@ -59,7 +59,7 @@ export function V6FilesPage({ rpc, projectId, realPath, entries, route, onNaviga
         <span className="sp" />
         <span className="t12 f2">查看</span>
         <button type="button" className={`btn sm${taskId === null ? '' : ' gh'}`} onClick={() => onNavigate({ view: 'files', filePath: path, taskId: null })}>main</button>
-        {(worktrees?.worktrees ?? []).slice(0, 4).map((worktree) => (
+        {(worktrees?.worktrees ?? []).map((worktree) => (
           <button type="button" key={worktree.taskId} className={`btn sm${taskId === worktree.taskId ? '' : ' gh'}`} title={worktree.goal} onClick={() => onNavigate({ view: 'files', filePath: path, taskId: worktree.taskId })}>
             ⎇ {worktree.branchName ?? worktree.taskId}
           </button>

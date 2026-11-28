@@ -316,6 +316,7 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
       const project = requireProject(store, params);
       const limit = clampLimit(readNumber(params, 'limit'));
       const cursor = readString(params, 'cursor');
+      const tasksById = new Map(store.listTasks(project.id).map((task) => [task.id, task]));
       const rows = store
         .listSessionSummaries(project.id)
         // The rail lists the conversations the user holds: a chief session. A Task member is a
@@ -338,7 +339,7 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
           lastActivityAt: row.lastActivityAt,
           currentTaskId: row.currentTaskId,
           task: row.currentTaskId === null ? null : (() => {
-            const task = store.getTask(row.currentTaskId);
+            const task = tasksById.get(row.currentTaskId);
             return task === undefined
               ? null
               : {
@@ -385,6 +386,7 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
       // Without a session the project page asks "what is waiting anywhere in this project": every
       // pending question, each tagged with its task and source session. With a session the answer is
       // the one the conversation view has always received.
+      const tasksById = new Map(store.listTasks(project.id).map((task) => [task.id, task]));
       const rows =
         sessionId === undefined
           ? store.listPendingInteractionsForProject(project.id)
@@ -407,7 +409,7 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
           sourceSessionId: interaction.sessionId,
           chiefSessionId: interaction.taskId === null
             ? interaction.sessionId
-            : (store.getTask(interaction.taskId)?.chiefSessionId ?? interaction.sessionId),
+            : (tasksById.get(interaction.taskId)?.chiefSessionId ?? interaction.sessionId),
           revision: interaction.revision,
           createdAt: interaction.createdAt,
         })),
@@ -1085,10 +1087,19 @@ function gitCount(cwd: string, range: string): number | null {
   return value === null || !/^\d+$/.test(value) ? null : Number(value);
 }
 
-function dirtyFilesOf(cwd: string): number | null {
+function dirtyPathsOf(cwd: string): readonly string[] | null {
   const value = gitRead(cwd, ['status', '--porcelain']);
   if (value === null) return null;
-  return value === '' ? 0 : value.split('\n').length;
+  if (value === '') return [];
+  return value
+    .split('\n')
+    .map((line) => line.slice(3).trim())
+    .filter((path) => path !== '');
+}
+
+function dirtyFilesOf(cwd: string): number | null {
+  const paths = dirtyPathsOf(cwd);
+  return paths === null ? null : paths.length;
 }
 
 function changedPathsOf(cwd: string, base: string | null, branch: string): readonly string[] {
@@ -1102,16 +1113,11 @@ function worktreesOf(
   project: { readonly id: string; readonly realPath: string },
 ): unknown {
   const tasks = store.listTasks(project.id);
-  const mainBranch = gitRead(project.realPath, ['symbolic-ref', '--short', 'HEAD']);
-  const mainDirty = dirtyFilesOf(project.realPath);
-  const mainStatus = gitRead(project.realPath, ['status', '--porcelain']);
-  const mainPaths =
-    mainStatus === null || mainStatus === ''
-      ? []
-      : mainStatus
-          .split('\n')
-          .map((line) => line.slice(3).trim())
-          .filter((path) => path !== '');
+  const git = gitRead(project.realPath, ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const mainBranch = git ? gitRead(project.realPath, ['symbolic-ref', '--short', 'HEAD']) : null;
+  const mainDirtyPaths = git ? dirtyPathsOf(project.realPath) : null;
+  const mainDirty = mainDirtyPaths === null ? null : mainDirtyPaths.length;
+  const mainPaths = mainDirtyPaths ?? [];
   const usage = (task: TaskRow) => ({
     taskId: task.id,
     goal: task.goal,
@@ -1132,7 +1138,8 @@ function worktreesOf(
     const exists = path !== '' && existsSync(path);
     const ahead = branch === null ? null : gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`);
     const behind = branch === null ? null : gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`);
-    const dirty = exists ? dirtyFilesOf(path) : null;
+    const dirtyPaths = exists ? dirtyPathsOf(path) : null;
+    const dirty = dirtyPaths === null ? null : dirtyPaths.length;
     const changedPaths = branch === null ? [] : changedPathsOf(project.realPath, task.baseCommit, branch);
     return {
       ...usage(task),
@@ -1141,13 +1148,18 @@ function worktreesOf(
       ahead,
       behind,
       dirtyFiles: dirty,
+      dirtyPaths: dirtyPaths ?? [],
       changedPaths,
       expected:
         behind !== null && behind > 0
           ? 'rebase'
           : dirty !== null && dirty > 0
             ? 'keep_branch'
-            : 'fast_forward',
+            : mainDirty !== null && mainDirty > 0
+              ? 'keep_branch'
+              : mainBranch === null
+                ? 'keep_branch'
+                : 'fast_forward',
       removable: task.status === 'completed' || task.status === 'cancelled',
     };
   });
@@ -1156,8 +1168,7 @@ function worktreesOf(
       (task) =>
         (task.status === 'completed' || task.status === 'cancelled') &&
         task.branchName !== null &&
-        (task.workspaceState === 'branch_kept' || task.workspaceState === 'removed') &&
-        gitRead(project.realPath, ['rev-parse', '--verify', task.branchName]) !== null,
+        (task.workspaceState === 'branch_kept' || task.workspaceState === 'removed'),
     )
     .map((task) => {
       const branch = task.branchName ?? '';
@@ -1168,6 +1179,7 @@ function worktreesOf(
         ahead: gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`),
         behind: gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`),
         dirtyFiles: 0,
+        dirtyPaths: [],
         changedPaths: changedPathsOf(project.realPath, task.baseCommit, branch),
         expected: 'manual_merge',
         removable: true,
@@ -1181,11 +1193,12 @@ function worktreesOf(
   }
   return {
     projectId: project.id,
-    git: mainBranch !== null,
+    git,
     main: {
       path: project.realPath,
       branch: mainBranch,
       dirtyFiles: mainDirty,
+      dirtyPaths: mainPaths,
       changedPaths: mainPaths,
       tasks: mainTasks,
     },

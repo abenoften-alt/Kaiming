@@ -4,6 +4,9 @@ import type { WorkspaceApi } from '../../state/useWorkspace';
 import type { V6Route } from '../routes';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { TaskDetail } from '../../state/slot';
+import { MarkdownView } from '../../files/MarkdownView';
+import { baseDirOf } from '../../files/paths';
+import { resolveLink } from '../../files/link-target';
 import {
   activeWork,
   boardOf,
@@ -95,7 +98,7 @@ function BoardCard({ item, pending, onSelect }: { item: BacklogItemView; pending
   );
 }
 
-function TaskDetailPane({ detail, rpc, projectId, onOpenSession, onOpenFile }: { detail: TaskDetail; rpc: RpcClient; projectId: string; onOpenSession: (id: string) => void; onOpenFile: (path: string, taskId?: string) => void }) {
+function TaskDetailPane({ detail, rpc, projectId, projectRealPath, onOpenSession, onOpenFile }: { detail: TaskDetail; rpc: RpcClient; projectId: string; projectRealPath: string; onOpenSession: (id: string) => void; onOpenFile: (path: string, taskId?: string) => void }) {
   const [reportId, setReportId] = useState<string | null>(null);
   const [report, setReport] = useState<{ text: string; truncated: boolean; path: string; relativePath: string | null } | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -150,7 +153,14 @@ function TaskDetailPane({ detail, rpc, projectId, onOpenSession, onOpenFile }: {
               <span className="sp" />
               {report.relativePath !== null && <button type="button" className="btn gh sm" onClick={() => onOpenFile(report.relativePath ?? '', detail.task.taskId)}>在文件里打开</button>}
             </div>
-            <pre className="v6-plan-pre">{report.text}</pre>
+            <MarkdownView
+              text={report.text}
+              path={report.relativePath ?? report.path}
+              truncated={report.truncated}
+              resolveLink={(href) => resolveLink(href, projectRealPath, baseDirOf(report.relativePath))}
+              onOpenProjectFile={(path) => onOpenFile(path, detail.task.taskId)}
+              onOutside={() => undefined}
+            />
           </div>
         )}
       </div>
@@ -179,6 +189,7 @@ export function V6ProjectPage({ rpc, workspace, route, onNavigate, onOpenSession
   const [editBody, setEditBody] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [saving, setSaving] = useState(false);
+  const [closeAction, setCloseAction] = useState<{ kind: 'done' | 'dropped' | 'reopen'; note: string } | null>(null);
 
   const projectName = projectNameFrom(project.text, workspace.project?.realPath.split('/').filter(Boolean).pop() ?? '');
   const board = useMemo(() => boardOf(backlog.data.items), [backlog.data.items]);
@@ -329,15 +340,21 @@ export function V6ProjectPage({ rpc, workspace, route, onNavigate, onOpenSession
                 <div className="sec"><div className="cap">标题</div><input className="fld" style={{ width: '100%' }} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} /></div>
                 <div className="sec"><div className="cap">正文 · 可直接编辑</div><textarea className="fld" style={{ height: 120, padding: 10 }} value={editBody} onChange={(event) => setEditBody(event.target.value)} /></div>
                 <div className="sec"><div className="cap">来源</div><div className="t13 f2">{selectedItem.source ?? selectedItem.createdBy ?? '主管记录'} · {selectedItem.updatedAt ? new Date(selectedItem.updatedAt).toLocaleDateString('zh-CN') : ''}</div></div>
-                <div className="sec"><div className="cap">规格</div><div className="t13">{selectedItem.specRefs.length === 0 ? '未引用规格' : selectedItem.specRefs.join(' · ')}</div></div>
+                <div className="sec"><div className="cap">规格</div>{selectedItem.specRefs.length === 0 ? <div className="t13 f3">未引用规格</div> : selectedItem.specRefs.map((ref) => <button type="button" key={ref} className="lnk t13" style={{ display: 'block' }} onClick={() => onOpenFile(ref.split('#')[0] ?? ref)}>{ref}</button>)}</div>
                 <div className="sec"><div className="cap">交付 Task</div>{selectedItem.openTasks.length === 0 ? <div className="t13 f3">还没有 Task</div> : selectedItem.openTasks.map((task) => <button type="button" key={task.taskId} className="v6-report-row" onClick={() => onOpenSession(task.chiefSessionId ?? '')}><span className="mono">{task.taskId}</span><span className="ell">{task.goal}</span></button>)}</div>
                 <div className="sec v6-inbox-actions">
                   <button type="button" className="btn sm" onClick={() => onHandOff(`实施 ${selectedItem.id}`)}>实施</button>
                   <button type="button" className="btn sm" onClick={() => onHandOff(`讨论 ${selectedItem.id}：`)}>讨论</button>
                   <span className="sp" />
-                  <button type="button" className="btn gh sm" onClick={() => { setSaving(true); void backlog.update(selectedItem.id, selectedItem.digest, { title: editTitle.trim() === '' ? undefined : editTitle.trim(), body: editBody }).then(() => notify('待办已保存', 'success')).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error')).finally(() => setSaving(false)); }} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
-                  <button type="button" className="btn gh sm" onClick={() => { void backlog.close(selectedItem.id, 'done', '').then(() => { notify('待办已完成', 'success'); onNavigate({ view: 'project', tab: 'board', selected: null }); }).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error')); }}>完成…</button>
-                  <button type="button" className="btn gh sm" onClick={() => { void backlog.close(selectedItem.id, 'dropped', '').then(() => { notify('待办已放弃', 'info'); onNavigate({ view: 'project', tab: 'board', selected: null }); }).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error')); }}>放弃…</button>
+                  {selectedItem.state === 'open' ? (
+                    <>
+                      <button type="button" className="btn gh sm" onClick={() => { setSaving(true); void backlog.update(selectedItem.id, selectedItem.digest, { title: editTitle.trim() === '' ? undefined : editTitle.trim(), body: editBody }).then(() => notify('待办已保存', 'success')).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error')).finally(() => setSaving(false)); }} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+                      <button type="button" className="btn gh sm" onClick={() => setCloseAction({ kind: 'done', note: '' })}>完成…</button>
+                      <button type="button" className="btn gh sm" onClick={() => setCloseAction({ kind: 'dropped', note: '' })}>放弃…</button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn gh sm" onClick={() => setCloseAction({ kind: 'reopen', note: '' })}>重开…</button>
+                  )}
                 </div>
               </aside>
             )}
@@ -373,7 +390,7 @@ export function V6ProjectPage({ rpc, workspace, route, onNavigate, onOpenSession
               </table>
               {tasks.hasMoreTasks && <button type="button" className="btn gh sm" style={{ marginTop: 10 }} onClick={() => void tasks.loadMoreTasks()}>加载更多 Task</button>}
             </div>
-            {taskDetail !== null && <TaskDetailPane detail={taskDetail} rpc={rpc} projectId={projectId} onOpenSession={onOpenSession} onOpenFile={onOpenFile} />}
+            {taskDetail !== null && <TaskDetailPane detail={taskDetail} rpc={rpc} projectId={projectId} projectRealPath={workspace.project?.realPath ?? ''} onOpenSession={onOpenSession} onOpenFile={onOpenFile} />}
           </div>
         )}
 
@@ -391,6 +408,24 @@ export function V6ProjectPage({ rpc, workspace, route, onNavigate, onOpenSession
 
         {backlog.error !== null && <div className="v6-alert">{backlog.error}</div>}
       </div>
+      {closeAction !== null && selectedItem !== undefined && (
+        <div className="v6-modal-scrim" role="presentation" onClick={() => setCloseAction(null)}>
+          <div className="v6-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+            <div className="row"><h2 style={{ flex: 1 }}>{closeAction.kind === 'reopen' ? '重开' : closeAction.kind === 'done' ? '完成' : '放弃'} {selectedItem.id}</h2><button type="button" className="btn gh ic sm" onClick={() => setCloseAction(null)}>×</button></div>
+            <div className="note">{closeAction.kind === 'reopen' ? '重开说明会写回待办文件。' : '完成/放弃说明会写回待办文件，作为结算依据。'}</div>
+            <input className="fld" autoFocus value={closeAction.note} placeholder="写一句说明" onChange={(event) => setCloseAction({ ...closeAction, note: event.target.value })} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn" onClick={() => setCloseAction(null)}>取消</button>
+              <button type="button" className="btn pri" disabled={closeAction.note.trim() === ''} onClick={() => {
+                const target = closeAction;
+                const done = (): void => { setCloseAction(null); notify(target.kind === 'reopen' ? '待办已重开' : target.kind === 'done' ? '待办已完成' : '待办已放弃', 'success'); onNavigate({ view: 'project', tab: 'board', selected: null }); };
+                if (target.kind === 'reopen') void backlog.reopen(selectedItem.id, selectedItem.digest, target.note.trim()).then(done).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error'));
+                else void backlog.close(selectedItem.id, target.kind, target.note.trim()).then(done).catch((error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error'));
+              }}>{closeAction.kind === 'reopen' ? '重开' : '确认'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

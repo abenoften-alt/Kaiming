@@ -20,6 +20,7 @@ export interface V6TaskLedgerProps {
   readonly onPause: () => void;
   readonly onResume: () => void;
   readonly onCancel: () => void;
+  readonly onFollowMember?: (sessionId: string) => void;
   readonly controlPending: 'pause' | 'resume' | 'cancel' | null;
 }
 
@@ -69,6 +70,7 @@ export function V6TaskLedger({
   onPause,
   onResume,
   onCancel,
+  onFollowMember,
   controlPending,
 }: V6TaskLedgerProps) {
   const { t } = useI18n();
@@ -230,11 +232,11 @@ export function V6TaskLedger({
                       </div>
                       {step.kind === 'plan' && <span className="note">计划内 · 尚未开始</span>}
                       {members.map((member) => (
-                        <div className="member" key={member.sessionId}>
+                        <button type="button" className="member" key={member.sessionId} onClick={() => onFollowMember?.(member.sessionId)} disabled={onFollowMember === undefined}>
                           <StatusGlyph kind={member.activity === 'processing' ? 'run' : member.lastInputStatus === 'completed' ? 'ok' : member.lastInputStatus === 'failed' ? 'bad' : 'idle'} />
                           <span className="ell">{member.label === '' ? member.roleId : member.label}</span>
                           <span className="dur">{duration(member.executionStartedAt, member.executionEndedAt)}</span>
-                        </div>
+                        </button>
                       ))}
                       {step.members === 0 && step.kind !== 'plan' && <span className="note">等待派发</span>}
                     </div>

@@ -303,3 +303,11 @@
 - **边界**：v6 固定浅色（外观页给出说明）；“本会话完全信任”未实现；清理仍遵循 merged 删分支、branch_kept 保留分支；worktree 只读 non-Git 分支已测，真实 Git worktree 的 ahead/behind 仍需 fixture。
 - **基线对照**：`/tmp/kaiming-baseline`（e46849f）运行上述三条失败用例，结果完全一致；因此它们是既有 classic 债务，不是 `/v6` 引入。
 - **补充**：onboarding 的模型服务按钮打开真实 `ProviderForm`；项目页任务详情可打开报告，待办可改标题/正文并完成/放弃；v6 补齐会话分页、Task 分页、恢复检查与手动压缩。
+
+
+### 2026-11-28 · v6 review rework
+
+- **停止条件**：首轮独立 Review 失败（9 个阻塞项：待办关闭/重开、归档恢复、Worktree 列表截断、规格链接、清理文件明细、账本成员抽屉、dirty-main 收口预测、residualCount 语义）。已逐项修复。
+- **复审**：第二轮发现 residualCount 与 session.rename 响应形状两处遗留；修复后第三轮独立 Review 通过，无新的阻塞项。
+- **测试**：server 75/789、webapp 21/146、v6+smoke 13/13、typecheck/build 通过；新增真实 Git worktree + dirty main 用例。
+- **边界**：非阻塞测试缺口（residualCount 直接等值断言、二次 rename 浏览器用例）已登记；classic 全量 74/78 的既有失败仍在 v0.05 复现。

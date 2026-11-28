@@ -1,7 +1,7 @@
 # V6 settlement
 
 Date: 2026-11-28
-Status: implemented dual-shell; classic UI preserved; full browser suite not green.
+Status: independent Review passed after rework; Test passed for v6; classic baseline debt remains.
 
 ## Delivered
 
@@ -25,3 +25,12 @@ Status: implemented dual-shell; classic UI preserved; full browser suite not gre
 - Add a real Git fixture for worktree ahead/behind/overlap.
 - Onboarding opens the real provider form; project add remains the switcher.
 - v6 remains light-only by user decision; dark is deferred.
+
+
+## Final review/test closure
+
+- First independent review failed: 9 blocking findings.
+- Rework closed all 9; second review found two remaining issues; both fixed.
+- Final independent review: passed, no blocking regression.
+- Server 75/789, webapp 21/146, v6+smoke browser 13/13.
+- Full classic browser remains 74/78 with three baseline-reproducible failures and one flaky reload case.

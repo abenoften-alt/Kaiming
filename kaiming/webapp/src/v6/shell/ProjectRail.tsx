@@ -134,7 +134,9 @@ export function V6ProjectRail({
           <button type="button" title="改名" aria-label="改名" onClick={() => { setArmed(null); setName(entry.title ?? ''); setRenaming({ sessionId: entry.sessionId, revision: entry.revision }); }}>✎</button>
           <button type="button" title="分支" aria-label="分支" onClick={() => onFork(entry.sessionId)}>⎇</button>
           {entry.sessionId !== currentSessionId && (
-            <button type="button" title="归档" aria-label="归档" onClick={() => void onArchive(entry.sessionId, entry.revision, true)}>▣</button>
+            entry.archivedAt === null
+              ? <button type="button" title="归档" aria-label="归档" onClick={() => void onArchive(entry.sessionId, entry.revision, true)}>▣</button>
+              : <button type="button" title="恢复" aria-label="恢复" onClick={() => void onArchive(entry.sessionId, entry.revision, false)}>↩</button>
           )}
           {armed === entry.sessionId ? (
             <button type="button" className="c-bad" title="确认清理" aria-label="确认清理" onClick={() => { setArmed(null); void onCleanup(entry.sessionId, entry.revision); }}>✓</button>

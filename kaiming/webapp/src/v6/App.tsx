@@ -250,8 +250,8 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
   const renameSession = useCallback(
     async (sessionId: string, title: string, revision: number): Promise<boolean> => {
       try {
-        const read = await rpc.call<{ session: { revision: number } }>('session.rename', { projectId: workspace.projectId, sessionId, expectedRevision: revision, title }, { requestId: newRequestId('rename') });
-        workspace.applySessionRename(sessionId, title.trim() === '' ? null : title.trim(), read.session.revision);
+        const read = await rpc.call<{ sessionId: string; title: string | null; revision: number }>('session.rename', { projectId: workspace.projectId, sessionId, expectedRevision: revision, title }, { requestId: newRequestId('rename') });
+        workspace.applySessionRename(sessionId, read.title, read.revision);
         return true;
       } catch (error) {
         notify(errorText(error, t), 'error');

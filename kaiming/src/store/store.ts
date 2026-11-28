@@ -2303,7 +2303,10 @@ export class Store {
             (SELECT COUNT(*) FROM tasks t
               WHERE t.projectId = p.id AND t.workspaceState = 'active') AS worktreeCount,
             (SELECT COUNT(*) FROM tasks t
-              WHERE t.projectId = p.id AND t.workspaceState = 'branch_kept') AS residualCount
+              WHERE t.projectId = p.id
+                AND t.workspaceState IN ('branch_kept', 'removed')
+                AND t.status IN ('completed', 'cancelled')
+                AND t.branchName IS NOT NULL) AS residualCount
        FROM projects p
       ORDER BY p.updatedAt DESC, p.id`,)
       .all() as unknown as Array<Record<string, unknown> & {
@@ -2717,6 +2720,7 @@ export class Store {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
         SET workspaceState = 'removed', worktreeRoot = NULL, workspacePath = NULL,
+            branchName = CASE WHEN workspaceState = 'merged' THEN NULL ELSE branchName END,
             revision = revision + 1, updatedAt = ?
         WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
         .run(this.clock(), taskId, expectedRevision);
