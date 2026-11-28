@@ -356,6 +356,8 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
             onRename={renameSession}
             onFork={forkSession}
             open={railOpen}
+            hasMore={workspace.hasMoreSessions}
+            onLoadMore={() => void workspace.loadMoreSessions()}
           />
         )}
         {showWelcome ? (

@@ -371,6 +371,7 @@ export function V6ProjectPage({ rpc, workspace, route, onNavigate, onOpenSession
                   ))}
                 </tbody>
               </table>
+              {tasks.hasMoreTasks && <button type="button" className="btn gh sm" style={{ marginTop: 10 }} onClick={() => void tasks.loadMoreTasks()}>加载更多 Task</button>}
             </div>
             {taskDetail !== null && <TaskDetailPane detail={taskDetail} rpc={rpc} projectId={projectId} onOpenSession={onOpenSession} onOpenFile={onOpenFile} />}
           </div>

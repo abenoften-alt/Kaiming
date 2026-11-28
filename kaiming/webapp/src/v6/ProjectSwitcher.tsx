@@ -80,7 +80,13 @@ export function V6ProjectSwitcher({ projects, current, onOpen, onRebind, browse,
           type="button"
           className="row"
           style={{ width: '100%' }}
-          onClick={() => void open(project.realPath)}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey) {
+              window.open(`/v6?project=${encodeURIComponent(project.projectId)}`, '_blank', 'noopener,noreferrer');
+              return;
+            }
+            void open(project.realPath);
+          }}
           disabled={!project.directoryExists}
         >
           <span className={`v6-status-dot ${(project.pendingDecisions ?? 0) > 0 ? 'dec' : (project.runningSessions ?? 0) > 0 ? 'run' : 'idle'}`} />

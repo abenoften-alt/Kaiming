@@ -302,4 +302,4 @@
 - **证据**：server 全量 75/788、webapp 21/146、server/webapp typecheck、build 通过；v6 browser 2/2、classic smoke 10/10。全量 browser 复跑 74/78；其中 Task strip、状态栏模型宽、报告 md-body 三条在 `v0.05` 基线 worktree（e46849f）同测复现，确认是既有问题而非 v6 回归；project 页 reload 单跑通过，属偶发。全量仍不能记为全绿。
 - **边界**：v6 固定浅色（外观页给出说明）；“本会话完全信任”未实现；清理仍遵循 merged 删分支、branch_kept 保留分支；worktree 只读 non-Git 分支已测，真实 Git worktree 的 ahead/behind 仍需 fixture。
 - **基线对照**：`/tmp/kaiming-baseline`（e46849f）运行上述三条失败用例，结果完全一致；因此它们是既有 classic 债务，不是 `/v6` 引入。
-- **补充**：onboarding 的模型服务按钮打开真实 `ProviderForm`；项目页任务详情可打开报告，待办可改标题/正文并完成/放弃。
+- **补充**：onboarding 的模型服务按钮打开真实 `ProviderForm`；项目页任务详情可打开报告，待办可改标题/正文并完成/放弃；v6 补齐会话分页、Task 分页、恢复检查与手动压缩。

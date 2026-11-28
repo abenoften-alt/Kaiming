@@ -84,6 +84,9 @@ export function V6ChatScreen({
   const [follow, setFollow] = useState<string | null>(null);
   const [earlierLoading, setEarlierLoading] = useState(false);
   const [earlierMore, setEarlierMore] = useState(true);
+  const [interrupted, setInterrupted] = useState<readonly { inputId: string; errorCode: string | null }[]>([]);
+  const [recoveryDismissed, setRecoveryDismissed] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const pinned = useRef(true);
   const backlog = useBacklog(session.rpc, projectId);
 
@@ -116,6 +119,15 @@ export function V6ChatScreen({
     const element = txRef.current;
     if (element !== null && pinned.current) element.scrollTop = element.scrollHeight;
   }, [slot.items, slot.busy, taskDetail]);
+
+  useEffect(() => {
+    if (projectId === '' || currentSession?.sessionId === undefined || slot.busy !== 'idle') return;
+    let cancelled = false;
+    void session.rpc.call<{ interruptedInputs: Array<{ inputId: string; errorCode: string | null }> }>('session.recovery.inspect', { projectId, sessionId: currentSession.sessionId })
+      .then((read) => { if (!cancelled) { setInterrupted(read.interruptedInputs); setRecoveryDismissed((dismissed) => read.interruptedInputs.length === 0 ? false : dismissed); } })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [projectId, currentSession?.sessionId, slot.busy, session.rpc]);
 
   const members: readonly TaskMemberRow[] = useMemo(() => {
     if (taskDetail === null) return [];
@@ -236,16 +248,28 @@ export function V6ChatScreen({
           )}
           <span className="chip model"><span className="mono t11">{model}</span></span>
           {context !== null && (
-            <span className={`ctx${context.percent !== null && context.percent >= 90 ? ' bad' : context.percent !== null && context.percent >= 70 ? ' warn' : ''}`}>
+            <button
+              type="button"
+              className={`ctx${context.percent !== null && context.percent >= 90 ? ' bad' : context.percent !== null && context.percent >= 70 ? ' warn' : ''}`}
+              title="点击立即压缩上下文"
+              disabled={compacting}
+              onClick={() => {
+                setCompacting(true);
+                void session.compact()
+                  .then((result) => notify(result.status === 'compacted' ? '压缩完成' : result.status === 'nothing' ? '无需压缩' : `压缩：${result.status}`, result.status === 'failed' ? 'error' : 'success'))
+                  .catch((error: unknown) => notify(errorText(error, t), 'error'))
+                  .finally(() => setCompacting(false));
+              }}
+            >
               {compactNumber(context.tokens)} / {compactNumber(context.contextWindow)} · {context.percent === null ? '—' : `${String(context.percent)}%`}
-            </span>
+            </button>
           )}
           <button type="button" className="btn sm" onClick={() => setTaskOpen((open) => !open)} data-testid="v6-ledger-toggle">账本</button>
         </div>
         <Banner
-          interrupted={[]}
-          onAskChief={() => undefined}
-          onDismissInterrupted={() => undefined}
+          interrupted={recoveryDismissed ? [] : interrupted}
+          onAskChief={(text) => onHandOff(text)}
+          onDismissInterrupted={() => setRecoveryDismissed(true)}
           status={session.status}
           blocked={session.blocked}
           inputError={slot.inputError}

@@ -29,6 +29,8 @@ export interface V6ProjectRailProps {
   readonly onRename: (sessionId: string, title: string, revision: number) => Promise<boolean>;
   readonly onFork: (sessionId: string) => void;
   readonly open: boolean;
+  readonly hasMore: boolean;
+  readonly onLoadMore: () => void;
 }
 
 const OPEN_TASK = new Set(['active', 'waiting', 'pausing', 'paused', 'cancelling']);
@@ -73,6 +75,8 @@ export function V6ProjectRail({
   onRename,
   onFork,
   open,
+  hasMore,
+  onLoadMore,
 }: V6ProjectRailProps) {
   const { t } = useI18n();
   const [showArchived, setShowArchived] = useState(false);
@@ -182,6 +186,12 @@ export function V6ProjectRail({
           </button>
           {showArchived && archived.map(row)}
         </>
+      )}
+      {hasMore && (
+        <button type="button" className="v6-ri f3" onClick={onLoadMore}>
+          <span className="ico" aria-hidden="true">↓</span>
+          <span className="sp">加载更多会话</span>
+        </button>
       )}
       <div className="v6-rail-foot">
         <button type="button" className="sum" onClick={onOpenWorkspace} data-testid="v6-workspace-summary">
