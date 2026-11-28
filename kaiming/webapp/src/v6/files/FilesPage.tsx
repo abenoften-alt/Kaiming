@@ -23,13 +23,14 @@ export interface V6FilesPageProps {
   readonly rpc: RpcClient;
   readonly projectId: string;
   readonly realPath: string;
+  readonly entries: readonly { readonly path: string; readonly present: boolean }[];
   readonly route: V6Route;
   readonly onNavigate: (next: Partial<V6Route> & Pick<V6Route, 'view'>) => void;
   readonly onOpenSession: (sessionId: string) => void;
   readonly notify: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-export function V6FilesPage({ rpc, projectId, realPath, route, onNavigate, notify }: V6FilesPageProps) {
+export function V6FilesPage({ rpc, projectId, realPath, entries, route, onNavigate, notify }: V6FilesPageProps) {
   const { t } = useI18n();
   const [worktrees, setWorktrees] = useState<WorktreesRead | null>(null);
   useEffect(() => {
@@ -72,7 +73,7 @@ export function V6FilesPage({ rpc, projectId, realPath, route, onNavigate, notif
         projectId={projectId}
         {...(taskId === null ? {} : { taskId })}
         path={path}
-        entries={[]}
+        entries={entries}
         onClose={() => onNavigate({ view: 'chat' })}
         onOpenPath={(next) => onNavigate({ view: 'files', filePath: next, taskId })}
         onDownload={(next) => {

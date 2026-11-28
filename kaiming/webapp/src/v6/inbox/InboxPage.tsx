@@ -22,13 +22,15 @@ export interface V6InboxPageProps {
   readonly rpc: RpcClient;
   readonly projectId: string;
   readonly projectName: string;
+  readonly otherPending: number;
+  readonly onOpenSwitcher: () => void;
   readonly interactions: readonly V6Interaction[];
   readonly onAnswered: () => void;
   readonly onOpenSession: (sessionId: string) => void;
   readonly onOpenWorkspace: () => void;
 }
 
-export function V6InboxPage({ rpc, projectId, projectName, interactions, onAnswered, onOpenSession, onOpenWorkspace }: V6InboxPageProps) {
+export function V6InboxPage({ rpc, projectId, projectName, otherPending, onOpenSwitcher, interactions, onAnswered, onOpenSession, onOpenWorkspace }: V6InboxPageProps) {
   const { t } = useI18n();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +70,7 @@ export function V6InboxPage({ rpc, projectId, projectName, interactions, onAnswe
             <div className="sub">{projectName} · {interactions.length} 件</div>
           </div>
           <span className="sp" />
+          {otherPending > 0 && <button type="button" className="v6-danger-link t13" onClick={onOpenSwitcher}>其他项目还有 {otherPending} 件 ›</button>}
           <button type="button" className="btn sm" onClick={onOpenWorkspace}>Git 工作区 ›</button>
         </div>
         {error !== null && <div className="v6-alert">{error}</div>}

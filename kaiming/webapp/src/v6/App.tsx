@@ -20,7 +20,6 @@ import { V6FilesPage } from './files/FilesPage';
 import { V6WorkspacePage } from './workspace/WorkspacePage';
 import { V6SettingsPage } from './settings/SettingsPage';
 import { V6WelcomePage } from './welcome/WelcomePage';
-import { ProviderForm } from '../settings/ProviderForm';
 import { useCatalog } from '../settings/config-model';
 import { goV6, useV6Route, type V6Route } from './routes';
 import type { SandboxStatusView } from '../api/stream';
@@ -61,7 +60,6 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
   const [rpc] = useState(() => new RpcClient({}));
   const [auth, setAuth] = useState<'unknown' | 'ready' | 'required'>('unknown');
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [providerFormOpen, setProviderFormOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
@@ -281,6 +279,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
   const currentSession = workspace.sessions.find((entry) => entry.sessionId === workspace.sessionId) ?? null;
   const questionCount = interactions.filter((entry) => entry.chiefSessionId === workspace.sessionId).length;
   const globalQuestions = interactions.length;
+  const otherPending = projects.filter((project) => project.projectId !== workspace.projectId).reduce((sum, project) => sum + (project.pendingDecisions ?? 0), 0);
 
   const openProject = useCallback(
     async (path: string): Promise<void> => {
@@ -364,8 +363,10 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
           <V6WelcomePage
             projects={projects}
             onAddProject={() => setSwitcherOpen(true)}
+            rpc={rpc}
+            catalog={catalog.models}
             onOpenSettings={() => goV6({ view: 'settings', settingsTab: 'providers' })}
-            onAddProvider={() => setProviderFormOpen(true)}
+            onProviderSaved={(message) => notify(message, 'success')}
             onStart={() => goV6({ view: 'chat' })}
           />
         ) : route.view === 'settings' ? (
@@ -381,6 +382,8 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
             rpc={rpc}
             projectId={workspace.projectId}
             projectName={currentProject?.realPath.split('/').filter(Boolean).pop() ?? ''}
+            otherPending={otherPending}
+            onOpenSwitcher={() => setSwitcherOpen(true)}
             interactions={interactions}
             onAnswered={() => {
               void rpc.call<{ interactions: readonly V6Interaction[] }>('interaction.list', { projectId: workspace.projectId }).then((read) => setInteractions(read.interactions)).catch(() => undefined);
@@ -413,6 +416,7 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
             rpc={rpc}
             projectId={workspace.projectId}
             realPath={workspace.project?.realPath ?? ''}
+            entries={workspace.project?.entries ?? []}
             route={route}
             onNavigate={(next) => goV6(next)}
             onOpenSession={(sessionId) => {
@@ -457,19 +461,6 @@ function V6Shell({ preferences }: { preferences: PreferencesApi }) {
           />
         )}
       </div>
-      {providerFormOpen && (
-        <ProviderForm
-          rpc={rpc}
-          editing={{ providerId: null, revision: null }}
-          provider={undefined}
-          catalog={catalog.models}
-          onSaved={(message) => {
-            notify(message, 'success');
-            setProviderFormOpen(false);
-          }}
-          onClose={() => setProviderFormOpen(false)}
-        />
-      )}
       {switcherOpen && (
         <V6ProjectSwitcher
           projects={projects}

@@ -88,6 +88,7 @@ export function ProviderForm({
   catalog,
   onSaved,
   onClose,
+  inline = false,
 }: {
   rpc: RpcClient;
   /** `providerId: null` creates one; otherwise this provider is edited against its revision. */
@@ -97,6 +98,8 @@ export function ProviderForm({
   catalog: readonly CatalogModel[];
   onSaved: (message: string) => Promise<void> | void;
   onClose: () => void;
+  /** Render the fields in place, for the onboarding page, instead of in a modal. */
+  inline?: boolean;
 }): React.JSX.Element {
   const { t } = useI18n();
   const [draft, setDraft] = useState<Draft>(() => draftFor(provider));
@@ -173,12 +176,11 @@ export function ProviderForm({
   const adding = editing.providerId === null;
   const self = draft.providerId.trim();
 
-  return (
-    <div className="scrim" onClick={() => (saving ? undefined : onClose())} role="presentation">
+  const content = (
       <div
         ref={panel}
         tabIndex={-1}
-        className="dlg provider-dlg"
+        className={inline ? 'provider-inline' : 'dlg provider-dlg'}
         role="dialog"
         aria-modal="true"
         aria-label={adding ? t('settings.addProvider') : t('settings.editProvider')}
@@ -338,6 +340,11 @@ export function ProviderForm({
           </button>
         </div>
       </div>
+  );
+  if (inline) return content;
+  return (
+    <div className="scrim" onClick={() => (saving ? undefined : onClose())} role="presentation">
+      {content}
     </div>
   );
 }

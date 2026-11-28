@@ -1,14 +1,19 @@
 import type { ProjectRow } from '../../state/useWorkspace';
+import type { RpcClient } from '../../api/rpc';
+import type { CatalogModel } from '../../settings/config-model';
+import { ProviderForm } from '../../settings/ProviderForm';
 
 export interface V6WelcomePageProps {
   readonly projects: readonly ProjectRow[];
+  readonly rpc: RpcClient;
+  readonly catalog: readonly CatalogModel[];
   readonly onAddProject: () => void;
   readonly onOpenSettings: () => void;
-  readonly onAddProvider: () => void;
+  readonly onProviderSaved: (message: string) => void;
   readonly onStart: () => void;
 }
 
-export function V6WelcomePage({ projects, onAddProject, onOpenSettings, onAddProvider, onStart }: V6WelcomePageProps) {
+export function V6WelcomePage({ projects, rpc, catalog, onAddProject, onOpenSettings, onProviderSaved, onStart }: V6WelcomePageProps) {
   return (
     <section className="v6-welcome" data-testid="v6-welcome">
       <div className="v6-welcome-in">
@@ -20,8 +25,16 @@ export function V6WelcomePage({ projects, onAddProject, onOpenSettings, onAddPro
           <div className="v6-welcome-card">
             <div className="v6-welcome-step"><b>1 · 添加一个模型服务</b></div>
             <div className="desc">和 设置 › Providers 里的表单相同：选协议、填地址和密钥、从目录选模型，用一次真实请求确认能用。</div>
-            <div className="v6-welcome-actions"><button type="button" className="btn pri" onClick={onAddProvider}>添加模型服务</button>
-              <button type="button" className="btn" onClick={onOpenSettings}>打开完整设置</button></div>
+            <ProviderForm
+              inline
+              rpc={rpc}
+              editing={{ providerId: null, revision: null }}
+              provider={undefined}
+              catalog={catalog}
+              onSaved={onProviderSaved}
+              onClose={() => undefined}
+            />
+            <div className="v6-welcome-actions"><button type="button" className="btn" onClick={onOpenSettings}>打开完整设置</button></div>
           </div>
           <div className="v6-welcome-card">
             <div className="v6-welcome-step"><b>2 · 添加一个项目目录</b></div>

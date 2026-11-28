@@ -69,3 +69,17 @@ test('v6 has no horizontal overflow at the phone floor', async ({ page }) => {
     await harness.close();
   }
 });
+
+
+test('v6 first run shows the onboarding provider form and project add', async ({ page }) => {
+  const harness = await startHarness({ seedProject: false });
+  try {
+    await page.goto(`${harness.baseUrl}/v6`, { waitUntil: 'domcontentloaded' });
+    await loginThroughUi(page, harness.accessPassword);
+    await expect(page.locator('[data-testid="v6-welcome"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-testid="provider-form"]')).toBeVisible();
+    await expect(page.getByText('添加项目')).toBeVisible();
+  } finally {
+    await harness.close();
+  }
+});

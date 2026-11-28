@@ -233,7 +233,6 @@ export function V6ChatScreen({
     <section className="v6-main" data-testid="v6-chat">
       <div className="v6-conv">
         <div className="v6-hd">
-          <button type="button" className="btn gh ic sm v6-rail-toggle" onClick={onOpenRail} title="会话" aria-label="会话">≡</button>
           <span className="title">{title}</span>
           {branch !== null && branch !== undefined && (
             <button type="button" className="chip" onClick={onOpenWorkspace} title="打开 Git 工作区">

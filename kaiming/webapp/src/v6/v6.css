@@ -532,3 +532,19 @@
 .v6 .ask .ask-prev { border-bottom: 1px solid var(--ln); }
 
 .v6-inbox-options .opt:last-child { grid-column: 1 / -1; }
+.v6-ss-glyph { width: 12px; flex: none; margin-top: 4px; color: var(--f3); font-size: 10px; line-height: 1; text-align: center; }
+.v6-ss-glyph.run { color: var(--run); }
+.v6-ss-glyph.dec { color: var(--dec); }
+.v6-ss-glyph.ok { color: var(--ok); }
+.v6-ss-glyph.bad { color: var(--bad); }
+.v6-rail-toggle { display: none; }
+@media (max-width: 860px) { .v6-rail-toggle { display: inline-flex; } }
+.v6 .provider-inline { display: flex; flex-direction: column; gap: 10px; }
+.v6 .provider-inline .dlg-h { display: flex; align-items: center; gap: 8px; }
+.v6 .provider-inline .dlg-h h2 { font-size: 14px; font-weight: 600; }
+.v6 .provider-inline .dlg-b { display: flex; flex-direction: column; gap: 8px; }
+.v6 .provider-inline .rl { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.v6 .provider-inline .rl > span:first-child { font-size: 11px; color: var(--f3); }
+.v6 .provider-inline .rl .inp { width: 100%; height: 32px; border: 1px solid var(--ln2); border-radius: 6px; padding: 0 8px; background: var(--sf); color: var(--fg); }
+.v6 .provider-inline .btns { display: flex; gap: 8px; }
+.v6 .v6-welcome-card .provider-dlg { max-height: none; }

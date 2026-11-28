@@ -117,7 +117,7 @@ export function V6ProjectRail({
           />
         ) : (
           <button type="button" className={`v6-ss${entry.sessionId === currentSessionId ? ' on' : ''}`} onClick={() => onSelectSession(entry.sessionId)} data-testid="v6-session-row">
-            <span className={`dot ${q > 0 ? 'dec' : state}`} aria-hidden="true" />
+            <span className={`v6-ss-glyph ${q > 0 ? 'dec' : state}`} aria-hidden="true">{q > 0 ? '◆' : state === 'run' ? '◉' : state === 'ok' ? '●' : state === 'bad' ? '■' : '○'}</span>
             <span className="col sp">
               <span className="title">{title}</span>
               <span className="sub">
@@ -161,7 +161,6 @@ export function V6ProjectRail({
       </div>
       {menu.map((entry) => (
         <button type="button" key={entry.key} className={`v6-ri${entry.on ? ' on' : ''}`} onClick={entry.action} data-testid={`v6-nav-${entry.key}`}>
-          <span className="ico" aria-hidden="true">{entry.glyph}</span>
           <span className="sp">{entry.label}</span>
           {entry.count > 0 && <span className="tag decide">{entry.count}</span>}
         </button>
@@ -180,7 +179,6 @@ export function V6ProjectRail({
       {archived.length > 0 && (
         <>
           <button type="button" className="v6-ri f3" onClick={() => setShowArchived((value) => !value)}>
-            <span className="ico" aria-hidden="true">▣</span>
             <span className="sp">已归档 · {archived.length}</span>
             <span aria-hidden="true">{showArchived ? '▾' : '▸'}</span>
           </button>
@@ -189,7 +187,6 @@ export function V6ProjectRail({
       )}
       {hasMore && (
         <button type="button" className="v6-ri f3" onClick={onLoadMore}>
-          <span className="ico" aria-hidden="true">↓</span>
           <span className="sp">加载更多会话</span>
         </button>
       )}
