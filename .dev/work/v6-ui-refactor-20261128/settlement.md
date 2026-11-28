@@ -21,7 +21,7 @@ Status: implemented dual-shell; classic UI preserved; full browser suite not gre
 
 ## Residual / next
 
-- Reproduce the four classic failures independently before declaring the v6 delivery release-ready.
+- Three classic failures reproduce at the v0.05 baseline (e46849f) and are pre-existing; the fourth is a project-page reload flake that passes alone. They remain open classic debt.
 - Add a real Git fixture for worktree ahead/behind/overlap.
 - Onboarding opens the real provider form; project add remains the switcher.
 - v6 remains light-only by user decision; dark is deferred.
