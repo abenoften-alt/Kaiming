@@ -1,204 +1,136 @@
-import { useMemo, useState, type ReactElement } from 'react';
-import type { ProjectRow, SessionRow } from '../../state/useWorkspace';
-import type { V6Route } from '../routes';
-import { useI18n } from '../../i18n/I18nProvider';
+import type { JSX } from 'react';
+import { Icon, StateChip, StateGlyph, phaseName } from '../ui';
+import type { ProjectRow, SessionRow } from '../types';
+import type { MenuKind } from '../App';
 
-interface V6Interaction {
-  readonly interactionId: string;
-  readonly sourceSessionId: string;
-  readonly chiefSessionId?: string;
-  readonly resolved?: boolean;
-}
-
-export interface V6ProjectRailProps {
-  readonly project: ProjectRow | null;
-  readonly sessions: readonly SessionRow[];
-  readonly currentSessionId: string;
-  readonly route: V6Route;
-  readonly questionCount: number;
-  readonly questions: readonly V6Interaction[];
-  readonly onSelectSession: (sessionId: string) => void;
-  readonly onNewSession: () => void;
-  readonly onOpenInbox: () => void;
-  readonly onOpenChat: () => void;
-  readonly onOpenProject: () => void;
-  readonly onOpenFiles: () => void;
-  readonly onOpenWorkspace: () => void;
-  readonly onCleanup: (sessionId: string, revision: number) => Promise<boolean>;
-  readonly onArchive: (sessionId: string, revision: number, archived: boolean) => Promise<boolean>;
-  readonly onRename: (sessionId: string, title: string, revision: number) => Promise<boolean>;
-  readonly onFork: (sessionId: string) => void;
-  readonly open: boolean;
-  readonly hasMore: boolean;
-  readonly onLoadMore: () => void;
-}
-
-const OPEN_TASK = new Set(['active', 'waiting', 'pausing', 'paused', 'cancelling']);
-
-function nameOf(project: ProjectRow | null): string {
-  return project === null ? '未打开项目' : project.realPath.split('/').filter(Boolean).pop() ?? project.realPath;
-}
-
-function sessionState(row: SessionRow): 'run' | 'dec' | 'ok' | 'bad' | 'idle' {
-  if (row.activity === 'processing' || row.activity === 'queued' || row.activity === 'stopping') return 'run';
-  if (row.task !== null && row.task !== undefined && OPEN_TASK.has(row.task.status)) return 'run';
-  return row.task === null || row.task === undefined ? 'idle' : 'ok';
-}
-
-function isActive(row: SessionRow): boolean {
-  return sessionState(row) === 'run' || row.activity !== 'idle';
-}
-
-function phaseLabel(phase: string, t: (key: 'task.clarify') => string): string {
-  const map: Record<string, string> = {
-    clarify: '澄清', analyze: '分析', design: '设计', plan: '计划', develop: '开发', review: '审核', test: '测试', settle: '结算',
-  };
-  return map[phase] ?? phase;
-}
-
-export function V6ProjectRail({
+export function ProjectRail({
   project,
   sessions,
   currentSessionId,
-  route,
-  questionCount,
-  questions,
-  onSelectSession,
+  menu,
+  onMenu,
+  onSession,
   onNewSession,
-  onOpenInbox,
-  onOpenChat,
-  onOpenProject,
-  onOpenFiles,
-  onOpenWorkspace,
-  onCleanup,
-  onArchive,
-  onRename,
-  onFork,
-  open,
-  hasMore,
-  onLoadMore,
-}: V6ProjectRailProps) {
-  const { t } = useI18n();
-  const [showArchived, setShowArchived] = useState(false);
-  const [renaming, setRenaming] = useState<{ sessionId: string; revision: number } | null>(null);
-  const [name, setName] = useState('');
-  const [armed, setArmed] = useState<string | null>(null);
-
-  const active = useMemo(() => sessions.filter((row) => row.archivedAt === null && isActive(row)), [sessions]);
-  const other = useMemo(() => sessions.filter((row) => row.archivedAt === null && !isActive(row)), [sessions]);
-  const archived = useMemo(() => sessions.filter((row) => row.archivedAt !== null), [sessions]);
-  const questionsOf = (row: SessionRow): number =>
-    questions.filter((entry) => entry.sourceSessionId === row.sessionId || entry.chiefSessionId === row.sessionId).length;
-
-  const row = (entry: SessionRow): ReactElement => {
-    const state = sessionState(entry);
-    const q = questionsOf(entry);
-    const task = entry.task;
-    const title = entry.title === null || entry.title === '' ? '新会话' : entry.title;
-    return (
-      <div key={entry.sessionId} className={`v6-ss-wrap${entry.sessionId === currentSessionId ? ' on' : ''}`}>
-        {renaming !== null && renaming.sessionId === entry.sessionId ? (
-          <input
-            className="v6-rename"
-            autoFocus
-            value={name}
-            maxLength={60}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                const target = renaming;
-                setRenaming(null);
-                void onRename(target.sessionId, name, target.revision);
-              }
-              if (event.key === 'Escape') setRenaming(null);
-            }}
-            onBlur={() => setRenaming(null)}
-          />
-        ) : (
-          <button type="button" className={`v6-ss${entry.sessionId === currentSessionId ? ' on' : ''}`} onClick={() => onSelectSession(entry.sessionId)} data-testid="v6-session-row">
-            <span className={`v6-ss-glyph ${q > 0 ? 'dec' : state}`} aria-hidden="true">{q > 0 ? '◆' : state === 'run' ? '◉' : state === 'ok' ? '●' : state === 'bad' ? '■' : '○'}</span>
-            <span className="col sp">
-              <span className="title">{title}</span>
-              <span className="sub">
-                {task !== null && task !== undefined ? <span className="id">{task.taskId}</span> : <span>{entry.channel ?? '讨论'}</span>}
-                {task !== null && task !== undefined && <span className="ell">{phaseLabel(task.phase, t)} · {task.status === 'completed' ? '已完成' : '进行中'}</span>}
-                {q > 0 && <span className="c-dec">等你 {q}</span>}
-                <span className="sp" />
-                {task?.branchName !== null && task?.branchName !== undefined && <span className="br">⎇ {task.branchName}</span>}
-              </span>
-            </span>
-          </button>
-        )}
-        <span className="v6-sx">
-          <button type="button" title="改名" aria-label="改名" onClick={() => { setArmed(null); setName(entry.title ?? ''); setRenaming({ sessionId: entry.sessionId, revision: entry.revision }); }}>✎</button>
-          <button type="button" title="分支" aria-label="分支" onClick={() => onFork(entry.sessionId)}>⎇</button>
-          {entry.sessionId !== currentSessionId && (
-            entry.archivedAt === null
-              ? <button type="button" title="归档" aria-label="归档" onClick={() => void onArchive(entry.sessionId, entry.revision, true)}>▣</button>
-              : <button type="button" title="恢复" aria-label="恢复" onClick={() => void onArchive(entry.sessionId, entry.revision, false)}>↩</button>
-          )}
-          {armed === entry.sessionId ? (
-            <button type="button" className="c-bad" title="确认清理" aria-label="确认清理" onClick={() => { setArmed(null); void onCleanup(entry.sessionId, entry.revision); }}>✓</button>
-          ) : (
-            <button type="button" title="清理" aria-label="清理" onClick={() => setArmed(entry.sessionId)}>×</button>
-          )}
-        </span>
-      </div>
-    );
-  };
-
-  const menu = [
-    { key: 'inbox', label: '等你决定', glyph: '◆', on: route.view === 'inbox', count: questionCount, action: onOpenInbox },
-    { key: 'chat', label: '对话', glyph: '❯', on: route.view === 'chat', count: 0, action: onOpenChat },
-    { key: 'project', label: '项目', glyph: '▤', on: route.view === 'project', count: 0, action: onOpenProject },
-    { key: 'files', label: '文件', glyph: '▦', on: route.view === 'files', count: 0, action: onOpenFiles },
-  ] as const;
+}: {
+  project: ProjectRow;
+  sessions: SessionRow[];
+  currentSessionId: string | null;
+  menu: MenuKind;
+  onMenu: (kind: MenuKind) => void;
+  onSession: (sessionId: string) => void;
+  onNewSession: () => void;
+}): JSX.Element {
+  const active = sessions.filter((row) => row.archivedAt === null);
+  const running = active.filter((row) => row.activity === 'processing' || row.activity === 'queued' || row.activity === 'stopping' || row.task !== null);
+  const others = active.filter((row) => !running.includes(row));
+  const archived = sessions.filter((row) => row.archivedAt !== null);
+  const pending = project.pendingDecisions ?? 0;
+  const residual = project.residualCount ?? 0;
 
   return (
-    <nav className={`v6-rail${open ? ' sheet' : ''}`} aria-label="项目导航">
-      <div className="v6-rail-head">
-        <span className="nm ell">{nameOf(project)}</span>
-        <span className="path" title={project?.realPath ?? ''}>{project?.realPath ?? ''}</span>
+    <nav className="rail" aria-label="项目导航" data-testid="v6-rail">
+      <div className="col" style={{ padding: '4px 10px 12px', gap: 2 }}>
+        <div className="b6 ell" style={{ fontSize: 15 }}>{projectNameOf(project)}</div>
+        <div className="mono t11 f2 ell">{project.realPath.replace(/^\/Users\/[^/]+/, '~')}</div>
       </div>
-      {menu.map((entry) => (
-        <button type="button" key={entry.key} className={`v6-ri${entry.on ? ' on' : ''}`} onClick={entry.action} data-testid={`v6-nav-${entry.key}`}>
-          <span className="sp">{entry.label}</span>
-          {entry.count > 0 && <span className="tag decide">{entry.count}</span>}
-        </button>
-      ))}
-      <div className="v6-rail-sec">
-        <span className="cap">运行中 · {active.length}</span>
-        <button type="button" className="btn gh ic sm" title="新建会话" aria-label="新建会话" onClick={onNewSession}>＋</button>
+      <RailMenu count={pending} icon="decide" kind="inbox" label="等你决定" on={menu === 'inbox'} onMenu={onMenu} />
+      <RailMenu icon="none" kind="chat" label="对话" on={menu === 'chat'} onMenu={onMenu} />
+      <RailMenu icon="none" kind="project" label="项目" on={menu === 'project'} onMenu={onMenu} />
+      <RailMenu icon="none" kind="files" label="文件" on={menu === 'files'} onMenu={onMenu} />
+      <div className="hr" style={{ margin: '10px 4px' }} />
+      <div className="rail-scroll sp">
+        <Group
+          title="运行中"
+          count={running.length}
+          action={<button type="button" className="btn gh ic sm" onClick={onNewSession} aria-label="新建会话"><Icon name="plus" /></button>}
+        >
+          {running.map((row) => (
+            <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} />
+          ))}
+          {running.length === 0 && <div className="t12 f3" style={{ padding: '2px 10px 8px' }}>没有运行中的会话</div>}
+        </Group>
+        <Group title="其他会话" count={others.length}>
+          {others.map((row) => (
+            <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} />
+          ))}
+        </Group>
+        {archived.length > 0 && (
+          <Group title="已归档" count={archived.length}>
+            {archived.map((row) => (
+              <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} muted />
+            ))}
+          </Group>
+        )}
       </div>
-      {active.length === 0 && <div className="v6-rail-empty">没有正在运行的会话</div>}
-      {active.map(row)}
-      <div className="v6-rail-sec">
-        <span className="cap">其他会话 · {other.length}</span>
-      </div>
-      {other.length === 0 && <div className="v6-rail-empty">没有其他会话</div>}
-      {other.map(row)}
-      {archived.length > 0 && (
-        <>
-          <button type="button" className="v6-ri f3" onClick={() => setShowArchived((value) => !value)}>
-            <span className="sp">已归档 · {archived.length}</span>
-            <span aria-hidden="true">{showArchived ? '▾' : '▸'}</span>
-          </button>
-          {showArchived && archived.map(row)}
-        </>
-      )}
-      {hasMore && (
-        <button type="button" className="v6-ri f3" onClick={onLoadMore}>
-          <span className="sp">加载更多会话</span>
-        </button>
-      )}
-      <div className="v6-rail-foot">
-        <button type="button" className="sum" onClick={onOpenWorkspace} data-testid="v6-workspace-summary">
-          <span aria-hidden="true">⎇</span>
-          <span>main + {project?.worktreeCount ?? 0} 个 Worktree</span>
-          {(project?.residualCount ?? 0) > 0 && <span className="res">残留 {project?.residualCount}</span>}
-        </button>
-      </div>
+      <button
+        type="button"
+        className="card row"
+        data-testid="v6-workspace-summary"
+        onClick={() => onMenu('workspace')}
+      >
+        <Icon name="branch" />
+        <span className="col sp" style={{ gap: 2, alignItems: 'flex-start' }}>
+          <span className="t13 b5">Git 工作区</span>
+          <span className="mono t11 f2">{worktreeSummary(project)}</span>
+        </span>
+        {residual > 0 && <StateChip kind="decide" label={`残留 ${residual}`} small />}
+        <Icon name="right" className="f3" />
+      </button>
     </nav>
   );
+}
+
+function Group({ title, count, action, children }: { title: string; count: number; action?: React.ReactNode; children: React.ReactNode }): JSX.Element {
+  return (
+    <section style={{ marginBottom: 10 }}>
+      <div className="row cap" style={{ padding: '2px 10px' }}>
+        {title} · {count}
+        <div className="sp" />
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function RailMenu({ icon, kind, label, on, onMenu, count }: { icon: 'decide' | 'none'; kind: MenuKind; label: string; on: boolean; onMenu: (kind: MenuKind) => void; count?: number }): JSX.Element {
+  return (
+    <button type="button" className={`ri${on ? ' on' : ''}`} onClick={() => onMenu(kind)}>
+      {icon === 'decide' && <StateGlyph kind="decide" size={13} />}
+      {label}
+      {count !== undefined && count > 0 && <StateChip kind="decide" label={String(count)} small />}
+    </button>
+  );
+}
+
+function SessionLine({ row, on, onSession, muted = false }: { row: SessionRow; on: boolean; onSession: (sessionId: string) => void; muted?: boolean }): JSX.Element {
+  const kind = row.activity === 'processing' || row.activity === 'stopping' ? 'run' : row.activity === 'queued' ? 'wait' : row.task !== null ? 'run' : 'idle';
+  return (
+    <button type="button" className={`ss${on ? ' on' : ''}`} onClick={() => onSession(row.sessionId)} style={muted ? { opacity: 0.68 } : undefined}>
+      <StateGlyph kind={kind} size={13} />
+      <span className="col sp" style={{ gap: 2, alignItems: 'stretch' }}>
+        <span className="t13 ell" style={{ fontWeight: on ? 600 : 500 }}>{row.title ?? '未命名会话'}</span>
+        <span className="row t12 f3" style={{ gap: 6 }}>
+          {row.task !== null && (
+            <>
+              <span className="mono">{row.task.taskId}</span>
+              <span className="ell">{phaseName(row.task.phase)} · {row.task.goal}</span>
+            </>
+          )}
+          {row.task === null && <span className="ell">讨论</span>}
+        </span>
+      </span>
+      <span className="mono t11 f3" style={{ flex: 'none' }}>{row.task?.branchName === null || row.task === null ? 'main' : `⎇ ${row.task.branchName}`}</span>
+    </button>
+  );
+}
+
+export function worktreeSummary(project: ProjectRow): string {
+  const residual = (project.residualCount ?? 0) > 0 ? ` · 残留 ${project.residualCount}` : '';
+  return `main + ${project.worktreeCount ?? 0} 个 Worktree${residual}`;
+}
+
+export function projectNameOf(project: ProjectRow): string {
+  const value = project.realPath.split('/').filter(Boolean).pop();
+  return value === undefined ? project.projectId : value;
 }

@@ -1,432 +1,697 @@
+import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RpcError, type UploadedAttachment } from '../../api/rpc';
-import { useI18n } from '../../i18n/I18nProvider';
-import { Banner } from '../../chat/Banner';
-import { Composer } from '../../chat/Composer';
-import { InteractionPanel, type AnswerState } from '../../chat/InteractionPanel';
-import { QueuedInputs } from '../../chat/QueuedInputs';
-import { Transcript } from '../../chat/Transcript';
-import { MemberDrawer } from '../../chat/MemberDrawer';
-import { echoOf } from '../../chat/interaction-model';
-import { resolveLink } from '../../files/link-target';
-import { ensureNotificationPermission } from '../../lib/notifications';
-import { errorText } from '../../lib/errors';
-import type { PendingInteraction } from '../../api/stream';
-import type { SessionRow } from '../../state/useWorkspace';
-import type { ChiefSessionApi } from '../../state/useSession';
-import type { TaskDetail, TaskMember } from '../../state/slot';
-import type { TaskMemberRow } from '../../chat/task-labels';
-import type { V6Route } from '../routes';
-import { useBacklog } from '../../project/project-model';
-import { V6TaskLedger } from './TaskLedger';
+import { methods, SessionStream, RpcError, type Api } from '../api';
+import { ErrorNote, Icon, phaseName, StateChip, StateGlyph, timeLabel, workKindName } from '../ui';
+import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, StreamFrame, TaskDetail, TaskMember, TaskSummary, TranscriptMessage, UploadedAttachment } from '../types';
 
-export interface V6ChatScreenProps {
-  readonly session: ChiefSessionApi;
-  readonly sessions: readonly SessionRow[];
-  readonly currentSession: SessionRow | null;
-  readonly projectId: string;
-  readonly projectRealPath: string;
-  readonly route: V6Route;
-  readonly interactions: readonly { readonly interactionId: string; readonly chiefSessionId?: string }[];
-  readonly draft: string | null;
-  readonly onDraftConsumed: (inserted: boolean) => void;
-  readonly onOpenInbox: () => void;
-  readonly onHandOff: (text: string) => void;
-  readonly onOpenWorkspace: () => void;
-  readonly onOpenFile: (path: string, taskId?: string) => void;
-  readonly onOpenSettings: () => void;
-  readonly onNewSession: () => void;
-  readonly onOpenRail: () => void;
-  readonly notify: (message: string, kind?: 'info' | 'success' | 'error') => void;
-}
+type Attachment = UploadedAttachment;
 
-function compactNumber(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—';
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
-  return String(value);
-}
+export function ChatScreen({
+  api,
+  project,
+  sessionId,
+  sessionRevision,
+  onChanged,
+}: {
+  api: Api;
+  project: ProjectRow;
+  sessionId: string | null;
+  sessionRevision: number | null;
+  onChanged: () => void;
+}): JSX.Element {
+  const [snapshot, setSnapshot] = useState<PreparedSnapshot | null>(null);
+  const [messages, setMessages] = useState<TranscriptMessage[]>([]);
+  const [session, setSession] = useState<SessionView | null>(null);
+  const [task, setTask] = useState<TaskDetail | null>(null);
+  const [report, setReport] = useState<{ title: string; text: string } | null>(null);
+  const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(() => window.matchMedia('(min-width: 1280px)').matches);
+  const streamRef = useRef<SessionStream | null>(null);
+  const tailRef = useRef<HTMLDivElement | null>(null);
+  const refreshRef = useRef<() => void>(() => undefined);
 
-function roleLabel(role: string): string {
-  const map: Record<string, string> = { chief: '主管', designer: '设计', developer: '开发', reviewer: '审核', tester: '测试', settler: '结算', investigator: '调查' };
-  return map[role] ?? role;
-}
+  const projectId = project.projectId;
+  const loadMessages = useCallback(async () => {
+    try {
+      const page = await methods.messagesList(api, { projectId, sessionId: sessionId ?? '', limit: 100 });
+      setMessages(page.messages);
+      setEarlierCursor(page.previousCursor);
+      setHasEarlier(page.previousCursor !== null);
+    } catch (loadError) {
+      setError(errorText(loadError));
+    }
+  }, [api, projectId, sessionId]);
 
-function phaseLabel(phase: string): string {
-  const map: Record<string, string> = { clarify: '澄清', analyze: '分析', design: '设计', plan: '计划', develop: '开发', review: '审核', test: '测试', settle: '结算' };
-  return map[phase] ?? phase;
-}
+  const loadEarlier = useCallback(async () => {
+    if (sessionId === null || earlierCursor === null) return;
+    try {
+      const page = await methods.messagesList(api, { projectId, sessionId, limit: 100, before: earlierCursor });
+      setMessages((current) => [...page.messages, ...current]);
+      setEarlierCursor(page.previousCursor);
+      setHasEarlier(page.previousCursor !== null);
+    } catch (loadError) {
+      setError(errorText(loadError));
+    }
+  }, [api, earlierCursor, projectId, sessionId]);
 
-export function V6ChatScreen({
-  session,
-  sessions,
-  currentSession,
-  projectId,
-  projectRealPath,
-  interactions,
-  draft,
-  onDraftConsumed,
-  onOpenInbox,
-  onHandOff,
-  onOpenWorkspace,
-  onOpenFile,
-  onOpenSettings,
-  onNewSession,
-  onOpenRail,
-  notify,
-}: V6ChatScreenProps) {
-  const { t } = useI18n();
-  const { slot } = session;
-  const txRef = useRef<HTMLDivElement | null>(null);
-  const [taskOpen, setTaskOpen] = useState(false);
-  const [taskAction, setTaskAction] = useState<'pause' | 'resume' | 'cancel' | null>(null);
-  const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
-  const [follow, setFollow] = useState<string | null>(null);
-  const [earlierLoading, setEarlierLoading] = useState(false);
-  const [earlierMore, setEarlierMore] = useState(true);
-  const [interrupted, setInterrupted] = useState<readonly { inputId: string; errorCode: string | null }[]>([]);
-  const [recoveryDismissed, setRecoveryDismissed] = useState(false);
-  const [compacting, setCompacting] = useState(false);
-  const pinned = useRef(true);
-  const backlog = useBacklog(session.rpc, projectId);
+  const loadInteractions = useCallback(async () => {
+    if (sessionId === null) return;
+    try {
+      const rows = await methods.interactionList(api, { projectId, sessionId });
+      setSnapshot((current) => current === null ? current : { ...current, interactions: rows.interactions });
+    } catch (loadError) {
+      setError(errorText(loadError));
+    }
+  }, [api, projectId, sessionId]);
 
-  const taskDetail: TaskDetail | null = slot.taskDetail;
-  const openQuestions = slot.pending.filter((entry) => entry.resolved !== true);
-  const context = slot.context;
-  const branch = currentSession?.task?.branchName ?? taskDetail?.task.branchName ?? null;
-  const title = currentSession?.title ?? '新会话';
-  const model = session.config?.modelId ?? '—';
-  const globalQuestions = interactions.length;
+  const loadSession = useCallback(async () => {
+    if (sessionId === null) return;
+    try {
+      const row = await methods.sessionGet(api, projectId, sessionId);
+      setSession(row.session);
+    } catch (loadError) {
+      setError(errorText(loadError));
+    }
+  }, [api, projectId, sessionId]);
 
-  useEffect(() => {
-    setTaskOpen(false);
-    setAnswers({});
-    setFollow(null);
-    setEarlierMore(true);
-  }, [currentSession?.sessionId]);
+  const loadTask = useCallback(async (taskId: string | null | undefined) => {
+    if (taskId === undefined || taskId === null) {
+      setTask(null);
+      return;
+    }
+    try {
+      const detail = await methods.taskGet(api, { projectId, taskId, includePlan: true });
+      setTask(detail);
+    } catch (loadError) {
+      setTask(null);
+      setError(errorText(loadError));
+    }
+  }, [api, projectId]);
+
+  const refresh = useCallback(() => {
+    void loadSession();
+    void loadMessages();
+    void loadInteractions();
+    void loadTask(session?.task?.taskId ?? snapshot?.task?.taskId ?? null);
+  }, [loadInteractions, loadMessages, loadSession, loadTask, session?.task?.taskId, snapshot?.task?.taskId]);
+  refreshRef.current = refresh;
 
   useEffect(() => {
-    const element = txRef.current;
-    if (element === null) return;
-    const onScroll = (): void => {
-      pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72;
-    };
-    element.addEventListener('scroll', onScroll, { passive: true });
-    return () => element.removeEventListener('scroll', onScroll);
-  }, []);
-
-  useEffect(() => {
-    const element = txRef.current;
-    if (element !== null && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [slot.items, slot.busy, taskDetail]);
-
-  useEffect(() => {
-    if (projectId === '' || currentSession?.sessionId === undefined || slot.busy !== 'idle') return;
-    let cancelled = false;
-    void session.rpc.call<{ interruptedInputs: Array<{ inputId: string; errorCode: string | null }> }>('session.recovery.inspect', { projectId, sessionId: currentSession.sessionId })
-      .then((read) => { if (!cancelled) { setInterrupted(read.interruptedInputs); setRecoveryDismissed((dismissed) => read.interruptedInputs.length === 0 ? false : dismissed); } })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [projectId, currentSession?.sessionId, slot.busy, session.rpc]);
-
-  const members: readonly TaskMemberRow[] = useMemo(() => {
-    if (taskDetail === null) return [];
-    return taskDetail.members.map((member) => {
-      const latest = [...taskDetail.results].reverse().find((entry) => entry.sessionId === member.sessionId);
-      const question = openQuestions.find((entry) => entry.sourceSessionId === member.sessionId);
-      return {
-        sessionId: member.sessionId,
-        label: roleLabel(member.roleId),
-        phase: member.phase,
-        assignment: member.label === '' || member.label === member.roleId ? '' : member.label,
-        activity: member.activity ?? 'idle',
-        lastInputStatus: member.lastInputStatus ?? null,
-        executionStartedAt: member.executionStartedAt ?? null,
-        executionEndedAt: member.executionEndedAt ?? null,
-        latestVerdict: latest?.verdict ?? null,
-        waitingUser: question !== undefined,
-        note: question?.title ?? '',
-        errorCode: member.errorCode ?? null,
-        reportMissing: member.reportMissing === true,
-      };
+    setSnapshot(null);
+    setMessages([]);
+    setTask(null);
+    setReport(null);
+    setError(null);
+    setEarlierCursor(null);
+    setHasEarlier(false);
+    if (sessionId === null) return;
+    const makeStream = (): SessionStream => new SessionStream(api, projectId, sessionId, {
+      onSnapshot: (next) => {
+        setSnapshot(next);
+        setMessages(next.messages);
+        setHasEarlier(next.hasEarlier);
+        void loadMessages();
+        void loadTask(next.task?.taskId ?? null);
+        void loadSession();
+      },
+      onFrame: (frame: StreamFrame) => {
+        const eventType = frame.event?.type;
+        if (frame.type === 'context') {
+          const usage = frame.context;
+          if (usage !== undefined) setSnapshot((current) => current === null ? current : { ...current, context: usage });
+          return;
+        }
+        if (frame.type === 'invalidate' || frame.type === 'input' || frame.type === 'blocked' || eventType === 'message_end' || eventType === 'tool_call' || eventType === 'tool_result') {
+          refreshRef.current();
+        }
+      },
+      onResync: () => {
+        streamRef.current?.stop();
+        streamRef.current = makeStream();
+        void streamRef.current.start();
+      },
+      onError: (streamError) => setError(errorText(streamError)),
     });
-  }, [taskDetail, openQuestions]);
+    streamRef.current = makeStream();
+    void streamRef.current.start();
+    return () => {
+      streamRef.current?.stop();
+      streamRef.current = null;
+    };
+  }, [api, loadSession, loadTask, projectId, sessionId]);
 
-  const sourceLabel = useCallback(
-    (interaction: PendingInteraction): string => {
-      if (interaction.sourceSessionId === undefined || interaction.sourceSessionId === currentSession?.sessionId) return '来自主管';
-      return sessions.find((entry) => entry.sessionId === interaction.sourceSessionId)?.title ?? interaction.sourceSessionId;
-    },
-    [currentSession?.sessionId, sessions],
-  );
+  useEffect(() => {
+    const taskId = session?.task?.taskId ?? snapshot?.task?.taskId ?? null;
+    if (taskId !== null) void loadTask(taskId);
+  }, [loadTask, session?.task?.taskId, snapshot?.task?.taskId]);
 
-  const answer = useCallback(
-    async (interaction: PendingInteraction, response: unknown): Promise<void> => {
-      setAnswers((current) => ({ ...current, [interaction.interactionId]: { kind: 'busy' } }));
-      try {
-        await session.respond(interaction, response);
-        setAnswers((current) => ({ ...current, [interaction.interactionId]: { kind: 'done', echo: echoOf(response) } }));
-      } catch (error) {
-        const code = error instanceof RpcError ? error.code : '';
-        setAnswers((current) => ({
-          ...current,
-          [interaction.interactionId]:
-            code === 'STALE_INTERACTION' || code === 'INTERACTION_STALE' || code === 'REVISION_CONFLICT'
-              ? { kind: 'stale' }
-              : { kind: 'failed', message: error instanceof Error ? error.message : String(error) },
-        }));
-      }
-    },
-    [session],
-  );
+  useEffect(() => {
+    tailRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages.length, snapshot?.activity]);
 
-  const openLink = useCallback(
-    (href: string): void => {
-      const target = resolveLink(href, projectRealPath);
-      if (target.kind === 'project') onOpenFile(target.path);
-      else if (target.kind === 'outside') notify('该路径不在当前项目内', 'error');
-      else if (target.kind === 'external') window.open(target.href, '_blank', 'noopener,noreferrer');
-    },
-    [projectRealPath, onOpenFile, notify],
-  );
+  const interactions = snapshot?.interactions ?? [];
+  const activity = snapshot?.activity ?? 'idle';
+  const queued = (snapshot?.inputs ?? []).filter((input) => input.status === 'queued');
+  const running = activity === 'processing' || activity === 'stopping';
+  const taskId = session?.task?.taskId ?? snapshot?.task?.taskId ?? task?.task.taskId ?? null;
+  const taskInfo = task?.task ?? null;
+  const members = task?.members ?? [];
+  const context = snapshot?.context ?? null;
+  const sessionTitle = useMemo(() => {
+    const first = messages.find((message) => message.role === 'user');
+    const text = first === undefined ? '' : flattenText(first.content).split('\n').map((line) => line.trim()).find((line) => line !== '') ?? '';
+    return text === '' ? '未命名会话' : text.length > 60 ? `${text.slice(0, 59)}…` : text;
+  }, [messages]);
 
-  const submit = useCallback(
-    async (text: string, attachments: readonly UploadedAttachment[]): Promise<void> => {
-      void ensureNotificationPermission();
-      if (txRef.current !== null) txRef.current.scrollTop = txRef.current.scrollHeight;
-      pinned.current = true;
-      try {
-        const outcome = await session.submit(text, attachments);
-        if (outcome.queued) notify(outcome.waitingForTask === undefined ? '已排队，等待当前步骤结束' : `已排队 · ${outcome.waitingForTask}`, 'info');
-      } catch (error) {
-        notify(`发送失败：${errorText(error, t)}`, 'error');
-        throw error;
-      }
-    },
-    [session, notify, t],
-  );
+  const send = async (): Promise<void> => {
+    if (sessionId === null || draft.trim() === '') return;
+    try {
+      await methods.submitInput(api, {
+        projectId,
+        sessionId,
+        content: [
+          { type: 'text', text: draft.trim() },
+          ...attachments.map((attachment) => attachment.kind === 'image' ? { type: 'image' as const, attachmentId: attachment.id } : { type: 'document' as const, attachmentId: attachment.id, name: attachment.name }),
+        ],
+        ...(taskId === null ? {} : { taskId }),
+      });
+      setDraft('');
+      setAttachments([]);
+      refreshRef.current();
+      onChanged();
+    } catch (submitError) {
+      setError(errorText(submitError));
+    }
+  };
 
-  const control = useCallback(
-    async (command: 'pause' | 'resume' | 'cancel'): Promise<void> => {
-      if (taskDetail === null || taskAction !== null) return;
-      if (command === 'cancel' && !window.confirm('取消这个 Task？正在运行的工作会停止，已完成的报告保留。')) return;
-      setTaskAction(command);
-      try {
-        await session.rpc.call('task.control', { projectId, taskId: taskDetail.task.taskId, command, expectedRevision: taskDetail.task.revision });
-        await session.refreshTask(taskDetail.task.taskId);
-      } catch (error) {
-        notify(errorText(error, t), 'error');
-      } finally {
-        setTaskAction(null);
-      }
-    },
-    [taskDetail, taskAction, session, projectId, notify, t],
-  );
+  const stop = async (): Promise<void> => {
+    const currentInput = snapshot?.currentInputId ?? session?.currentInputId;
+    if (sessionId === null || currentInput === null || currentInput === undefined) return;
+    try {
+      await methods.stopInput(api, { projectId, sessionId, inputId: currentInput });
+      refreshRef.current();
+    } catch (stopError) {
+      setError(errorText(stopError));
+    }
+  };
 
-  const followMember = useCallback((member: TaskDetail['members'][number]) => {
-    setFollow(member.sessionId);
-  }, []);
+  const answer = async (interaction: PendingInteraction, response: string | boolean): Promise<void> => {
+    try {
+      await methods.interactionRespond(api, {
+        projectId,
+        interactionId: interaction.interactionId,
+        expectedRevision: interaction.revision,
+        response: interaction.method === 'confirm' ? { confirmed: response === true } : response,
+        ...(interaction.chiefSessionId === null || interaction.chiefSessionId === undefined ? {} : { chiefSessionId: interaction.chiefSessionId }),
+      });
+      refreshRef.current();
+      onChanged();
+    } catch (answerError) {
+      setError(errorText(answerError));
+    }
+  };
 
-  const followedMember: TaskMember | undefined = taskDetail?.members.find((entry) => entry.sessionId === follow);
+  const rename = async (): Promise<void> => {
+    if (sessionId === null || session === null) return;
+    const next = window.prompt('会话名称', sessionTitle === '未命名会话' ? '' : sessionTitle);
+    if (next === null || next.trim() === '') return;
+    try {
+      await methods.sessionRename(api, { projectId, sessionId, expectedRevision: sessionRevision ?? session.revision, title: next.trim() });
+      refreshRef.current();
+      onChanged();
+    } catch (renameError) {
+      setError(errorText(renameError));
+    }
+  };
+
+  const fork = async (): Promise<void> => {
+    if (sessionId === null) return;
+    try {
+      await methods.sessionFork(api, { projectId, sessionId });
+      onChanged();
+    } catch (forkError) {
+      setError(errorText(forkError));
+    }
+  };
+
+  const openReport = async (resultId: string): Promise<void> => {
+    if (taskId === null) return;
+    try {
+      const detail = await methods.taskReport(api, { projectId, taskId, resultId });
+      setReport({ title: detail.result.summary, text: detail.text });
+    } catch (reportError) {
+      setError(errorText(reportError));
+    }
+  };
+
+  if (sessionId === null) {
+    return <div className="main"><div className="page"><div className="empty-note">没有会话</div></div></div>;
+  }
 
   return (
-    <section className="v6-main" data-testid="v6-chat">
-      <div className="v6-conv">
-        <div className="v6-hd">
-          <span className="title">{title}</span>
-          {branch !== null && branch !== undefined && (
-            <button type="button" className="chip" onClick={onOpenWorkspace} title="打开 Git 工作区">
-              <span className="mono t11">⎇ {branch}</span>
-            </button>
-          )}
-          <span className="sp" />
-          {globalQuestions > 0 && (
-            <button type="button" className="chip" onClick={onOpenInbox} title="等你决定">
-              <span className="c-dec" aria-hidden="true">◆</span> {globalQuestions}
-            </button>
-          )}
-          <span className="chip model"><span className="mono t11">{model}</span></span>
-          {context !== null && (
-            <button
-              type="button"
-              className={`ctx${context.percent !== null && context.percent >= 90 ? ' bad' : context.percent !== null && context.percent >= 70 ? ' warn' : ''}`}
-              title="点击立即压缩上下文"
-              disabled={compacting}
-              onClick={() => {
-                setCompacting(true);
-                void session.compact()
-                  .then((result) => notify(result.status === 'compacted' ? '压缩完成' : result.status === 'nothing' ? '无需压缩' : `压缩：${result.status}`, result.status === 'failed' ? 'error' : 'success'))
-                  .catch((error: unknown) => notify(errorText(error, t), 'error'))
-                  .finally(() => setCompacting(false));
-              }}
-            >
-              {compactNumber(context.tokens)} / {compactNumber(context.contextWindow)} · {context.percent === null ? '—' : `${String(context.percent)}%`}
-            </button>
-          )}
-          <button type="button" className="btn sm" onClick={() => setTaskOpen((open) => !open)} data-testid="v6-ledger-toggle">账本</button>
-        </div>
-        <Banner
-          interrupted={recoveryDismissed ? [] : interrupted}
-          onAskChief={(text) => onHandOff(text)}
-          onDismissInterrupted={() => setRecoveryDismissed(true)}
-          status={session.status}
-          blocked={session.blocked}
-          inputError={slot.inputError}
-          onOpenSettings={onOpenSettings}
-          onDismissBlocked={session.dismissBlocked}
-          onRetry={session.retry}
-          onNewSession={onNewSession}
-          historyProblems={session.historyProblems}
-        />
-        <div className="v6-tx" ref={txRef} data-testid="transcript">
-          <div className="v6-tx-in tx-in">
-            {slot.items.length > 0 && slot.hasEarlier && earlierMore && (
-              <button
-                type="button"
-                className="btn gh sm"
-                disabled={earlierLoading}
-                onClick={() => {
-                  const oldest = slot.items.find((item) => item.entryId !== '');
-                  if (oldest === undefined) {
-                    setEarlierMore(false);
-                    return;
-                  }
-                  setEarlierLoading(true);
-                  void session.loadEarlier(oldest.entryId).then((more) => {
-                    setEarlierLoading(false);
-                    setEarlierMore(more);
-                  }).catch((error: unknown) => {
-                    setEarlierLoading(false);
-                    setEarlierMore(false);
-                    notify(errorText(error, t), 'error');
-                  });
-                }}
-              >
-                {earlierLoading ? '加载中…' : '更早的历史'}
-              </button>
-            )}
-            {slot.items.length === 0 && slot.pendingEcho === null ? (
-              <div className="v6-empty">
-                <div className="hero">想到哪说到哪。</div>
-                <div className="lead">主管先陪你讨论。只有你明确开口，它才会记待办或开始交付。</div>
-                <div className="v6-empty-list">
-                  {[
-                    ['“先聊聊有没有必要”', '只讨论'],
-                    ['“记下来”', '记一条待办，不开工'],
-                    ['“先设计”', '建设计 Task，出规格和切片'],
-                    ['“实施 B-41”', '建实施 Task，进入交付'],
-                  ].map(([quote, effect]) => (
-                    <div className="v6-empty-row" key={quote}>
-                      <b>{quote}</b>
-                      <span className="sp" />
-                      <span>{effect}</span>
-                    </div>
-                  ))}
-                </div>
-                {backlog.data.items.filter((item) => item.state === 'open' && item.ready).length > 0 && (
-                  <div className="v6-empty-list">
-                    <div className="cap">就绪的待办</div>
-                    {backlog.data.items.filter((item) => item.state === 'open' && item.ready).slice(0, 3).map((item) => (
-                      <button type="button" className="v6-empty-row" key={item.id} onClick={() => onHandOff(`实施 ${item.id}`)}>
-                        <span className="mono t11 f3">{item.id}</span>
-                        <span className="sp ell">{item.title}</span>
-                        <span className="t12 f2">预填“实施 {item.id}”</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="t12 f3">主区已被当前 Task 占用；这个会话如果开始写代码，会自动在新的 Worktree 里进行。</div>
-              </div>
-            ) : (
-              <Transcript
-                items={slot.items}
-                busy={slot.busy}
-                echo={slot.pendingEcho ?? undefined}
-                variant="chief"
-                members={members}
-                liveSessions={new Set(members.filter((member) => member.activity === 'processing').map((member) => member.sessionId))}
-                onFollow={(sessionId) => {
-                  const member = taskDetail?.members.find((entry) => entry.sessionId === sessionId);
-                  if (member !== undefined) followMember(member);
-                }}
-                onLink={openLink}
-              />
-            )}
+    <div className="main">
+      <header className="hd">
+        <span className="b6 ell sp">{sessionTitle}</span>
+        <button type="button" className="btn gh ic sm" onClick={rename} aria-label="改名"><Icon name="pencil" /></button>
+        <button type="button" className="btn gh ic sm" onClick={fork} aria-label="分支这个会话" title="分支：复制到新会话"><Icon name="branch" /></button>
+        {context !== null && (
+          <span className="chip mono" title="占用是对下一次请求的估算">
+            {snapshot?.config?.modelId ?? '—'}
+            <span className="meter"><span style={{ width: `${Math.min(100, Math.max(0, context.percent ?? 0))}%` }} /></span>
+            {context.tokens === null ? '—' : tokenShort(context.tokens)} / {tokenShort(context.contextWindow)} · {context.percent === null ? '—' : `${Math.round(context.percent)}%`}
+          </span>
+        )}
+        <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)}>账本</button>
+      </header>
+
+      {snapshot?.lastInputError !== null && snapshot?.lastInputError !== undefined && (
+        <div className="banner bad">
+          <StateGlyph kind="block" />
+          <div className="col sp" style={{ gap: 4 }}>
+            <div className="b6 c-bad">运行失败</div>
+            <div className="t13">{classifyError(snapshot.lastInputError.code, snapshot.lastInputError.message)}</div>
+            <div className="mono t12">服务商原文：{snapshot.lastInputError.message}</div>
           </div>
         </div>
-        <div className="v6-dock">
-          <div className="v6-dock-in dock-in">
-            <InteractionPanel
-              interactions={openQuestions}
-              answerState={answers}
-              onAnswer={answer}
-              sourceLabel={sourceLabel}
-              collapsed={false}
-              onCollapse={() => undefined}
-              onExpand={() => undefined}
-              onRetry={() => setAnswers({})}
-            />
-            <QueuedInputs
-              inputs={slot.queuedInputs}
-              onWithdraw={async (inputId) => {
-                try {
-                  await session.cancelQueuedInput(inputId);
-                } catch (error) {
-                  notify(errorText(error, t), 'error');
-                }
-              }}
-            />
+      )}
+      {snapshot?.blocked !== null && snapshot?.blocked !== undefined && (
+        <div className="banner dec">
+          <StateGlyph kind="decide" />
+          <div className="col sp" style={{ gap: 4 }}>
+            <div className="b6 c-dec">运行被阻塞</div>
+            <div className="t13">{snapshot.blocked.detail}</div>
+          </div>
+        </div>
+      )}
+      {error !== null && <div className="banner bad"><StateGlyph kind="block" /><div className="t13 sp">{error}</div></div>}
+
+      <div className="chat-body">
+        <div className="chat-main">
+          <div className="transcript">
+            <div className="transcript-inner">
+              {hasEarlier && (
+                <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
+              )}
+              {messages.length === 0 && <EmptyChat />}
+              {messages.map((message) => <MessageRow key={message.entryId} message={message} />)}
+              {queued.map((input) => (
+                <div key={input.inputId} className="tl">
+                  <StateGlyph kind="wait" />
+                  <span className="mono b5">排队</span>
+                  <span className="ell sp">{input.text ?? `${input.imageCount ?? 0} 张图片 · ${input.documentCount ?? 0} 个文档`}</span>
+                </div>
+              ))}
+              {running && (
+                <div className="tl">
+                  <StateGlyph kind="run" />
+                  <span className="b5 sp">主管在等待模型或成员。关闭页面不会停止工作。</span>
+                </div>
+              )}
+              {activity === 'idle' && interactions.length > 0 && (
+                <div className="tl" style={{ borderColor: 'var(--dec)' }}>
+                  <StateGlyph kind="decide" />
+                  <span className="b5 sp c-dec">有一个问题需要你回答，工作暂停在这里。</span>
+                </div>
+              )}
+              <div ref={tailRef} />
+            </div>
+          </div>
+
+          {interactions.length > 0 && (
+            <div className="composer-area" style={{ paddingBottom: 0 }}>
+              {interactions.map((interaction) => (
+                <QuestionCard key={interaction.interactionId} interaction={interaction} onAnswer={answer} />
+              ))}
+            </div>
+          )}
+
+          <div className="composer-area">
             <div className="comp">
-              <Composer
-                busy={slot.busy}
-                canStop={slot.currentInputId !== null && (slot.busy === 'processing' || slot.busy === 'stopping')}
-                disabled={projectId === '' || session.status !== 'connected'}
-                seed={draft}
-                onSeed={(inserted) => onDraftConsumed(inserted)}
-                onSubmit={submit}
-                onUpload={(file) => session.upload(file)}
-                onReleaseSight={() => {
-                  pinned.current = true;
-                  if (txRef.current !== null) txRef.current.scrollTop = txRef.current.scrollHeight;
-                }}
-                onStop={async () => {
-                  await session.stop().catch((error: unknown) => {
-                    notify(errorText(error, t), 'error');
-                    throw error;
-                  });
+              <textarea data-testid="composer"
+                value={draft}
+                placeholder={interactions.length > 0 ? '也可以继续补充，消息会排队；答复不排队，直接回到提问方。' : '补充当前 Task 的信息，或询问进展。其他话题请新开会话。'}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void send();
+                  }
                 }}
               />
+              <div className="row t12 f3">
+                <label className="btn gh ic sm" title="添加附件">
+                  <Icon name="paperclip" />
+                  <input type="file" hidden multiple onChange={async (event) => {
+                    const files = [...(event.target.files ?? [])];
+                    event.target.value = '';
+                    try {
+                      const uploaded = await Promise.all(files.map((file) => api.upload(file)));
+                      setAttachments((current) => [...current, ...uploaded].slice(0, 6));
+                    } catch (uploadError) {
+                      setError(errorText(uploadError));
+                    }
+                  }} />
+                </label>
+                <span className="sp" />
+                <span className="ell">Enter 发送 · Shift+Enter 换行 · 可粘贴图片与文档</span>
+                {running ? (
+                  <button type="button" className="btn sm" onClick={stop}>停止</button>
+                ) : (
+                  <button type="button" className="btn pri sm" onClick={send} disabled={draft.trim() === '' && attachments.length === 0}>发送</button>
+                )}
+              </div>
+              {attachments.length > 0 && (
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {attachments.map((attachment) => (
+                    <span key={attachment.id} className="chip">
+                      {attachment.kind === 'image' ? '图片' : attachment.name}
+                      <button type="button" className="btn gh ic sm" onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))} aria-label="移除附件"><Icon name="close" /></button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
+
+        {ledgerOpen && (
+          <aside className="ledger" aria-label="Task 账本">
+            <button type="button" className="btn gh sm" style={{ alignSelf: 'flex-end', margin: '8px 8px 0' }} onClick={() => setLedgerOpen(false)} aria-label="关闭 Task 账本"><Icon name="close" /></button>
+            {taskInfo === null ? (
+              <LedgerEmpty />
+            ) : (
+              <Ledger
+                task={task}
+                projectId={projectId}
+                onControl={async (command) => {
+                  if (task === null) return;
+                  try {
+                    await methods.taskControl(api, { projectId, taskId: task.task.taskId, expectedRevision: task.task.revision, command });
+                    refreshRef.current();
+                    onChanged();
+                  } catch (controlError) {
+                    setError(errorText(controlError));
+                  }
+                }}
+                onOpenReport={openReport}
+              />
+            )}
+          </aside>
+        )}
       </div>
-      <V6TaskLedger
-        rpc={session.rpc}
-        projectId={projectId}
-        detail={taskDetail}
-        pendingQuestions={openQuestions.length}
-        open={taskOpen}
-        onClose={() => setTaskOpen(false)}
-        onOpenFile={onOpenFile}
-        projectRealPath={projectRealPath}
-        onPause={() => void control('pause')}
-        onResume={() => void control('resume')}
-        onCancel={() => void control('cancel')}
-        onFollowMember={(sessionId) => setFollow(sessionId)}
-        controlPending={taskAction}
-      />
-      {follow !== null && followedMember !== undefined && (
-        <MemberDrawer
-          rpc={session.rpc}
-          projectId={projectId}
-          sessionId={follow}
-          label={roleLabel(followedMember.roleId)}
-          phaseLabel={phaseLabel(followedMember.phase)}
-          expectedKind={followedMember.expectedKind}
-          member={followedMember}
-          onClose={() => setFollow(null)}
-        />
+
+      {report !== null && (
+        <div className="overlay" onClick={() => setReport(null)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="报告">
+            <div className="row" style={{ padding: '16px 22px', borderBottom: '1px solid var(--ln)' }}>
+              <div className="b6 sp">{report.title}</div>
+              <button type="button" className="btn gh ic sm" onClick={() => setReport(null)} aria-label="关闭"><Icon name="close" /></button>
+            </div>
+            <pre className="pre" style={{ margin: 16, maxHeight: '68vh' }}>{report.text}</pre>
+          </div>
+        </div>
       )}
-    </section>
+    </div>
   );
+}
+
+function LedgerEmpty(): JSX.Element {
+  return (
+    <div className="col" style={{ padding: 16, gap: 14 }}>
+      <div className="cap">Task 账本</div>
+      <div className="b6">还没有 Task</div>
+      <div className="t13 f2">讨论不产生 Task。开始实施或设计后，这里会出现计划、阶段和报告。</div>
+    </div>
+  );
+}
+
+function Ledger({
+  task,
+  onControl,
+  onOpenReport,
+}: {
+  task: TaskDetail | null;
+  projectId: string;
+  onControl: (command: 'pause' | 'resume' | 'cancel') => Promise<void>;
+  onOpenReport: (resultId: string) => Promise<void>;
+}): JSX.Element {
+  const [tab, setTab] = useState<'progress' | 'plan' | 'reports'>('progress');
+  if (task === null) return <div className="loading" style={{ padding: 16 }}>读取 Task…</div>;
+  const info = task.task;
+  const status = taskState(info.status);
+  const flow = flowOf(info, task.members);
+
+  return (
+    <div className="col" style={{ padding: 16, gap: 14 }}>
+      <div className="row">
+        <span className="mono b6">{info.taskId}</span>
+        <StateChip kind={status.kind} label={status.label} />
+        <span className="sp" />
+        <span className="mono t12 f3">{timeLabel(info.updatedAt)}</span>
+      </div>
+      <div className="b6" style={{ fontSize: 15 }}>{info.goal}</div>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <span className="chip">{workKindName(info.workKind)}</span>
+        {info.verificationProfile !== null && <span className="chip">验证档 {info.verificationProfile}</span>}
+        {info.backlogIds.map((id) => <span key={id} className="chip mono">{id}</span>)}
+        {info.branchName !== null && <span className="chip mono">⎇ {info.branchName}</span>}
+      </div>
+      <div className="row" style={{ gap: 6 }}>
+        {info.status === 'paused' || info.status === 'pausing' ? (
+          <button type="button" className="btn sm" onClick={() => onControl('resume')}>继续</button>
+        ) : (
+          <button type="button" className="btn sm" onClick={() => onControl('pause')}><Icon name="pause" />暂停</button>
+        )}
+        <button type="button" className="btn gh sm" onClick={() => onControl('cancel')}>取消 Task</button>
+      </div>
+      <div className="row" style={{ borderBottom: '1px solid var(--ln)' }}>
+        <button type="button" className={`tab${tab === 'progress' ? ' on' : ''}`} onClick={() => setTab('progress')}>进展</button>
+        <button type="button" className={`tab${tab === 'plan' ? ' on' : ''}`} onClick={() => setTab('plan')}>Plan</button>
+        <button type="button" className={`tab${tab === 'reports' ? ' on' : ''}`} onClick={() => setTab('reports')}>报告 · {task.results.length}</button>
+      </div>
+      {tab === 'progress' && (
+        <div className="col" style={{ gap: 0 }}>
+          {flow.map((step, index) => (
+            <div key={`${step.phase}-${step.round}-${index}`} className="ph">
+              {step.kind === 'plan' ? <div className="ln dash" /> : null}
+              <StateGlyph kind={step.kind} />
+              <div className="col sp" style={{ gap: 2, paddingBottom: step.kind === 'plan' ? 0 : 4 }}>
+                <div className={`t13${step.kind === 'run' ? ' b6 c-run' : ' b5'}`}>
+                  {phaseName(step.phase)}{step.round > 1 ? ` · 第 ${step.round} 轮` : ''}
+                </div>
+                {step.members > 0 && <div className="t12 f3">{step.members} 名成员{step.running > 0 ? ` · ${step.running} 运行中` : ''}</div>}
+              </div>
+            </div>
+          ))}
+          <div className="cap" style={{ marginTop: 6 }}>成员</div>
+          {task.members.map((member) => (
+            <div key={member.sessionId} className="row t12 f2" style={{ minHeight: 28 }}>
+              <StateGlyph kind={member.activity === 'processing' ? 'run' : member.activity === 'queued' ? 'wait' : member.lastInputStatus === 'completed' ? 'done' : member.lastInputStatus === null ? 'plan' : 'block'} size={12} />
+              <span className="mono">{member.roleId}</span>
+              <span className="ell sp">{phaseName(member.phase)}{member.label === null ? '' : ` · ${member.label}`}</span>
+            </div>
+          ))}
+          <div className="cap" style={{ marginTop: 8 }}>范围检查</div>
+          <div className="t12 f2">声明 {task.scopeCheck?.declared?.length ?? 0} 个路径 · 越界 {task.scopeCheck?.outOfScope?.length ?? 0}</div>
+        </div>
+      )}
+      {tab === 'plan' && (task.plan === null ? <div className="empty-note">没有 Plan</div> : <pre className="pre">{task.plan.markdown}</pre>)}
+      {tab === 'reports' && (
+        <div className="col" style={{ gap: 8 }}>
+          {task.results.map((result) => (
+            <button key={result.resultId} type="button" className="card" style={{ padding: '10px 12px', textAlign: 'left' }} onClick={() => onOpenReport(result.resultId)}>
+              <div className="row">
+                <StateChip kind={result.verdict === 'passed' ? 'done' : result.verdict === 'failed' ? 'block' : 'unknown'} label={result.verdict === 'passed' ? '通过' : result.verdict === 'failed' ? '未通过' : '待核实'} small />
+                <span className="mono t11 f3 sp">{timeLabel(result.createdAt)}</span>
+              </div>
+              <div className="t13" style={{ marginTop: 4 }}>{result.summary}</div>
+            </button>
+          ))}
+          {task.results.length === 0 && <div className="empty-note">还没有报告</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuestionCard({ interaction, onAnswer }: { interaction: PendingInteraction; onAnswer: (interaction: PendingInteraction, response: string | boolean) => Promise<void> }): JSX.Element {
+  const [selected, setSelected] = useState<number | null>(null);
+  const [custom, setCustom] = useState('');
+  const options = interaction.options ?? [];
+  const confirmOnly = interaction.method === 'confirm' && options.length === 0;
+  const canConfirm = confirmOnly || selected !== null || custom.trim() !== '';
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      const number = Number(event.key);
+      if (Number.isInteger(number) && number >= 1 && number <= options.length) setSelected(number - 1);
+      if (event.key === 'Enter' && canConfirm) {
+        if (confirmOnly) void onAnswer(interaction, true);
+        else void onAnswer(interaction, selected === null ? custom.trim() : options[selected] ?? '');
+      }
+      if (event.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [canConfirm, confirmOnly, custom, interaction, onAnswer, options, selected]);
+
+  const answer = (): void => {
+    if (!canConfirm) return;
+    void onAnswer(interaction, confirmOnly ? true : selected === null ? custom.trim() : options[selected] ?? '');
+  };
+
+  return (
+    <div className="card question-card col" role="group" aria-label="等你回答">
+      <div className="row">
+        <StateGlyph kind="decide" />
+        <span className="t12 c-dec b6">等你回答</span>
+        <span className="t12 f2 ell sp">{interaction.title}</span>
+      </div>
+      {interaction.message !== null && interaction.message !== '' && <div className="t13 f2">{interaction.message}</div>}
+      {confirmOnly ? (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn pri" onClick={() => onAnswer(interaction, true)}>是</button>
+          <button type="button" className="btn" onClick={() => onAnswer(interaction, false)}>否</button>
+        </div>
+      ) : (
+        <>
+          {options.map((option, index) => (
+            <button key={option} type="button" className={`opt${selected === index ? ' on' : ''}`} onClick={() => { setSelected(index); setCustom(''); }}>
+              <span className="kbd">{index + 1}</span>
+              <span>{option}</span>
+            </button>
+          ))}
+          <button type="button" className={`opt dashed${custom.trim() !== '' ? ' on' : ''}`} onClick={() => setSelected(null)}>
+            <span className="kbd">{options.length + 1}</span>
+            <input value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="自行输入…" style={{ border: 0, flex: 1, minWidth: 0 }} />
+          </button>
+        </>
+      )}
+      <div className="row t12 f3">
+        <span className="sp">{confirmOnly ? 'Enter 确认 · 未答复不视为同意' : '数字键直选 · Enter 确认 · Esc 稍后 · 未答复不视为同意'}</span>
+        <button type="button" className="btn sm" onClick={() => { setSelected(null); setCustom(''); }}>稍后</button>
+        <button type="button" className="btn pri sm" disabled={!canConfirm} onClick={answer}>确认</button>
+      </div>
+    </div>
+  );
+}
+
+function MessageRow({ message }: { message: TranscriptMessage }): JSX.Element {
+  const text = flattenText(message.content);
+  const toolText = flattenText(message.content, true);
+  if (message.role === 'user') return <div className="message u">{text}</div>;
+  if (message.role === 'toolResult' || message.toolName !== undefined) {
+    return (
+      <details className="tl" style={{ minHeight: 30, height: 'auto', padding: '4px 10px' }}>
+        <summary className="row" style={{ gap: 8 }}>
+          <StateGlyph kind={message.isError === true ? 'block' : 'done'} size={12} />
+          <span className="mono b5">{message.toolName ?? 'tool'}</span>
+          <span className="mono f2 ell sp">{toolText}</span>
+        </summary>
+        <pre className="pre" style={{ marginTop: 8 }}>{toolText}</pre>
+      </details>
+    );
+  }
+  if (text.trim() === '') return <div className="tl"><StateGlyph kind="done" size={12} /><span className="mono b5 sp">{message.role}</span></div>;
+  return <div className="message">{text}</div>;
+}
+
+function EmptyChat(): JSX.Element {
+  return (
+    <div className="col" style={{ gap: 18, maxWidth: 560 }}>
+      <div className="t28 b6">想到哪说到哪。</div>
+      <div className="f2">主管先陪你讨论。只有你明确开口，它才会记待办或开始交付。</div>
+      <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="idle" /><span className="sp t13">“先聊聊有没有必要”</span><span className="t12 f3">只讨论</span></div>
+      <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="plan" /><span className="sp t13">“记下来”</span><span className="t12 f3">记一条待办，不开工</span></div>
+      <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="run" /><span className="sp t13">“先设计”</span><span className="t12 f3">建设计 Task，出规格和切片</span></div>
+      <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="run" /><span className="sp t13">“实施 B-41”</span><span className="t12 f3">建实施 Task，进入交付</span></div>
+    </div>
+  );
+}
+
+function flattenText(content: unknown, compact = false): string {
+  if (content === null || content === undefined) return '';
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((item) => flattenText(item, compact)).filter((value) => value !== '').join(compact ? ' ' : '\n\n');
+  if (typeof content !== 'object') return String(content);
+  const object = content as Record<string, unknown>;
+  if (object.type === 'text' && typeof object.text === 'string') return object.text;
+  if (object.type === 'thinking' && typeof object.thinking === 'string') return compact ? '思考' : object.thinking;
+  if (object.type === 'toolCall' || object.type === 'tool_use') {
+    return compact ? `${String(object.name ?? 'tool')} ${JSON.stringify(object.arguments ?? object.input ?? {})}` : JSON.stringify(object.arguments ?? object.input ?? {}, null, 2);
+  }
+  if (object.type === 'image') return compact ? '[图片]' : '';
+  if (typeof object.text === 'string') return object.text;
+  if (compact) return '';
+  try {
+    return JSON.stringify(content, null, 2);
+  } catch {
+    return '';
+  }
+}
+
+function classifyError(code: string, message: string): string {
+  if (code === 'MODEL_ERROR' || code === 'MODEL_UNAVAILABLE') return '请检查服务商余额，或在设置里换一个模型。这条消息没有被执行，重试不会重复执行任何操作。';
+  if (message !== '') return message;
+  return '运行没有完成。';
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof RpcError) return `${error.code}: ${error.message}`;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+function tokenShort(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1000) return `${Math.round(value / 1000)}k`;
+  return String(value);
+}
+
+function taskState(status: string): { kind: 'run' | 'done' | 'block' | 'paused'; label: string } {
+  switch (status) {
+    case 'completed': return { kind: 'done', label: '已完成' };
+    case 'cancelled': return { kind: 'block', label: '已取消' };
+    case 'paused': case 'pausing': return { kind: 'paused', label: '已暂停' };
+    case 'resuming': case 'processing': return { kind: 'run', label: '运行中' };
+    default: return { kind: 'run', label: '实施中' };
+  }
+}
+
+interface FlowStep {
+  phase: string;
+  round: number;
+  kind: 'run' | 'decide' | 'wait' | 'paused' | 'block' | 'done' | 'idle' | 'plan';
+  members: number;
+  running: number;
+}
+
+function flowOf(task: TaskSummary, members: readonly TaskMember[]): FlowStep[] {
+  const phases = new Map<string, number>();
+  for (const member of members) phases.set(member.phase, (phases.get(member.phase) ?? 0) + 1);
+  const steps: FlowStep[] = [...phases.entries()].map(([phase, count], index) => {
+    const phaseMembers = members.filter((member) => member.phase === phase);
+    return {
+      phase,
+      round: index + 1,
+      kind: phaseMembers.some((member) => member.activity === 'processing')
+        ? 'run'
+        : phaseMembers.some((member) => member.lastInputStatus === 'failed')
+          ? 'block'
+          : 'done',
+      members: count,
+      running: phaseMembers.filter((member) => member.activity === 'processing').length,
+    };
+  });
+  const order = ['clarify', 'analyze', 'design', 'plan', 'develop', 'review', 'test', 'settle'];
+  const current = Math.max(order.indexOf(task.phase), ...steps.map((step) => order.indexOf(step.phase)));
+  const sequence = task.workKind === 'design' ? ['clarify', 'analyze', 'design', 'review', 'settle'] : ['plan', 'develop', 'review', ...(task.requiresTest ? ['test'] : []), 'settle'];
+  const tail = sequence.filter((phase) => order.indexOf(phase) > current).map((phase): FlowStep => ({ phase, round: 1, kind: 'plan', members: 0, running: 0 }));
+  return [...steps, ...tail];
 }

@@ -1,270 +1,603 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { RpcClient } from '../../api/rpc';
-import { newRequestId } from '../../api/rpc';
+import type { CSSProperties, JSX, ReactNode } from 'react';
+import { Api, RpcError, methods } from '../api';
+import type { ProjectRow, StateKind, WorktreeRow, WorktreesView } from '../types';
+import { Empty, ErrorNote, Icon, Loading, StateGlyph, phaseName } from '../ui';
 
-interface WorkspaceTask {
-  readonly taskId: string;
-  readonly goal: string;
-  readonly status: string;
-  readonly phase: string;
-  readonly revision: number;
-  readonly branchName: string | null;
-  readonly workspaceState: string;
-  readonly sessionIds: readonly string[];
-  readonly path?: string | null;
-  readonly exists?: boolean;
-  readonly ahead?: number | null;
-  readonly behind?: number | null;
-  readonly dirtyFiles?: number | null;
-  readonly dirtyPaths?: readonly string[];
-  readonly changedPaths?: readonly string[];
-  readonly expected?: string;
-  readonly removable?: boolean;
+/**
+ * Git 工作区页（workbench-v6/10-workspace + 11-workspace-clean）。
+ * 只读数据来自 project.worktrees；唯一的写操作是 task.workspace.remove，
+ * 且只对 removable === true 且 Task 已终态（completed/cancelled）的行开放。
+ */
+
+type CleanTarget =
+  | { kind: 'single'; row: WorktreeRow }
+  | { kind: 'batch'; rows: WorktreeRow[] }
+  | { kind: 'merge'; row: WorktreeRow };
+
+export interface WorkspacePageProps {
+  api: Api;
+  project: ProjectRow;
+  onChanged: () => void;
 }
 
-interface WorkspacesRead {
-  readonly projectId: string;
-  readonly git: boolean;
-  readonly main: {
-    readonly path: string;
-    readonly branch: string | null;
-    readonly dirtyFiles: number | null;
-    readonly changedPaths: readonly string[];
-    readonly tasks: readonly WorkspaceTask[];
-  };
-  readonly worktrees: readonly WorkspaceTask[];
-  readonly residual: readonly WorkspaceTask[];
-  readonly overlaps: readonly { readonly path: string; readonly taskIds: readonly string[] }[];
-  readonly worktreeCount: number;
-  readonly residualCount: number;
-  readonly reclaimedCount: number;
+const CELL = (width: number): CSSProperties => ({ width, flex: 'none' });
+const ROW_STYLE: CSSProperties = { padding: '14px 18px', gap: 16, borderBottom: '1px solid var(--ln)', alignItems: 'center' };
+
+function canClean(row: WorktreeRow): boolean {
+  return row.removable === true && (row.status === 'completed' || row.status === 'cancelled');
 }
 
-export interface V6WorkspacePageProps {
-  readonly rpc: RpcClient;
-  readonly projectId: string;
-  readonly onOpenSession: (sessionId: string) => void;
-  readonly onOpenFiles: (taskId?: string) => void;
-  readonly notify: (message: string, kind?: 'info' | 'success' | 'error') => void;
+// project.worktrees 返回的 main.tasks 是每个 Task 的 usage 对象，但共享的 WorktreesView
+// 类型仍声明为 string[]；在共享类型修正前先在本地重述真实形状。
+type MainTask = Pick<WorktreeRow, 'goal' | 'phase' | 'status' | 'taskId'>;
+
+function statusLabel(status: string): string {
+  if (status === 'completed') return '已完成';
+  if (status === 'cancelled') return '已取消';
+  if (status === 'paused' || status === 'pausing') return '已暂停';
+  return '进行中';
 }
 
-function expectedText(value: string | undefined): string {
-  if (value === 'fast_forward') return '提交后直接收口';
-  if (value === 'rebase') return 'main 已前移，需 rebase 后重验';
-  if (value === 'keep_branch') return '主区不干净，保留分支收口';
-  if (value === 'manual_merge') return '需要你手动合并';
-  return '—';
+function statusGlyph(status: string): StateKind {
+  if (status === 'completed') return 'done';
+  if (status === 'cancelled') return 'decide';
+  if (status === 'paused' || status === 'pausing') return 'wait';
+  return 'run';
 }
 
-export function V6WorkspacePage({ rpc, projectId, onOpenSession, onOpenFiles, notify }: V6WorkspacePageProps) {
-  const [data, setData] = useState<WorkspacesRead | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [cleaning, setCleaning] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<WorkspaceTask | null>(null);
-  const [all, setAll] = useState(false);
 
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      const read = await rpc.call<WorkspacesRead>('project.worktrees', { projectId });
-      setData(read);
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [rpc, projectId]);
+function aheadOf(row: WorktreeRow): number {
+  return typeof row.ahead === 'number' && row.ahead > 0 ? row.ahead : 0;
+}
+
+
+function dirtyLabel(value: number | null): string {
+  if (value === null) return '—';
+  if (value === 0) return '无';
+  return `${value} 个`;
+}
+
+function expectedInfo(expected: string): { text: string; cls: string } {
+  switch (expected) {
+    case 'fast_forward': return { text: '提交后直接收口', cls: 'f2' };
+    case 'rebase': return { text: 'main 已前移，需 rebase 后重验', cls: 'c-dec' };
+    case 'keep_branch': return { text: '不会自动合入，保留分支', cls: 'f2' };
+    case 'manual_merge': return { text: '需要你手动合并', cls: 'f2' };
+    default: return { text: expected === '' ? '—' : expected, cls: 'f2' };
+  }
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof RpcError) return `${error.code}: ${error.message}`;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+function cleanErrorText(error: unknown): string {
+  if (error instanceof RpcError) {
+    if (error.code === 'VERSION_CONFLICT') return 'Task 状态刚有变化，请刷新后重试。';
+    if (error.code === 'WORKSPACE_BUSY') return '工作区目录正被占用（可能有进程在里面），关闭后重试。';
+    if (error.code === 'INVALID_ARGUMENT') return '只有已结束（完成或取消）的 Task 才能清理工作区。';
+    if (error.code === 'NOT_FOUND') return '找不到这个 Task，请刷新后重试。';
+    return `${error.code}: ${error.message}`;
+  }
+  return errorText(error);
+}
+
+function RelativeCell({ row }: { row: WorktreeRow }): JSX.Element {
+  const ahead = aheadOf(row);
+  const behind = typeof row.behind === 'number' && row.behind > 0 ? row.behind : 0;
+  if (ahead === 0 && behind === 0) {
+    return <span className="mono t12 f2">与 main 一致</span>;
+  }
+  return (
+    <span className="mono t12 f2">
+      {ahead > 0 && <span>↑{ahead}</span>}
+      {ahead > 0 && behind > 0 && ' '}
+      {behind > 0 && <span className="c-dec">↓{behind}</span>}
+    </span>
+  );
+}
+
+function UsageCell({ title, sub }: { title: ReactNode; sub: ReactNode }): JSX.Element {
+  return (
+    <div className="col sp" style={{ gap: 2, minWidth: 0 }}>
+      <span className="t13 ell">{title}</span>
+      <span className="t12 f2 ell">{sub}</span>
+    </div>
+  );
+}
+
+function NameCell({ name, sub }: { name: string; sub: string }): JSX.Element {
+  return (
+    <div className="col" style={{ width: 250, flex: 'none', gap: 2, minWidth: 0 }}>
+      <span className="b6 mono ell" style={{ fontSize: 13, color: 'var(--fg)' }}>{name}</span>
+      <span className="mono t11 f2 ell">{sub}</span>
+    </div>
+  );
+}
+
+function TaskRow(props: {
+  glyph: StateKind;
+  name: string;
+  nameSub: string;
+  usageTitle: ReactNode;
+  usageSub: ReactNode;
+  rel: ReactNode;
+  dirty: string;
+  expectedText: string;
+  expectedCls: string;
+  actions: ReactNode;
+  highlight?: boolean;
+}): JSX.Element {
+  return (
+    <div className="row" style={{ ...ROW_STYLE, ...(props.highlight ? { background: 'var(--decbg)' } : {}) }}>
+      <span style={{ width: 14, flex: 'none', display: 'flex', justifyContent: 'center' }}>
+        <StateGlyph kind={props.glyph} size={14} />
+      </span>
+      <NameCell name={props.name} sub={props.nameSub} />
+      <UsageCell title={props.usageTitle} sub={props.usageSub} />
+      <span style={CELL(120)}>{props.rel}</span>
+      <span className="t12 f2" style={CELL(80)}>{props.dirty}</span>
+      <span className={`t12 ${props.expectedCls}`} style={CELL(190)}>{props.expectedText}</span>
+      <div className="row" style={{ ...CELL(130), justifyContent: 'flex-end', gap: 6 }}>{props.actions}</div>
+    </div>
+  );
+}
+
+function TableHead(): JSX.Element {
+  return (
+    <div className="row" style={{ padding: '10px 18px', gap: 16, borderBottom: '1px solid var(--ln)' }}>
+      <span style={{ width: 14, flex: 'none' }} />
+      <span className="th" style={{ border: 0, padding: 0, width: 250, flex: 'none' }}>工作区</span>
+      <span className="th" style={{ border: 0, padding: 0, flex: 1 }}>谁在用</span>
+      <span className="th" style={{ border: 0, padding: 0, width: 120, flex: 'none' }}>相对 main</span>
+      <span className="th" style={{ border: 0, padding: 0, width: 80, flex: 'none' }}>未提交</span>
+      <span className="th" style={{ border: 0, padding: 0, width: 190, flex: 'none' }}>收口时会怎样</span>
+      <span className="th" style={{ border: 0, padding: 0, width: 130, flex: 'none' }} />
+    </div>
+  );
+}
+
+export function WorkspacePage({ api, project, onChanged }: WorkspacePageProps): JSX.Element {
+  const [view, setView] = useState<WorktreesView | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [dialog, setDialog] = useState<CleanTarget | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const reload = useCallback((): void => setReloadKey((value) => value + 1), []);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    let alive = true;
+    methods.worktrees(api, project.projectId)
+      .then((next) => {
+        if (!alive) return;
+        setView(next);
+        setLoadError(null);
+      })
+      .catch((error: unknown) => {
+        if (alive) setLoadError(errorText(error));
+      });
+    return () => { alive = false; };
+  }, [api, project.projectId, reloadKey]);
 
-  const remove = async (task: WorkspaceTask): Promise<boolean> => {
-    setCleaning(task.taskId);
+  const openSingle = useCallback((row: WorktreeRow): void => {
+    setDialogError(null);
+    setDialog({ kind: 'single', row });
+  }, []);
+
+  const openBatch = useCallback((rows: WorktreeRow[]): void => {
+    setDialogError(null);
+    setDialog({ kind: 'batch', rows });
+  }, []);
+
+  const openMerge = useCallback((row: WorktreeRow): void => {
+    setDialogError(null);
+    setDialog({ kind: 'merge', row });
+  }, []);
+
+  const closeDialog = useCallback((): void => {
+    if (!confirmBusy) setDialog(null);
+  }, [confirmBusy]);
+
+  const confirmSingle = useCallback(async (): Promise<void> => {
+    if (dialog === null || dialog.kind !== 'single') return;
+    const row = dialog.row;
+    if (!canClean(row)) return;
+    setConfirmBusy(true);
+    setDialogError(null);
     try {
-      await rpc.call(
-        'task.workspace.remove',
-        { projectId, taskId: task.taskId, expectedRevision: task.revision },
-        { requestId: newRequestId('workspace-remove') },
-      );
-      setConfirm(null);
-      await reload();
-      notify(`${task.taskId} 已清理；未合入分支保留`, 'success');
-      return true;
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : String(cause), 'error');
-      return false;
+      const result = await methods.taskWorkspaceRemove(api, {
+        projectId: project.projectId,
+        taskId: row.taskId,
+        expectedRevision: row.revision,
+      });
+      setDialog(null);
+      reload();
+      onChanged();
+      if (result.branchName !== null) {
+        setNotice(`分支 ${result.branchName} 保留在 Git 里；未合并的分支不会随清理删除，可在「残留」里继续处理。`);
+      }
+    } catch (error) {
+      setDialogError(cleanErrorText(error));
     } finally {
-      setCleaning(null);
+      setConfirmBusy(false);
     }
-  };
-
-  const cleanAll = async (): Promise<void> => {
-    if (data === null) return;
-    setAll(true);
-    for (const task of data.residual) {
-      await remove(task);
+  }, [api, dialog, onChanged, project.projectId, reload]);
+  const confirmBatch = useCallback(async (): Promise<void> => {
+    if (dialog === null || dialog.kind !== 'batch') return;
+    const rows = dialog.rows.filter(canClean);
+    if (rows.length === 0) return;
+    setConfirmBusy(true);
+    setDialogError(null);
+    let cleaned = 0;
+    let failure: string | null = null;
+    for (const row of rows) {
+      try {
+        await methods.taskWorkspaceRemove(api, {
+          projectId: project.projectId,
+          taskId: row.taskId,
+          expectedRevision: row.revision,
+        });
+        cleaned += 1;
+        onChanged();
+        reload();
+      } catch (error) {
+        failure = `清理 ${row.taskId} 失败：${cleanErrorText(error)}`;
+        break;
+      }
     }
-    setAll(false);
-  };
+    setConfirmBusy(false);
+    if (failure !== null) {
+      setDialogError(cleaned > 0 ? `已清理 ${cleaned} 个，${failure}` : failure);
+      return;
+    }
+    setDialog(null);
+    setNotice(`已清理 ${cleaned} 个残留工作区，分支默认保留。`);
+  }, [api, dialog, onChanged, project.projectId, reload]);
 
-  const rows = data === null ? [] : [
-    {
-      key: 'main',
-      branch: data.main.branch ?? 'main',
-      path: data.main.path,
-      tasks: data.main.tasks,
-      ahead: 0,
-      behind: 0,
-      dirty: data.main.dirtyFiles,
-      expected: '提交后直接收口',
-      task: null as WorkspaceTask | null,
-      residual: false,
-    },
-    ...data.worktrees.map((task) => ({
-      key: task.taskId,
-      branch: task.branchName ?? task.taskId,
-      path: task.path ?? '',
-      tasks: [task],
-      ahead: task.ahead ?? null,
-      behind: task.behind ?? null,
-      dirty: task.dirtyFiles ?? null,
-      expected: expectedText(task.expected),
-      task,
-      residual: false,
-    })),
-    ...data.residual.map((task) => ({
-      key: `r-${task.taskId}`,
-      branch: task.branchName ?? task.taskId,
-      path: task.path ?? '工作区已回收 · 分支保留',
-      tasks: [task],
-      ahead: task.ahead ?? null,
-      behind: task.behind ?? null,
-      dirty: 0,
-      expected: '需要你手动合并',
-      task,
-      residual: true,
-    })),
-  ];
+  const mainTasks: MainTask[] = view === null ? [] : view.main.tasks;
+  const mainTask = mainTasks[0];
+  const branchLabels = new Map<string, string>();
+  if (view !== null) {
+    for (const task of mainTasks) branchLabels.set(task.taskId, `main（${task.taskId}）`);
+    for (const row of [...view.worktrees, ...view.residual]) {
+      branchLabels.set(row.taskId, `${row.branchName === null ? row.taskId : row.branchName.replace(/^kaiming\//, '')}（${row.taskId}）`);
+    }
+  }
+
+  const residualCleanable = view === null ? [] : view.residual.filter(canClean);
+
+  const renderDialog = (): JSX.Element | null => {
+    if (dialog === null) return null;
+
+    if (dialog.kind === 'merge') {
+      const row = dialog.row;
+      const branch = row.branchName ?? row.taskId;
+      return (
+        <div className="overlay" role="presentation" onClick={closeDialog}>
+          <div
+            className="modal col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="合并说明"
+            style={{ width: 520, padding: '20px 22px', gap: 14 }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="row">
+              <span className="b6 t16 sp">合并说明 · {branch}</span>
+              <button className="btn gh ic sm" aria-label="关闭" onClick={closeDialog}><Icon name="close" /></button>
+            </div>
+            <p className="t13 f2">
+              {aheadOf(row) > 0
+                ? <>这个分支领先 main {aheadOf(row)} 个提交，没有被自动合并。要收走它，需要你在终端手动处理：</>
+                : '这个分支没有被自动合并。要收走它，需要你在终端手动处理：'}
+            </p>
+            <div className="pre">git checkout main{'\n'}git merge {branch}</div>
+            <p className="t13 f2">如果不再需要这些改动，可以放弃分支（领先提交不可恢复）：</p>
+            <div className="pre">git branch -D {branch}</div>
+            <p className="t12 f3">这里的「清理」只回收工作区目录；合并或删除分支的操作在你的终端执行。</p>
+            <div className="row" style={{ justifyContent: 'flex-end', paddingTop: 4 }}>
+              <button className="btn" onClick={closeDialog}>知道了</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (dialog.kind === 'batch') {
+      const rows = dialog.rows.filter(canClean);
+      const dirtyTotal = rows.reduce((sum, row) => sum + Math.max(row.dirtyFiles, 0), 0);
+      return (
+        <div className="overlay" role="presentation" onClick={closeDialog}>
+          <div
+            className="modal col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="清理全部残留"
+            style={{ width: 520, padding: '20px 22px', gap: 14 }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="row">
+              <span className="b6 t16 sp">清理全部残留（{rows.length} 个）？</span>
+              <button className="btn gh ic sm" aria-label="关闭" onClick={closeDialog}><Icon name="close" /></button>
+            </div>
+            <p className="t13 f2">这些残留工作区都没有会话在用，清理会逐个：</p>
+            <div className="col" style={{ gap: 6 }}>
+              <div className="row t13">
+                <StateGlyph kind="done" size={13} />
+                <span>删除各自的工作区目录</span>
+              </div>
+              <div className={`row t13${dirtyTotal > 0 ? ' c-bad' : ''}`}>
+                <StateGlyph kind={dirtyTotal > 0 ? 'block' : 'done'} size={13} />
+                <span>{dirtyTotal > 0 ? `丢弃其中共 ${dirtyTotal} 个未提交文件（不可恢复）` : '都没有未提交的文件'}</span>
+              </div>
+              <div className="row t13">
+                <StateGlyph kind="idle" size={13} />
+                <span>默认保留分支，以后仍可查看历史报告</span>
+              </div>
+            </div>
+            <div className="col card" style={{ padding: '10px 12px', gap: 8 }}>
+              {rows.map((row) => (
+                <div className="row t13" key={row.taskId}>
+                  <StateGlyph kind={statusGlyph(row.status)} size={13} />
+                  <span className="mono b5 sp ell">{row.branchName ?? row.taskId}</span>
+                  <span className="t12 f3">
+                    {row.taskId} · {statusLabel(row.status)}{row.dirtyFiles > 0 ? ` · ${row.dirtyFiles} 个未提交` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {dialogError !== null && <ErrorNote>{dialogError}</ErrorNote>}
+            <div className="row" style={{ paddingTop: 4 }}>
+              <span className="t12 f3 sp">Task 未结束的工作区不能清理</span>
+              <button className="btn" onClick={closeDialog} disabled={confirmBusy}>取消</button>
+              <button className="btn danger" onClick={() => void confirmBatch()} disabled={confirmBusy || rows.length === 0} data-testid="workspace-clean-all-confirm">
+                {confirmBusy ? '清理中…' : '全部清理'}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const row = dialog.row;
+    const branch = row.branchName;
+    const hasDir = row.path !== null && row.path !== '' && row.exists;
+    const ahead = aheadOf(row);
+    return (
+      <div className="overlay" role="presentation" onClick={closeDialog}>
+        <div
+          className="modal col"
+          role="dialog"
+          aria-modal="true"
+          aria-label="清理工作区"
+          style={{ width: 520, padding: '20px 22px', gap: 14 }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="row">
+            <span className="b6 t16 sp">清理 {branch ?? row.taskId}？</span>
+            <button className="btn gh ic sm" aria-label="关闭" onClick={closeDialog}><Icon name="close" /></button>
+          </div>
+          <p className="t13 f2">
+            {row.taskId} {statusLabel(row.status)}，不再有会话在这个 Worktree 里工作。清理会：
+          </p>
+          <div className="col" style={{ gap: 6 }}>
+            <div className="row t13">
+              <StateGlyph kind={hasDir ? 'done' : 'idle'} size={13} />
+              <span>
+                {hasDir
+                  ? <>删除目录 <span className="mono" style={{ fontSize: 12 }}>{row.path}</span></>
+                  : '工作区目录已回收，没有目录可删'}
+              </span>
+            </div>
+            <div className={`row t13${row.dirtyFiles > 0 ? ' c-bad' : ''}`}>
+              <StateGlyph kind={row.dirtyFiles > 0 ? 'block' : 'done'} size={13} />
+              <span>
+                {row.dirtyFiles > 0
+                  ? `丢弃其中 ${row.dirtyFiles} 个未提交文件（不可恢复）`
+                  : '没有未提交的文件'}
+              </span>
+            </div>
+            {branch !== null && (
+              row.workspaceState === 'merged' ? (
+                <div className="row t13">
+                  <StateGlyph kind="done" size={13} />
+                  <span>分支 <span className="mono" style={{ fontSize: 12 }}>{branch}</span> 已合入 main，清理时会一并删除</span>
+                </div>
+              ) : (
+                <div className="row t13">
+                  <StateGlyph kind="idle" size={13} />
+                  <span>
+                    默认保留分支 <span className="mono" style={{ fontSize: 12 }}>{branch}</span>
+                    {ahead > 0 ? `（领先 main ${ahead} 个提交，未合并）` : ''}，以后仍可查看历史报告
+                  </span>
+                </div>
+              )
+            )}
+          </div>
+          {dialogError !== null && <ErrorNote>{dialogError}</ErrorNote>}
+          <div className="row" style={{ paddingTop: 4 }}>
+            <span className="t12 f3 sp">Task 未结束的工作区不能清理</span>
+            <button className="btn" onClick={closeDialog} disabled={confirmBusy}>取消</button>
+            <button className="btn danger" onClick={() => void confirmSingle()} disabled={confirmBusy || !canClean(row)} data-testid="workspace-clean-confirm">
+              {confirmBusy ? '清理中…' : '清理'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <section className="v6-page" data-testid="v6-workspace">
-      <div className="v6-page-in">
-        <div className="v6-page-head">
-          <div>
-            <h1>Git 工作区</h1>
-            <div className="sub">
-              main + {data?.worktreeCount ?? 0} 个 Worktree · 残留 {data?.residualCount ?? 0} · 已回收 {data?.reclaimedCount ?? 0}
-            </div>
-          </div>
-          <span className="sp" />
-          <span className="t12 f3">第二个同时进行的写 Task 自动开 Worktree，放在仓库外</span>
-          <button type="button" className="btn sm" onClick={() => void reload()}>刷新</button>
-        </div>
-        {error !== null && <div className="v6-alert">{error}</div>}
-        {data !== null && !data.git && <div className="v6-alert">这个项目不是 Git 仓库；只显示数据库里的 Task 与工作区记录。</div>}
-        {data === null ? <div className="v6-lane-empty">读取中…</div> : (
-          <>
-            <div className="card" style={{ overflow: 'hidden' }}>
-              <table className="v6-ws-table">
-                <thead>
-                  <tr><th /><th>工作区</th><th>谁在用</th><th>相对 main</th><th>未提交</th><th>收口时会怎样</th></tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.key}>
-                      <td style={{ width: 26 }}><span className={`v6-status-dot ${row.residual ? 'dec' : row.key === 'main' ? 'idle' : 'run'}`} /></td>
-                      <td>
-                        <div className="row"><b className="branch">{row.key === 'main' ? 'main' : `⎇ ${row.branch}`}</b>{row.residual && <span className="tag">残留</span>}</div>
-                        <div className="path ell">{row.path}</div>
-                      </td>
-                      <td>
-                        {row.tasks.length === 0 && <span className="muted">无会话使用</span>}
-                        {row.tasks.map((task) => (
-                          <div key={task.taskId} className="row" style={{ marginBottom: 3 }}>
-                            <span className="t13 ell">{task.goal}</span>
-                            <span className="sp" />
-                            {task.sessionIds[0] !== undefined && <button type="button" className="btn gh sm" onClick={() => onOpenSession(task.sessionIds[0] ?? '')}>会话</button>}
-                          </div>
-                        ))}
-                      </td>
-                      <td>
-                        <div className="delta">
-                          <span className={row.ahead !== null && row.ahead > 0 ? 'c-run' : ''}>↑{row.ahead ?? '—'}</span>{' '}
-                          <span className={row.behind !== null && row.behind > 0 ? 'c-dec' : ''}>↓{row.behind ?? '—'}</span>
-                        </div>
-                        <div className="muted">{row.key === 'main' ? '基准' : row.tasks[0]?.status ?? ''}</div>
-                      </td>
-                      <td><div className={row.dirty !== null && row.dirty > 0 ? 'c-dec' : 'muted'}>{row.dirty === null ? '—' : `${row.dirty} 个`}</div></td>
-                      <td>
-                        <div className="t12">{row.expected}</div>
-                        <div className="actions">
-                          {row.task !== null && <button type="button" className="btn gh sm" onClick={() => onOpenFiles(row.task?.taskId)}>文件</button>}
-                          {row.task !== null && row.task.removable === true && (
-                            <button type="button" className="btn gh sm" onClick={() => setConfirm(row.task)}>清理</button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {(data.residual.length > 0 || data.worktrees.length > 0) && (
-              <div className="v6-ws-residual">
-                残留 · {data.residual.length}
-                <span className="sp" />
-                {data.residual.length > 0 && (
-                  <button type="button" className="btn sm" disabled={all} onClick={() => void cleanAll()}>{all ? '清理中…' : '清理全部残留'}</button>
-                )}
-              </div>
-            )}
-
-            <div className="v6-ws-cards">
-              <div className="v6-ws-card">
-                <div className="cap">跨工作区的文件重叠</div>
-                {data.overlaps.length === 0 ? <div className="t13 f2">没有重叠。</div> : data.overlaps.map((overlap) => (
-                  <div className="line" key={overlap.path}>
-                    <span className="mono t12 ell">{overlap.path}</span>
-                    <span className="sp" />
-                    <span className="t12 f2">{overlap.taskIds.join(', ')} 都在改</span>
-                  </div>
-                ))}
-                <div className="t12 f3" style={{ marginTop: 6 }}>只提醒，不拦截。</div>
-              </div>
-              <div className="v6-ws-card">
-                <div className="cap">收口规则</div>
-                <div className="line"><span className="c-run">●</span><span>main 没动且主区干净 → 快进合入，自动回收</span></div>
-                <div className="line"><span className="c-dec">◆</span><span>main 已前移 → 拒绝收口，rebase 后重新验证</span></div>
-                <div className="line"><span className="c-dec">◆</span><span>主区不干净 → 保留分支收口，等你合并</span></div>
-              </div>
-            </div>
-          </>
+    <div className="page" data-testid="v6-workspace">
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <span className="t20 b6">Git 工作区</span>
+        {view !== null && (
+          <span className="t13 f2">
+            main + {view.worktreeCount} 个 Worktree · 残留 {view.residualCount} · 已回收 {view.reclaimedCount}
+          </span>
         )}
+        <span className="sp" />
+        <button className="btn sm" onClick={reload} data-testid="workspace-refresh">刷新</button>
+        <span className="t12 f3">第二个同时进行的写 Task 自动开 Worktree，放在仓库外</span>
       </div>
 
-      {confirm !== null && (
-        <div className="v6-modal-scrim" role="presentation" onClick={() => setConfirm(null)}>
-          <div className="v6-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
-            <div className="row"><h2 style={{ flex: 1 }}>清理 {confirm.branchName ?? confirm.taskId}？</h2><button type="button" className="btn gh ic sm" onClick={() => setConfirm(null)}>×</button></div>
-            <div className="note">
-              {confirm.status === 'cancelled' ? '这个 Task 已取消，' : '这个 Task 已结束，'}没有会话在用。清理会：
-            </div>
-            <div className="line" style={{ display: 'flex', gap: 8 }}><b>删除目录</b><span className="mono t12">{confirm.path}</span></div>
-            {(confirm.dirtyFiles ?? 0) > 0 && (
-              <div className="destructive" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <b>丢弃其中 {confirm.dirtyFiles} 个未提交文件（不可恢复）</b>
-                {(confirm.dirtyPaths ?? []).map((path) => <span key={path} className="mono t12">{path}</span>)}
-              </div>
-            )}
-            <div className="line">保留分支 <span className="mono t12">{confirm.branchName}</span>，以后仍可查看历史报告</div>
-            <div className="note">Task 未结束的工作区不能清理；未合入分支不会在这里删除。</div>
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="btn" onClick={() => setConfirm(null)}>取消</button>
-              <button type="button" className="btn pri" disabled={cleaning !== null} onClick={() => { void remove(confirm); }}>{cleaning === confirm.taskId ? '清理中…' : '清理'}</button>
-            </div>
-          </div>
+      {loadError !== null && <ErrorNote>{loadError}</ErrorNote>}
+
+      {notice !== null && (
+        <div className="row card" style={{ padding: '10px 14px', gap: 8 }}>
+          <StateGlyph kind="done" size={13} />
+          <span className="t13 sp">{notice}</span>
+          <button className="btn gh ic sm" aria-label="关闭提示" onClick={() => setNotice(null)}><Icon name="close" /></button>
         </div>
       )}
-    </section>
+
+      {view === null && loadError === null && <Loading label="读取工作区…" />}
+
+      {view !== null && !view.git && (
+        <Empty title="这个项目不是 Git 仓库" detail="工作区页需要 Git 仓库；把项目换到 Git 目录后再看。" />
+      )}
+
+      {view !== null && view.git && (
+        <>
+          <div className="card" style={{ overflow: 'hidden' }}>
+            <TableHead />
+
+            <TaskRow
+              glyph={mainTasks.length > 0 ? 'run' : 'idle'}
+              name={view.main.branch ?? 'main'}
+              nameSub={view.main.path}
+              usageTitle={
+                mainTask !== undefined
+                  ? `${mainTask.goal} · ${mainTask.taskId}`
+                  : '没有 Task 在 main 上工作'
+              }
+              usageSub={
+                mainTask !== undefined
+                  ? `${phaseName(mainTask.phase)} · ${statusLabel(mainTask.status)}${mainTasks.length > 1 ? ` · 共 ${mainTasks.length} 个 Task` : ''}`
+                  : '主区空闲'
+              }
+              rel={<span className="mono t12 f2">基准</span>}
+              dirty={dirtyLabel(view.main.dirtyFiles)}
+              expectedText="提交后直接收口"
+              expectedCls="f2"
+              actions={<span />}
+            />
+
+            {view.worktrees.map((row) => {
+              const info = expectedInfo(row.expected);
+              return (
+                <TaskRow
+                  key={row.taskId}
+                  glyph={statusGlyph(row.status)}
+                  name={row.branchName === null ? row.taskId : `⎇ ${row.branchName}`}
+                  nameSub={row.path === null || row.path === '' ? '工作区目录已回收' : row.exists ? row.path : '目录缺失'}
+                  usageTitle={`${row.goal} · ${row.taskId}`}
+                  usageSub={`${phaseName(row.phase)} · ${statusLabel(row.status)}`}
+                  rel={<RelativeCell row={row} />}
+                  dirty={dirtyLabel(row.dirtyFiles)}
+                  expectedText={info.text}
+                  expectedCls={info.cls}
+                  actions={
+                    canClean(row) ? (
+                      <button className="btn sm" onClick={() => openSingle(row)} data-testid="workspace-clean">清理</button>
+                    ) : (
+                      <span className="t11 f3">Task 未结束，不能清理</span>
+                    )
+                  }
+                />
+              );
+            })}
+
+            {view.residual.length > 0 && (
+              <div className="row t12 b6 c-dec" style={{ padding: '10px 18px 6px', gap: 8, borderBottom: '1px solid var(--ln)' }}>
+                <span>残留 · {view.residualCount}</span>
+                <span className="sp" />
+                <button className="btn sm" onClick={() => openBatch(view.residual)} disabled={residualCleanable.length === 0} data-testid="workspace-clean-all">
+                  清理全部残留
+                </button>
+              </div>
+            )}
+
+            {view.residual.map((row) => {
+              const info = expectedInfo(row.expected);
+              return (
+                <TaskRow
+                  key={row.taskId}
+                  glyph={statusGlyph(row.status)}
+                  name={row.branchName === null ? row.taskId : `⎇ ${row.branchName}`}
+                  nameSub={row.path !== null && row.exists ? row.path : '工作区已回收 · 分支保留'}
+                  usageTitle={`无会话使用 · ${row.taskId} ${statusLabel(row.status)}`}
+                  usageSub={aheadOf(row) > 0 ? `领先 main ${aheadOf(row)} 个提交，未合并` : '分支按规则保留'}
+                  rel={<RelativeCell row={row} />}
+                  dirty="—"
+                  expectedText={info.text}
+                  expectedCls={info.cls}
+                  highlight
+                  actions={
+                    <>
+                      <button className="btn sm" onClick={() => openMerge(row)}>合并说明</button>
+                      {canClean(row) && (
+                        <button className="btn sm" onClick={() => openSingle(row)} data-testid="workspace-clean">清理</button>
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+
+            <div className="row t12 f3" style={{ padding: '12px 18px', gap: 8 }}>
+              <Icon name="right" />
+              <span>已合并并回收 · {view.reclaimedCount}</span>
+            </div>
+          </div>
+
+          <div className="row" style={{ gap: 16, alignItems: 'stretch' }}>
+            <div className="col card sp" style={{ padding: 16, gap: 8, minWidth: 0 }}>
+              <span className="b6">跨工作区的文件重叠</span>
+              {view.overlaps.length === 0 ? (
+                <span className="t13 f3">目前没有跨工作区同时修改的文件。</span>
+              ) : (
+                view.overlaps.map((overlap) => {
+                  const labels = overlap.taskIds
+                    .map((taskId) => branchLabels.get(taskId))
+                    .filter((label): label is string => label !== undefined);
+                  return (
+                    <div className="row t13" key={overlap.path}>
+                      <StateGlyph kind="decide" size={13} />
+                      <span className="mono sp ell" style={{ fontSize: 12 }}>{overlap.path}</span>
+                      <span className="t12 f2 ell">{labels.length > 0 ? `${labels.join(' 与 ')} 都在改` : '多个 Task 都在改'}</span>
+                    </div>
+                  );
+                })
+              )}
+              <span className="t12 f3">只提醒，不拦截。</span>
+            </div>
+            <div className="col card sp" style={{ padding: 16, gap: 6, minWidth: 0 }}>
+              <span className="b6">收口规则</span>
+              <div className="row t13">
+                <StateGlyph kind="done" size={13} />
+                <span>main 没动且主区干净 → 快进合入，自动回收</span>
+              </div>
+              <div className="row t13">
+                <StateGlyph kind="decide" size={13} />
+                <span>main 已前移 → 拒绝收口，rebase 后重新验证</span>
+              </div>
+              <div className="row t13">
+                <StateGlyph kind="idle" size={13} />
+                <span>主区不干净 → 保留分支收口，等你合并</span>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {renderDialog()}
+    </div>
   );
 }

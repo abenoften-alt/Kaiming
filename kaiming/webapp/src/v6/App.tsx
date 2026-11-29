@@ -1,478 +1,338 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useI18n } from '../i18n/I18nProvider';
-import { I18nProvider } from '../i18n/I18nProvider';
-import { usePreferences, type PreferencesApi } from '../app/usePreferences';
-import { RpcClient, RpcError, newRequestId } from '../api/rpc';
-import { useWorkspace, type ProjectRow, type SessionRow } from '../state/useWorkspace';
-import { useSession, type SessionRef } from '../state/useSession';
-import { useSessionReminders } from '../state/reminders';
-import { LoginPage } from '../auth/LoginPage';
-import { ToastHost } from '../lib/ToastHost';
-import { toast } from '../lib/toast';
-import { errorText } from '../lib/errors';
-import { V6TopBar } from './shell/TopBar';
-import { V6ProjectRail } from './shell/ProjectRail';
-import { V6ProjectSwitcher } from './ProjectSwitcher';
-import { V6ChatScreen } from './chat/ChatScreen';
-import { V6InboxPage } from './inbox/InboxPage';
-import { V6ProjectPage } from './project/ProjectPage';
-import { V6FilesPage } from './files/FilesPage';
-import { V6WorkspacePage } from './workspace/WorkspacePage';
-import { V6SettingsPage } from './settings/SettingsPage';
-import { V6WelcomePage } from './welcome/WelcomePage';
-import { useCatalog } from '../settings/config-model';
-import { goV6, useV6Route, type V6Route } from './routes';
-import type { SandboxStatusView } from '../api/stream';
+import type { JSX } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Api, RpcError, methods, requestId } from './api';
+import { projectHref, useRoute } from './router';
+import { readStored, writeStored } from './storage';
+import { ChatScreen } from './chat/ChatScreen';
+import { FilesPage } from './files/FilesPage';
+import { InboxPage } from './inbox/InboxPage';
+import { ProjectPage } from './project/ProjectPage';
+import { ProjectRail } from './shell/ProjectRail';
+import { TopBar, projectName } from './shell/TopBar';
+import { SettingsPage } from './settings/SettingsPage';
+import { WelcomePage } from './welcome/WelcomePage';
+import { WorkspacePage } from './workspace/WorkspacePage';
+import { ErrorNote, Icon } from './ui';
+import type { ProjectRow, RuntimeStatus, SessionRow } from './types';
 import './v6.css';
 
-interface RuntimeStatus {
-  readonly specialists: { readonly used: number; readonly max: number };
-  readonly sandbox: SandboxStatusView | null;
-}
+export type MenuKind = 'inbox' | 'chat' | 'project' | 'files' | 'workspace';
 
-interface V6Interaction {
-  readonly interactionId: string;
-  readonly method: 'confirm' | 'select' | 'input';
-  readonly title: string;
-  readonly message: string | null;
-  readonly options: readonly string[] | null;
-  readonly placeholder: string | null;
-  readonly inputId: string | null;
-  readonly taskId: string | null;
-  readonly sourceSessionId: string;
-  readonly chiefSessionId?: string;
-  readonly revision: number;
-  readonly createdAt: string;
-}
-
-export function V6App() {
-  const preferences = usePreferences();
-  return (
-    <I18nProvider locale={preferences.locale} onLocale={preferences.setLocale}>
-      <V6Shell preferences={preferences} />
-    </I18nProvider>
-  );
-}
-
-function V6Shell({ preferences }: { preferences: PreferencesApi }) {
-  const { t } = useI18n();
-  const route = useV6Route();
-  const [rpc] = useState(() => new RpcClient({}));
-  const [auth, setAuth] = useState<'unknown' | 'ready' | 'required'>('unknown');
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [railOpen, setRailOpen] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
+export function V6App(): JSX.Element {
+  const api = useMemo(() => {
+    const client = new Api();
+    return client;
+  }, []);
+  const [route, navigate] = useRoute();
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
-  const [interactions, setInteractions] = useState<readonly V6Interaction[]>([]);
-  const [projects, setProjects] = useState<readonly ProjectRow[]>([]);
-  const restoredProject = useRef<string | null>(null);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [shellError, setShellError] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addPath, setAddPath] = useState('');
+  const [adding, setAdding] = useState(false);
 
-  const catalog = useCatalog(rpc);
-  const workspace = useWorkspace(rpc);
-  const sessionRef = useMemo<SessionRef | null>(
-    () => (workspace.projectId === '' || workspace.sessionId === '' ? null : { projectId: workspace.projectId, sessionId: workspace.sessionId }),
-    [workspace.projectId, workspace.sessionId],
-  );
-  const onUnauthorized = useCallback(() => setAuth('required'), []);
-  const session = useSession(sessionRef, auth === 'ready' && sessionRef !== null, rpc, onUnauthorized, () => {
-    void workspace.refreshSessions();
-  });
-  const notify = useCallback((message: string, kind: 'info' | 'success' | 'error' = 'info') => toast(message, kind), []);
+  const queryProject = route.query.get('project');
+  const storedProject = readStored('v6.projectId');
+  const projectId = queryProject ?? storedProject ?? null;
 
-  const rememberedSession = useCallback((projectId: string): string | null => {
-    try {
-      const all = JSON.parse(sessionStorage.getItem('kaiming.v6.projectSessions') ?? '{}') as Record<string, string>;
-      return all[projectId] ?? null;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const rememberSession = useCallback((projectId: string, sessionId: string): void => {
-    if (projectId === '' || sessionId === '') return;
-    try {
-      const all = JSON.parse(sessionStorage.getItem('kaiming.v6.projectSessions') ?? '{}') as Record<string, string>;
-      all[projectId] = sessionId;
-      sessionStorage.setItem('kaiming.v6.projectSessions', JSON.stringify(all));
-    } catch {
-      // Remembering is an optimisation; a blocked store must not block the shell.
-    }
+  const refresh = useCallback(() => {
+    setRefreshKey((value) => value + 1);
   }, []);
 
   useEffect(() => {
-    rpc.onUnauthorized = (): void => setAuth('required');
-    return () => {
-      rpc.onUnauthorized = null;
+    api.onUnauthorized = () => setAuthed(false);
+    let alive = true;
+    const boot = async (): Promise<void> => {
+      try {
+        const [projectRows, runtimeStatus] = await Promise.all([methods.projectList(api, { limit: 100 }), methods.runtimeStatus(api)]);
+        if (!alive) return;
+        setProjects(projectRows.projects);
+        setRuntime(runtimeStatus);
+        setAuthed(true);
+        setShellError(null);
+      } catch (error) {
+        if (error instanceof RpcError && error.code === 'UNAUTHORIZED') {
+          setAuthed(false);
+          return;
+        }
+        setShellError(errorText(error));
+      }
     };
-  }, [rpc]);
+    void boot();
+    return () => {
+      alive = false;
+    };
+  }, [api, refreshKey]);
 
   useEffect(() => {
-    if (auth !== 'unknown') return;
-    rpc.refreshCsrf();
-    let cancelled = false;
-    void rpc
-      .call('config.get', { roleId: 'chief' })
-      .then(() => {
-        if (!cancelled) setAuth('ready');
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setAuth(error instanceof RpcError && error.code === 'UNAUTHORIZED' ? 'required' : 'ready');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [auth, rpc]);
+    if (authed !== true) return;
+    const timer = window.setInterval(() => refresh(), 7000);
+    return () => window.clearInterval(timer);
+  }, [authed, refresh]);
+
+  const current = useMemo(() => projects.find((row) => row.projectId === projectId) ?? null, [projectId, projects]);
 
   useEffect(() => {
-    if (auth !== 'ready') return;
-    let cancelled = false;
-    const read = (): void => {
-      void rpc
-        .call<RuntimeStatus>('runtime.status')
-        .then((value) => {
-          if (!cancelled) setRuntime(value);
-        })
-        .catch(() => undefined);
-    };
-    read();
-    const timer = window.setInterval(read, 8_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [auth, rpc]);
-
-  useEffect(() => {
-    if (auth !== 'ready' || workspace.projectId === '') {
-      setInteractions([]);
+    if (authed !== true) return;
+    if (projectId !== null) {
+      writeStored('v6.projectId', projectId, true);
       return;
     }
-    let cancelled = false;
-    const read = (): void => {
-      void rpc
-        .call<{ interactions: readonly V6Interaction[] }>('interaction.list', { projectId: workspace.projectId })
-        .then((value) => {
-          if (!cancelled) setInteractions(value.interactions);
-        })
-        .catch(() => undefined);
-    };
-    read();
-    const timer = window.setInterval(read, 5_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [auth, rpc, workspace.projectId]);
+    if (projects.length === 0) return;
+    const remembered = readStored('v6.projectId');
+    const chosen = projects.find((row) => row.projectId === remembered)?.projectId ?? projects[0]?.projectId;
+    if (chosen !== undefined) selectProject(chosen, { replace: true });
+  }, [authed, projectId, projects]);
 
-  // The backend aggregate is additive; keep the last list until the next project read settles.
-  useEffect(() => {
-    setProjects(workspace.projects);
-  }, [workspace.projects]);
+  const selectProject = useCallback((nextProjectId: string, options: { replace?: boolean } = {}): void => {
+    writeStored('v6.projectId', nextProjectId, true);
+    const target = window.location.pathname + window.location.search;
+    navigate(target, { ...options, project: nextProjectId });
+    setSessions([]);
+    refresh();
+  }, [navigate, refresh]);
 
-  useEffect(() => {
-    if (workspace.sessions.some((row) => row.sessionId === workspace.sessionId)) {
-      rememberSession(workspace.projectId, workspace.sessionId);
-    }
-  }, [rememberSession, workspace.projectId, workspace.sessionId, workspace.sessions]);
-
-  // A v6 project tab may be opened in a new browser tab with a one-shot project id. Adopt it
-  // once, then let the address bar return to the ordinary v6 chat path.
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const wanted = query.get('project');
-    if (wanted === null || projects.length === 0 || restoredProject.current === wanted) return;
-    const target = projects.find((project) => project.projectId === wanted);
-    if (target === undefined) return;
-    restoredProject.current = wanted;
-    void workspace.openProject(target.realPath).then(() => {
-      window.history.replaceState({}, '', '/v6');
-    }).catch(() => undefined);
-  }, [projects, workspace]);
-
-  // Restore the session this project had before, once its rows are known.
-  useEffect(() => {
-    if (workspace.projectId === '' || workspace.sessions.length === 0 || restoredProject.current === workspace.projectId) return;
-    const remembered = rememberedSession(workspace.projectId);
-    if (remembered === null || remembered === workspace.sessionId) {
-      restoredProject.current = workspace.projectId;
-      return;
-    }
-    if (workspace.sessions.some((row) => row.sessionId === remembered)) {
-      restoredProject.current = workspace.projectId;
-      workspace.selectSession(remembered);
-    }
-  }, [rememberedSession, workspace]);
-
-  useSessionReminders({
-    sessionId: sessionRef?.sessionId ?? null,
-    slot: session.slot,
-    active: auth === 'ready',
-    onScreen: route.view === 'chat',
-    onActivate: () => goV6({ view: 'chat' }),
-  });
-
-  const startSession = useCallback((): void => {
-    void workspace
-      .createSession()
-      .then(() => notify(t('toast.sessionCreated'), 'success'))
-      .catch((error: unknown) => notify(t('toast.sessionCreateFailed', { reason: errorText(error, t) }), 'error'));
-  }, [workspace, notify, t]);
-
-  const cleanupSession = useCallback(
-    async (sessionId: string, revision: number): Promise<boolean> => {
-      try {
-        await rpc.call('session.cleanup', { projectId: workspace.projectId, sessionId, expectedRevision: revision }, { requestId: newRequestId('cleanup') });
-        await workspace.refreshSessions();
-        notify(t('session.cleanupDone'), 'success');
-        return true;
-      } catch (error) {
-        notify(errorText(error, t), 'error');
-        return false;
+  const loadProjectData = useCallback(async () => {
+    if (current === null) return;
+    try {
+      const [sessionRows, runtimeStatus] = await Promise.all([
+        methods.sessionList(api, current.projectId, { limit: 100 }),
+        methods.runtimeStatus(api),
+      ]);
+      setSessions(sessionRows.sessions);
+      setRuntime(runtimeStatus);
+      setShellError(null);
+    } catch (error) {
+      if (error instanceof RpcError && error.code === 'UNAUTHORIZED') {
+        setAuthed(false);
+        return;
       }
-    },
-    [rpc, workspace, notify, t],
-  );
+      setShellError(errorText(error));
+    }
+  }, [api, current]);
 
-  const archiveSession = useCallback(
-    async (sessionId: string, revision: number, archived: boolean): Promise<boolean> => {
-      try {
-        await rpc.call('session.archive', { projectId: workspace.projectId, sessionId, expectedRevision: revision, archived }, { requestId: newRequestId('archive') });
-        await workspace.refreshSessions();
-        return true;
-      } catch (error) {
-        notify(errorText(error, t), 'error');
-        return false;
-      }
-    },
-    [rpc, workspace, notify, t],
-  );
+  useEffect(() => {
+    if (authed !== true || current === null) return;
+    void loadProjectData();
+  }, [authed, current, loadProjectData, refreshKey]);
 
-  const renameSession = useCallback(
-    async (sessionId: string, title: string, revision: number): Promise<boolean> => {
-      try {
-        const read = await rpc.call<{ sessionId: string; title: string | null; revision: number }>('session.rename', { projectId: workspace.projectId, sessionId, expectedRevision: revision, title }, { requestId: newRequestId('rename') });
-        workspace.applySessionRename(sessionId, read.title, read.revision);
-        return true;
-      } catch (error) {
-        notify(errorText(error, t), 'error');
-        return false;
-      }
-    },
-    [rpc, workspace, notify, t],
-  );
+  const storedSession = current === null ? null : readStored(`v6.session.${current.projectId}`);
+  const sessionExists = storedSession === null || sessions.some((row) => row.sessionId === storedSession);
+  const selectedSessionId = current === null || !sessionExists ? null : storedSession;
 
-  const forkSession = useCallback(
-    (sessionId: string): void => {
-      void rpc
-        .call<{ session: { sessionId: string } }>('session.fork', { projectId: workspace.projectId, sessionId }, { requestId: newRequestId('fork') })
-        .then(async (read) => {
-          await workspace.refreshSessions();
-          workspace.selectSession(read.session.sessionId);
-          goV6({ view: 'chat' });
-        })
-        .catch((error: unknown) => notify(errorText(error, t), 'error'));
-    },
-    [rpc, workspace, notify, t],
-  );
+  useEffect(() => {
+    if (current === null || selectedSessionId !== null || route.segments[1] !== undefined) return;
+    const first = sessions.find((row) => row.archivedAt === null)?.sessionId;
+    if (first !== undefined) writeStored(`v6.session.${current.projectId}`, first);
+  }, [current, route.segments, selectedSessionId, sessions]);
 
-  const currentProject = projects.find((project) => project.projectId === workspace.projectId) ?? null;
-  const currentSession = workspace.sessions.find((entry) => entry.sessionId === workspace.sessionId) ?? null;
-  const questionCount = interactions.filter((entry) => entry.chiefSessionId === workspace.sessionId).length;
-  const globalQuestions = interactions.length;
-  const otherPending = projects.filter((project) => project.projectId !== workspace.projectId).reduce((sum, project) => sum + (project.pendingDecisions ?? 0), 0);
+  const selectSession = useCallback((sessionId: string): void => {
+    if (current === null) return;
+    writeStored(`v6.session.${current.projectId}`, sessionId);
+    if (route.segments[1] !== undefined && route.segments[1] !== 'chat') navigate('/v6', { project: current.projectId });
+    else refresh();
+  }, [current, navigate, refresh, route.segments]);
 
-  const openProject = useCallback(
-    async (path: string): Promise<void> => {
-      await workspace.openProject(path);
-      setSwitcherOpen(false);
-    },
-    [workspace],
-  );
+  const newSession = useCallback(async (): Promise<void> => {
+    if (current === null) return;
+    try {
+      const created = await methods.sessionCreate(api, { projectId: current.projectId });
+      writeStored(`v6.session.${current.projectId}`, created.session.sessionId);
+      refresh();
+      if (route.segments[1] !== undefined && route.segments[1] !== 'chat') navigate('/v6', { project: current.projectId });
+    } catch (error) {
+      setShellError(errorText(error));
+    }
+  }, [api, current, navigate, refresh, route.segments]);
 
-  const switchProject = useCallback(
-    (project: ProjectRow): void => {
-      if (project.projectId === workspace.projectId) return;
-      void workspace
-        .openProject(project.realPath)
-        .then(() => setSwitcherOpen(false))
-        .catch((error: unknown) => notify(errorText(error, t), 'error'));
-    },
-    [workspace, notify, t],
-  );
+  const addProject = useCallback(async (): Promise<void> => {
+    if (addPath.trim() === '') return;
+    setAdding(true);
+    try {
+      const opened = await methods.projectOpen(api, addPath.trim());
+      const list = await methods.projectList(api, { limit: 100 });
+      setProjects(list.projects);
+      setAddOpen(false);
+      setAddPath('');
+      selectProject(opened.project.projectId);
+    } catch (error) {
+      setShellError(errorText(error));
+    } finally {
+      setAdding(false);
+    }
+  }, [addPath, api, selectProject]);
 
-  if (auth === 'unknown') return <div className="v6 v6-loading" />;
-  if (auth === 'required') {
+  if (authed === false) {
     return (
-      <div className="v6 v6-auth">
-        <LoginPage
-          rpc={rpc}
-          onSuccess={() => {
-            setAuth('ready');
-            void workspace.refresh();
-          }}
-        />
+      <div className="v6">
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)' }}>
+          <form className="card col" style={{ width: 380, padding: 20, gap: 12 }} onSubmit={async (event) => {
+            event.preventDefault();
+            try {
+              await api.login(password);
+              setAuthed(true);
+              setRefreshKey((value) => value + 1);
+            } catch (error) {
+              setAuthError(errorText(error));
+            }
+          }}>
+            <div className="row" style={{ gap: 8 }}>
+              <span style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>开</span>
+              <span className="b6">开明</span>
+            </div>
+            <div className="t13 f2">粘贴启动工作台时打印的访问密码。</div>
+            <input className="fld" type="password" value={password} placeholder="Access password" onChange={(event) => setPassword(event.target.value)} data-testid="password" />
+            {authError !== null && <ErrorNote>{authError}</ErrorNote>}
+            <button className="btn pri" type="submit" data-testid="login">Log in</button>
+          </form>
+        </div>
       </div>
     );
   }
 
-  const showWelcome = route.view === 'welcome' || (workspace.projectId === '' && !workspace.loading);
+  if (authed === null) {
+    return <div className="v6"><div className="loading" style={{ margin: 'auto' }}>连接工作台…</div></div>;
+  }
+
+  const activeMenu: MenuKind = (() => {
+    const segment = route.segments[1] ?? 'chat';
+    if (segment === 'inbox') return 'inbox';
+    if (segment === 'project') return 'project';
+    if (segment === 'files') return 'files';
+    if (segment === 'workspace') return 'workspace';
+    return 'chat';
+  })();
+  if (authed !== true || current === null) {
+    return (
+      <div className="v6">
+        <TopBar api={api} projects={projects} current={current} runtime={runtime} onSelect={(id, meta) => openProject(selectProject, id, meta)} onAdd={() => setAddOpen(true)} onOpenSettings={() => navigate('/v6/settings/providers', { project: projectId ?? '' })} />
+        {shellError !== null && <div className="banner bad"><div className="t13">{shellError}</div></div>}
+        <WelcomePage api={api} onChanged={refresh} navigate={navigate} canCreateProject={projects.length === 0} />
+        {addOpen && <AddProjectDialog path={addPath} busy={adding} onPath={setAddPath} onCancel={() => setAddOpen(false)} onAdd={addProject} />}
+      </div>
+    );
+  }
+
+  const showSettings = route.segments[1] === 'settings';
+  const showWelcome = route.segments[1] === 'welcome';
+
   return (
     <div className="v6">
-      <V6TopBar
+      <TopBar
+        api={api}
         projects={projects}
-        current={currentProject}
+        current={current}
         runtime={runtime}
-        connection={session.status}
-        globalQuestions={globalQuestions}
-        onSwitch={switchProject}
-        onOpenSwitcher={() => setSwitcherOpen(true)}
-        onInbox={() => goV6({ view: 'inbox' })}
-        onSettings={() => goV6({ view: 'settings', settingsTab: 'providers' })}
-        onToggleRail={() => setRailOpen((open) => !open)}
+        onSelect={(id, meta) => openProject(selectProject, id, meta)}
+        onAdd={() => setAddOpen(true)}
+        onOpenSettings={() => navigate(`/v6/settings/providers`, { project: current.projectId })}
       />
-      <div className="v6-body">
-        {route.view !== 'settings' && route.view !== 'welcome' && !showWelcome && (
-          <V6ProjectRail
-            project={currentProject}
-            sessions={workspace.sessions}
-            currentSessionId={workspace.sessionId}
-            route={route}
-            questionCount={questionCount}
-            questions={interactions}
-            onSelectSession={(sessionId) => {
-              workspace.selectSession(sessionId);
-              if (route.view !== 'chat') goV6({ view: 'chat' });
-              setRailOpen(false);
-            }}
-            onNewSession={startSession}
-            onOpenInbox={() => goV6({ view: 'inbox' })}
-            onOpenChat={() => goV6({ view: 'chat' })}
-            onOpenProject={() => goV6({ view: 'project', tab: 'board' })}
-            onOpenFiles={() => goV6({ view: 'files' })}
-            onOpenWorkspace={() => goV6({ view: 'workspace' })}
-            onCleanup={cleanupSession}
-            onArchive={archiveSession}
-            onRename={renameSession}
-            onFork={forkSession}
-            open={railOpen}
-            hasMore={workspace.hasMoreSessions}
-            onLoadMore={() => void workspace.loadMoreSessions()}
+      {shellError !== null && <div className="banner bad"><div className="t13 sp">{shellError}</div></div>}
+      {showSettings ? (
+        <SettingsPage api={api} project={current} section={route.segments[2] ?? 'providers'} />
+      ) : showWelcome ? (
+        <WelcomePage api={api} onChanged={refresh} navigate={navigate} canCreateProject={projects.length === 0} />
+      ) : (
+        <div className="app-row">
+          <ProjectRail
+            project={current}
+            sessions={sessions}
+            currentSessionId={selectedSessionId}
+            menu={activeMenu}
+            onMenu={(kind) => navigate(kind === 'chat' ? '/v6' : `/v6/${kind}`, { project: current.projectId })}
+            onSession={selectSession}
+            onNewSession={() => void newSession()}
           />
-        )}
-        {showWelcome ? (
-          <V6WelcomePage
-            projects={projects}
-            onAddProject={() => setSwitcherOpen(true)}
-            rpc={rpc}
-            catalog={catalog.models}
-            onOpenSettings={() => goV6({ view: 'settings', settingsTab: 'providers' })}
-            onProviderSaved={(message) => notify(message, 'success')}
-            onStart={() => goV6({ view: 'chat' })}
-          />
-        ) : route.view === 'settings' ? (
-          <V6SettingsPage
-            route={route}
-            rpc={rpc}
-            projectId={workspace.projectId}
-            preferences={preferences}
-            notify={notify}
-          />
-        ) : route.view === 'inbox' ? (
-          <V6InboxPage
-            rpc={rpc}
-            projectId={workspace.projectId}
-            projectName={currentProject?.realPath.split('/').filter(Boolean).pop() ?? ''}
-            otherPending={otherPending}
-            onOpenSwitcher={() => setSwitcherOpen(true)}
-            interactions={interactions}
-            onAnswered={() => {
-              void rpc.call<{ interactions: readonly V6Interaction[] }>('interaction.list', { projectId: workspace.projectId }).then((read) => setInteractions(read.interactions)).catch(() => undefined);
-            }}
-            onOpenSession={(sessionId) => {
-              workspace.selectSession(sessionId);
-              goV6({ view: 'chat' });
-            }}
-            onOpenWorkspace={() => goV6({ view: 'workspace' })}
-          />
-        ) : route.view === 'project' ? (
-          <V6ProjectPage
-            rpc={rpc}
-            workspace={workspace}
-            route={route}
-            onNavigate={(next) => goV6(next)}
-            onOpenSession={(sessionId) => {
-              workspace.selectSession(sessionId);
-              goV6({ view: 'chat' });
-            }}
-            onOpenFile={(path, taskId) => goV6({ view: 'files', filePath: path, taskId })}
-            onHandOff={(text) => {
-              setDraft(text);
-              goV6({ view: 'chat' });
-            }}
-            notify={notify}
-          />
-        ) : route.view === 'files' ? (
-          <V6FilesPage
-            rpc={rpc}
-            projectId={workspace.projectId}
-            realPath={workspace.project?.realPath ?? ''}
-            entries={workspace.project?.entries ?? []}
-            route={route}
-            onNavigate={(next) => goV6(next)}
-            onOpenSession={(sessionId) => {
-              workspace.selectSession(sessionId);
-              goV6({ view: 'chat' });
-            }}
-            notify={notify}
-          />
-        ) : route.view === 'workspace' ? (
-          <V6WorkspacePage
-            rpc={rpc}
-            projectId={workspace.projectId}
-            onOpenSession={(sessionId) => {
-              workspace.selectSession(sessionId);
-              goV6({ view: 'chat' });
-            }}
-            onOpenFiles={(taskId) => goV6({ view: 'files', taskId })}
-            notify={notify}
-          />
-        ) : (
-          <V6ChatScreen
-            session={session}
-            sessions={workspace.sessions}
-            currentSession={currentSession}
-            projectId={workspace.projectId}
-            projectRealPath={workspace.project?.realPath ?? ''}
-            route={route}
-            interactions={interactions}
-            draft={draft}
-            onDraftConsumed={(inserted) => {
-              setDraft(null);
-              notify(t(inserted ? 'project.handoffSent' : 'project.handoffKept'), inserted ? 'info' : 'error');
-            }}
-            onOpenInbox={() => goV6({ view: 'inbox' })}
-            onHandOff={(text) => setDraft(text)}
-            onOpenWorkspace={() => goV6({ view: 'workspace' })}
-            onOpenFile={(path, taskId) => goV6({ view: 'files', filePath: path, taskId })}
-            onOpenSettings={() => goV6({ view: 'settings', settingsTab: 'models' })}
-            onNewSession={startSession}
-            onOpenRail={() => setRailOpen((open) => !open)}
-            notify={notify}
-          />
-        )}
-      </div>
-      {switcherOpen && (
-        <V6ProjectSwitcher
-          projects={projects}
-          current={workspace.project}
-          onOpen={openProject}
-          onRebind={workspace.rebindProject}
-          browse={(path) => rpc.call('fs.browse', path === undefined ? {} : { path })}
-          onClose={() => setSwitcherOpen(false)}
-          onNotice={notify}
-        />
+          <div className="sp" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            {activeMenu === 'inbox' && (
+              <InboxPage api={api} project={current} onChanged={refresh} navigate={(path) => navigate(path, { project: current.projectId })} refreshKey={refreshKey} />
+            )}
+            {activeMenu === 'project' && (
+              <ProjectPage
+                api={api}
+                project={current}
+                tab={route.query.get('tab') === 'tasks' ? 'tasks' : route.query.get('tab') === 'modules' ? 'modules' : 'board'}
+                onChanged={refresh}
+                navigate={(path) => navigate(path, { project: current.projectId })}
+                refreshKey={refreshKey}
+              />
+            )}
+            {activeMenu === 'files' && <FilesPage api={api} project={current} taskId={route.query.get('taskId')} />}
+            {activeMenu === 'workspace' && <WorkspacePage api={api} project={current} onChanged={refresh} />}
+            {activeMenu === 'chat' && (
+              <ChatScreen
+                api={api}
+                project={current}
+                sessionId={selectedSessionId}
+                sessionRevision={sessions.find((row) => row.sessionId === selectedSessionId)?.revision ?? null}
+                onChanged={refresh}
+              />
+            )}
+          </div>
+        </div>
       )}
-      <ToastHost lift={route.view === 'chat' ? 88 : 0} />
+      {addOpen && <AddProjectDialog path={addPath} busy={adding} onPath={setAddPath} onCancel={() => setAddOpen(false)} onAdd={addProject} />}
     </div>
   );
 }
+
+function openProject(selectProject: (projectId: string, options?: { replace?: boolean }) => void, projectId: string, metaKey: boolean): void {
+  if (metaKey) {
+    window.open(projectHref('/v6', projectId), '_blank');
+    return;
+  }
+  selectProject(projectId);
+}
+
+function AddProjectDialog({
+  path,
+  busy,
+  onPath,
+  onCancel,
+  onAdd,
+}: {
+  path: string;
+  busy: boolean;
+  onPath: (value: string) => void;
+  onCancel: () => void;
+  onAdd: () => Promise<void>;
+}): JSX.Element {
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="添加项目" onClick={onCancel}>
+      <div className="modal" style={{ width: 620 }} onClick={(event) => event.stopPropagation()}>
+        <div className="row" style={{ padding: '16px 22px', borderBottom: '1px solid var(--ln)' }}>
+          <div className="b6 t16 sp">添加项目</div>
+          <button type="button" className="btn gh ic sm" onClick={onCancel} aria-label="关闭"><Icon name="close" /></button>
+        </div>
+        <div className="col" style={{ padding: '18px 22px', gap: 12 }}>
+          <div className="t13 f2">目录在运行 Server 的这台机器上；只记录路径，不复制项目，添加时不改任何文件。</div>
+          <label className="col" style={{ gap: 5 }}>
+            <span className="t13 b5">项目目录</span>
+            <input className="fld" value={path} onChange={(event) => onPath(event.target.value)} placeholder="/Users/you/work/project" />
+          </label>
+          <div className="row">
+            <div className="sp" />
+            <button type="button" className="btn" onClick={onCancel}>取消</button>
+            <button type="button" className="btn pri" onClick={() => void onAdd()} disabled={busy || path.trim() === ''}>添加项目</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof RpcError) return `${error.code}: ${error.message}`;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+// Re-exported for internal navigation helpers without making route logic public API.
+export { projectName };
+export type { ProjectRow as V6ProjectRow } from './types';
+export const navigationRequestPrefix = requestId;

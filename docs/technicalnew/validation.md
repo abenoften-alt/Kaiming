@@ -311,3 +311,30 @@
 - **复审**：第二轮发现 residualCount 与 session.rename 响应形状两处遗留；修复后第三轮独立 Review 通过，无新的阻塞项。
 - **测试**：server 75/789、webapp 21/146、v6+smoke 13/13、typecheck/build 通过；新增真实 Git worktree + dirty main 用例。
 - **边界**：非阻塞测试缺口（residualCount 直接等值断言、二次 rename 浏览器用例）已登记；classic 全量 74/78 的既有失败仍在 v0.05 复现。
+
+### 2026-11-29 · v6 独立 UI 从零重写
+
+**问题**：旧 v6 是 classic 组件/CSS 的覆盖层，只能“神似”设计稿；用户要求废弃旧 v6，按后端 API 与 `workbench-v6/` 原型重写，不再参考旧页面。
+
+**实现**：删除 `webapp/src/v6` 旧实现，重建独立目录：专用 RPC/SSE 客户端与类型、路由与登录、浅色令牌与布局几何、顶栏/左栏/对话/Task 账本、等你决定、项目看板与任务、文件查看、Git 工作区与清理、Providers/Models/Usage/Appearance、首用引导。v6 不 import classic/old-v6 组件、hooks、状态或样式；classic 页面与既有用例不动。
+
+**关键修正（独立 Review 驱动）**：
+- 修复 Task 账本 `scopeCheck` 的空值与 `outOfScope` 字段错误。
+- `confirm` 交互改为 `{confirmed:boolean}`；删除确认仍按服务端选项字符串。
+- 问题卡键盘事件按输入控件让位，避免劫持 composer/输入框。
+- 对话内通过 `invalidate`/terminal 帧实时刷新 `interaction.list`。
+- 窄屏账本默认收起且可关闭；报告判定使用 `passed/failed/blocked`。
+- shell 不再轮询 `project.worktrees`；工作区页按需刷新，清理后手动刷新。
+- 清理弹框移除后端无法执行的“同时删除分支”假选项。
+- 项目切换器在 320/390 视口内（390 实测 `x=12,width=358`）。
+- 补齐 100 条以上历史“加载更早”。
+- SSE 生命周期修正：stop 后不报 AbortError、stale prepare 不投递、干净 EOF 重连、显式 resync 不重复重连；resync 只识别精确 `event: resync`。
+
+**验证**：
+- `npm --prefix webapp run typecheck` / `build` 通过。
+- `npm --prefix webapp test`：22 文件 / 148 用例通过，含 `v6-isolation.test.ts`；负向控制用临时 `../app/App` import 触发后恢复。
+- `npx playwright test browser/v6.spec.ts browser/smoke.spec.ts`：13/13 通过。
+- 手工截图 `.dev/work/v6-rebuild-20261129/shots/`：chat、inbox、board、tasks、files、workspace、providers、models、usage、appearance、390px；320/390/1440 无横向溢出。
+- 独立 Review/Test 记录见 `.dev/work/v6-rebuild-20261129/{review,test}.md`；最终 Review 结论为 passed。
+
+**边界**：v6 左栏会话行悬停的归档/清理、`session.recovery.inspect` 消费者与 i18n catalog 接入未实现，已在 [缺口登记](gap-register.md#v6-双壳2026-11-29-重写) 登记。设置外观提供深色/浅色/跟随，但 v6 深色布局仍以复用令牌为主，未逐页出稿。当前 workbench 已由静态构建托管新 UI；无需后端重启。

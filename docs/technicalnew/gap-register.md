@@ -503,6 +503,8 @@
 | **D11～D16** | Provider 协议必选、显示名与编辑弹框、主管会话自定义改名（`session.rename`）、项目内按角色配置模型与 `config.clear`、Task 成员行内联与刷新可见 | **已关闭（2026-10-23 ～ 2026-10-24）** — 见 [验证记录](validation.md#2026-10-23-provider-命名协议与会话命名) |
 
 
-### V6 双壳（2026-11-28）
-- `/v6` 已独立挂载第六版浅色页面；经典 `/` 保留。只读聚合与 `project.worktrees` 已接入。
-- 未关闭：真实 Git worktree 的 ahead/behind fixture、v6 外观深色（当前固定浅色）、onboarding 模型表单的完整内联保存、4 条 classic browser 用例的独立复现。
+### V6 双壳（2026-11-29 重写）
+- `/v6` 已按 `workbench-v6/` 原型从零重建为独立 UI：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；classic 页面与既有测试不变。v6 专用 RPC/SSE 客户端、浅色令牌、布局几何与浏览器门禁见 `.dev/work/v6-rebuild-20261129/`。
+- 已实现：顶栏/左栏/对话/账本、等你决定、项目看板与任务、文件查看、Git 工作区与清理、Providers/Models/Usage/Appearance、首用引导；`project.list` 聚合、`project.worktrees`、`runtime.status`、SSE 快照与事件、历史反向翻页均已接入。
+- 未关闭（登记，非本轮阻塞）：v6 左栏会话行的归档/清理悬停动作未接 `session.archive` / `session.cleanup`；`session.recovery.inspect` 尚无 v6 消费者；左栏改名/分支入口在对话标题栏，行内悬停动作仍缺；v6 文案硬编码中文，未接 `i18n/catalog.ts`；设置外观提供深色/浅色跟随，但 v6 布局深色仍未出稿。
+- 验证：typecheck/build 通过；webapp 148/148；`browser/v6.spec.ts` 3/3、`browser/smoke.spec.ts` 10/10；320/390/1440 无横向溢出；独立 Review/Test 记录见 `.dev/work/v6-rebuild-20261129/{review,test}.md`。

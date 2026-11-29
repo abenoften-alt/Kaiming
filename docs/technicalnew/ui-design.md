@@ -208,24 +208,23 @@
 
 新增方法时同步这张表；有任何一行是「无」且未登记缺口，按缺陷处理。
 
-## U12 第六版双壳（v6）
+## U12 第六版双壳（v6，2026-11-29 重写）
 
-第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 依据；经典页面仍保留在 `/`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。
+第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 与几何权威；经典页面仍保留在 `/`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。2026-11-29 起 v6 UI 从零重建：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；v6 有自己的 RPC/SSE 客户端、类型、令牌与测试。
 
 | 项 | 规则 |
 |---|---|
-| 入口 | `/v6`、`/v6/inbox`、`/v6/project?tab=board|tasks|modules`、`/v6/files`、`/v6/workspace`、`/v6/settings/*`、`/v6/welcome` |
-| 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6` |
-| 主题 | v6 首版固定浅色（HANDOFF 的浅色令牌）；经典界面保留原深色/浅色偏好 |
-| 外壳 | 48px 顶栏 + 248px 项目左栏 + 主区；对话右侧 364px Task 账本，`<1280px` 收为抽屉 |
-| 顶栏 | 运行中项目页签、其他项目、专业 `used/max`、沙箱、连接、设置；项目页签 ⌘ 点击新标签打开 |
-| 左栏 | 等你决定 / 对话 / 项目 / 文件；运行中会话、其他会话、归档；底部 Git 摘要 |
-| Task 账本 | 进展 / Plan / 报告；阶段轨道、完成条件、范围检查、暂停/取消、工作区；数据来自 `task.get`（Plan 使用 `includePlan`）、`task.report.get` 与现有 flow |
-| 项目页 | 待办看板 / 任务表 / 模块；任务详情复用 `task.get`；待办写回复用 `backlog.*` |
-| 等你决定 | 用 `interaction.list`（不带 sessionId）直接回答；`interaction.respond` 带 `chiefSessionId`；确认仍只有允许 / 拒绝，不新增信任态 |
-| 文件 | `/v6/files` 使用 `project.files.*` 与 `taskId`；main / Worktree 切换来自 `project.worktrees` |
-| Git 工作区 | `project.worktrees` 只读；清理调用现有 `task.workspace.remove`，只允许终态，未合入分支不删除 |
-| 新标签 | `?project=<projectId>` 一次性提示；每个项目在 sessionStorage 记住上次会话 |
+| 入口 | `/v6`、`/v6/inbox`、`/v6/project?tab=board|tasks|modules`、`/v6/files`、`/v6/workspace`、`/v6/settings/providers|models|usage|appearance`、`/v6/welcome` |
+| 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6`，并由 `webapp/test/v6-isolation.test.ts` 拒绝越界 import |
+| 主题 | v6 首版浅色令牌来自 `HANDOFF.md`；设置外观提供深色/浅色/跟随切换，深色复用原型 `.km.dark` 令牌 |
+| 外壳 | 48px 顶栏 + 264px 项目左栏 + 主区；对话右侧 364px Task 账本，`<1280px` 收为抽屉并默认收起 |
+| 对话 | 转录内容最大宽 720、左右 48；会话标题栏 52；快照 + SSE；`confirm` 交互发 `{confirmed:boolean}`；历史用 `session.messages.list` 的 `before/previousCursor` 反向翻页 |
+| Task 账本 | 进展 / Plan / 报告；阶段轨道、成员、范围检查、暂停/取消；`scopeCheck` 使用服务端 `declared|null` 与 `outOfScope`；报告判定只使用 `passed/failed/blocked` |
+| 项目页 | 待办看板 / 任务表 / 模块；任务详情复用 `task.get`；待办写回复用 `backlog.*` 并处理 digest 冲突 |
+| 等你决定 | 用 `interaction.list`（不带 sessionId）直接回答；`interaction.respond` 带 `chiefSessionId`；删除确认仍按服务端选项字符串回答，不新增信任态 |
+| 文件 | `/v6/files` 使用 `project.files.*` 与 `taskId`；main / Worktree 切换来自 `project.worktrees`；只读、不执行、不渲染 HTML |
+| Git 工作区 | `project.worktrees` 按需读取（打开页/手动刷新/清理后），不随 shell 轮询；清理调用现有 `task.workspace.remove`，只允许终态，未合入分支不删除 |
+| 新标签 | `?project=<projectId>` 定位项目；每个项目在 sessionStorage 记住上次会话 |
 
 新增只读接口：
 
@@ -237,4 +236,4 @@
 | `runtime.status` | `specialists{used,max}` 与实时 `sandbox`；无模型调用 |
 | `project.worktrees` | main / worktrees / residual、ahead/behind、dirty、changedPaths、overlaps、expected；按需读 Git |
 
-验证：`browser/v6.spec.ts` 覆盖五条 v6 路径与 390px 无横向溢出；经典 `browser/*.spec.ts` 继续覆盖旧界面；服务端 `test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。
+验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import；`browser/v6.spec.ts` 覆盖项目/任务/工作区/文件/设置、390px 无横向溢出与首用引导；经典 `browser/*.spec.ts` 继续覆盖旧界面；服务端 `test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。
