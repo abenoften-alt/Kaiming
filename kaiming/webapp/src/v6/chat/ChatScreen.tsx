@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methods, SessionStream, RpcError, type Api } from '../api';
 import { ErrorNote, Icon, phaseName, StateChip, StateGlyph, timeLabel, workKindName } from '../ui';
 import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, StreamFrame, TaskDetail, TaskMember, TaskSummary, TranscriptMessage, UploadedAttachment } from '../types';
+import { applyStreamFrame, dropStreaming } from '../stream-model';
+import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
 
 type Attachment = UploadedAttachment;
 
@@ -11,21 +13,27 @@ export function ChatScreen({
   project,
   sessionId,
   sessionRevision,
+  storedTitle,
+  onSessionCreated,
   onChanged,
 }: {
   api: Api;
   project: ProjectRow;
   sessionId: string | null;
   sessionRevision: number | null;
+  storedTitle: string | null;
+  onSessionCreated: (sessionId: string) => void;
   onChanged: () => void;
 }): JSX.Element {
   const [snapshot, setSnapshot] = useState<PreparedSnapshot | null>(null);
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [session, setSession] = useState<SessionView | null>(null);
   const [task, setTask] = useState<TaskDetail | null>(null);
+  const [recovery, setRecovery] = useState<{ interrupted: number; pending: number; taskId: string | null } | null>(null);
   const [report, setReport] = useState<{ title: string; text: string } | null>(null);
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [activeInteractionId, setActiveInteractionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
   const [hasEarlier, setHasEarlier] = useState(false);
@@ -38,7 +46,7 @@ export function ChatScreen({
   const loadMessages = useCallback(async () => {
     try {
       const page = await methods.messagesList(api, { projectId, sessionId: sessionId ?? '', limit: 100 });
-      setMessages(page.messages);
+      setMessages(dropStreaming(page.messages));
       setEarlierCursor(page.previousCursor);
       setHasEarlier(page.previousCursor !== null);
     } catch (loadError) {
@@ -68,6 +76,22 @@ export function ChatScreen({
     }
   }, [api, projectId, sessionId]);
 
+  const loadRecovery = useCallback(async () => {
+    if (sessionId === null) {
+      setRecovery(null);
+      return;
+    }
+    try {
+      const inspection = await methods.recoveryInspect(api, { projectId, sessionId });
+      setRecovery({
+        interrupted: inspection.interruptedInputs.length,
+        pending: inspection.pendingInputs.length,
+        taskId: inspection.taskId,
+      });
+    } catch {
+      setRecovery(null);
+    }
+  }, [api, projectId, sessionId]);
   const loadSession = useCallback(async () => {
     if (sessionId === null) return;
     try {
@@ -96,8 +120,9 @@ export function ChatScreen({
     void loadSession();
     void loadMessages();
     void loadInteractions();
+    void loadRecovery();
     void loadTask(session?.task?.taskId ?? snapshot?.task?.taskId ?? null);
-  }, [loadInteractions, loadMessages, loadSession, loadTask, session?.task?.taskId, snapshot?.task?.taskId]);
+  }, [loadInteractions, loadMessages, loadRecovery, loadSession, loadTask, session?.task?.taskId, snapshot?.task?.taskId]);
   refreshRef.current = refresh;
 
   useEffect(() => {
@@ -106,13 +131,14 @@ export function ChatScreen({
     setTask(null);
     setReport(null);
     setError(null);
+    setRecovery(null);
     setEarlierCursor(null);
     setHasEarlier(false);
     if (sessionId === null) return;
     const makeStream = (): SessionStream => new SessionStream(api, projectId, sessionId, {
       onSnapshot: (next) => {
         setSnapshot(next);
-        setMessages(next.messages);
+        setMessages(dropStreaming(next.messages));
         setHasEarlier(next.hasEarlier);
         void loadMessages();
         void loadTask(next.task?.taskId ?? null);
@@ -125,7 +151,10 @@ export function ChatScreen({
           if (usage !== undefined) setSnapshot((current) => current === null ? current : { ...current, context: usage });
           return;
         }
-        if (frame.type === 'invalidate' || frame.type === 'input' || frame.type === 'blocked' || eventType === 'message_end' || eventType === 'tool_call' || eventType === 'tool_result') {
+        if (frame.type === 'pi') {
+          setMessages((current) => applyStreamFrame(current, frame, frame.inputId).messages);
+        }
+        if (frame.type === 'invalidate' || frame.type === 'input' || frame.type === 'blocked' || eventType === 'message_end' || eventType === 'tool_result') {
           refreshRef.current();
         }
       },
@@ -154,6 +183,8 @@ export function ChatScreen({
   }, [messages.length, snapshot?.activity]);
 
   const interactions = snapshot?.interactions ?? [];
+  const activeInteraction = interactions.find((interaction) => interaction.interactionId === activeInteractionId) ?? interactions[0] ?? null;
+  const inactiveInteractions = interactions.filter((interaction) => interaction.interactionId !== activeInteraction?.interactionId);
   const activity = snapshot?.activity ?? 'idle';
   const queued = (snapshot?.inputs ?? []).filter((input) => input.status === 'queued');
   const running = activity === 'processing' || activity === 'stopping';
@@ -162,10 +193,14 @@ export function ChatScreen({
   const members = task?.members ?? [];
   const context = snapshot?.context ?? null;
   const sessionTitle = useMemo(() => {
+    if (storedTitle !== null && storedTitle.trim() !== '') {
+      return storedTitle.length > 60 ? `${storedTitle.slice(0, 59)}…` : storedTitle;
+    }
     const first = messages.find((message) => message.role === 'user');
-    const text = first === undefined ? '' : flattenText(first.content).split('\n').map((line) => line.trim()).find((line) => line !== '') ?? '';
+    const compact = first === undefined ? '' : compactText(first.content);
+    const text = compact.split('\n').map((line: string) => line.trim()).find((line: string) => line !== '') ?? '';
     return text === '' ? '未命名会话' : text.length > 60 ? `${text.slice(0, 59)}…` : text;
-  }, [messages]);
+  }, [messages, storedTitle]);
 
   const send = async (): Promise<void> => {
     if (sessionId === null || draft.trim() === '') return;
@@ -196,6 +231,21 @@ export function ChatScreen({
       refreshRef.current();
     } catch (stopError) {
       setError(errorText(stopError));
+    }
+  };
+
+  const addFiles = async (files: readonly File[]): Promise<void> => {
+    if (files.length === 0) return;
+    if (attachments.length + files.length > 6) {
+      setError('一条消息最多 6 个附件。');
+      return;
+    }
+    try {
+      const uploaded = await Promise.all(files.map((file) => api.upload(file)));
+      setAttachments((current) => [...current, ...uploaded].slice(0, 6));
+      setError(null);
+    } catch (uploadError) {
+      setError(errorText(uploadError));
     }
   };
 
@@ -231,8 +281,9 @@ export function ChatScreen({
   const fork = async (): Promise<void> => {
     if (sessionId === null) return;
     try {
-      await methods.sessionFork(api, { projectId, sessionId });
+      const created = await methods.sessionFork(api, { projectId, sessionId });
       onChanged();
+      onSessionCreated(created.sessionId);
     } catch (forkError) {
       setError(errorText(forkError));
     }
@@ -268,6 +319,18 @@ export function ChatScreen({
         <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)}>账本</button>
       </header>
 
+      {recovery !== null && (recovery.interrupted > 0 || recovery.pending > 0) && (
+        <div className="banner unk" style={{ background: 'var(--unkbg)' }}>
+          <StateGlyph kind="unknown" />
+          <div className="col sp" style={{ gap: 4 }}>
+            <div className="b6 c-unk">恢复检查</div>
+            <div className="t13">
+              有 {recovery.interrupted} 条中断输入、{recovery.pending} 条未停稳输入
+              {recovery.taskId !== null ? `，关联 ${recovery.taskId}` : ''}。关闭页面不会丢失记录；继续工作前请先让主管核对状态。
+            </div>
+          </div>
+        </div>
+      )}
       {snapshot?.lastInputError !== null && snapshot?.lastInputError !== undefined && (
         <div className="banner bad">
           <StateGlyph kind="block" />
@@ -321,20 +384,43 @@ export function ChatScreen({
             </div>
           </div>
 
-          {interactions.length > 0 && (
+          {interactions.length > 0 && activeInteraction !== null && (
             <div className="composer-area" style={{ paddingBottom: 0 }}>
-              {interactions.map((interaction) => (
-                <QuestionCard key={interaction.interactionId} interaction={interaction} onAnswer={answer} />
+              <QuestionCard key={activeInteraction.interactionId} interaction={activeInteraction} onAnswer={answer} />
+              {inactiveInteractions.map((interaction) => (
+                <div key={interaction.interactionId} className="card" style={{ padding: '10px 14px', borderColor: 'var(--dec)', marginTop: 8 }}>
+                  <div className="row">
+                    <StateGlyph kind="decide" size={13} />
+                    <span className="t12 f2 ell sp">{interaction.title}</span>
+                    <button type="button" className="btn sm" onClick={() => setActiveInteractionId(interaction.interactionId)}>处理</button>
+                  </div>
+                </div>
               ))}
+              {inactiveInteractions.length > 0 && (
+                <div className="t12 f3" style={{ marginTop: 6 }}>键盘只作用于当前活动卡；先处理上面的卡，再点“处理”切换。</div>
+              )}
             </div>
           )}
 
           <div className="composer-area">
-            <div className="comp">
+            <div
+              className="comp"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                void addFiles([...event.dataTransfer.files]);
+              }}
+            >
               <textarea data-testid="composer"
                 value={draft}
                 placeholder={interactions.length > 0 ? '也可以继续补充，消息会排队；答复不排队，直接回到提问方。' : '补充当前 Task 的信息，或询问进展。其他话题请新开会话。'}
                 onChange={(event) => setDraft(event.target.value)}
+                onPaste={(event) => {
+                  const files = [...event.clipboardData.files];
+                  if (files.length === 0) return;
+                  event.preventDefault();
+                  void addFiles(files);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
@@ -345,19 +431,14 @@ export function ChatScreen({
               <div className="row t12 f3">
                 <label className="btn gh ic sm" title="添加附件">
                   <Icon name="paperclip" />
-                  <input type="file" hidden multiple onChange={async (event) => {
+                  <input type="file" hidden multiple onChange={(event) => {
                     const files = [...(event.target.files ?? [])];
                     event.target.value = '';
-                    try {
-                      const uploaded = await Promise.all(files.map((file) => api.upload(file)));
-                      setAttachments((current) => [...current, ...uploaded].slice(0, 6));
-                    } catch (uploadError) {
-                      setError(errorText(uploadError));
-                    }
+                    void addFiles(files);
                   }} />
                 </label>
                 <span className="sp" />
-                <span className="ell">Enter 发送 · Shift+Enter 换行 · 可粘贴图片与文档</span>
+                <span className="ell">Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片与文档</span>
                 {running ? (
                   <button type="button" className="btn sm" onClick={stop}>停止</button>
                 ) : (
@@ -365,12 +446,22 @@ export function ChatScreen({
                 )}
               </div>
               {attachments.length > 0 && (
-                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
                   {attachments.map((attachment) => (
-                    <span key={attachment.id} className="chip">
-                      {attachment.kind === 'image' ? '图片' : attachment.name}
-                      <button type="button" className="btn gh ic sm" onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))} aria-label="移除附件"><Icon name="close" /></button>
-                    </span>
+                    <div key={attachment.id} className="card" style={{ padding: 6, gap: 4, minWidth: 100 }} data-testid="v6-attachment">
+                      {attachment.kind === 'image' ? (
+                        <img src={attachment.url} alt={attachment.name === undefined || attachment.name === '' ? '附件图片' : attachment.name} style={{ maxWidth: 180, maxHeight: 110, borderRadius: 6, display: 'block' }} />
+                      ) : (
+                        <div className="row t12" style={{ gap: 6, minHeight: 22 }}>
+                          <StateGlyph kind="done" size={12} />
+                          <span className="ell">{attachment.name}</span>
+                        </div>
+                      )}
+                      <div className="row t11 f3">
+                        <span className="sp ell">{attachment.kind === 'image' ? '图片' : attachment.mimeType}</span>
+                        <button type="button" className="btn gh ic sm" onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))} aria-label="移除附件"><Icon name="close" /></button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
@@ -529,6 +620,7 @@ function QuestionCard({ interaction, onAnswer }: { interaction: PendingInteracti
     const key = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (event.key === 'Enter' && target !== null && target.closest('button, a') !== null) return;
       const number = Number(event.key);
       if (Number.isInteger(number) && number >= 1 && number <= options.length) setSelected(number - 1);
       if (event.key === 'Enter' && canConfirm) {
@@ -583,23 +675,84 @@ function QuestionCard({ interaction, onAnswer }: { interaction: PendingInteracti
 }
 
 function MessageRow({ message }: { message: TranscriptMessage }): JSX.Element {
-  const text = flattenText(message.content);
-  const toolText = flattenText(message.content, true);
-  if (message.role === 'user') return <div className="message u">{text}</div>;
-  if (message.role === 'toolResult' || message.toolName !== undefined) {
+  const blocks = contentBlocks(message.content);
+  const compact = compactText(message.content);
+  if (message.role === 'user') {
+    return <div className="message u">{blocks.map((block, index) => renderBlock(block, `u-${index}`, false))}</div>;
+  }
+  if (message.role === 'toolResult' || message.role === 'toolCall' || message.toolName !== undefined) {
     return (
       <details className="tl" style={{ minHeight: 30, height: 'auto', padding: '4px 10px' }}>
         <summary className="row" style={{ gap: 8 }}>
           <StateGlyph kind={message.isError === true ? 'block' : 'done'} size={12} />
-          <span className="mono b5">{message.toolName ?? 'tool'}</span>
-          <span className="mono f2 ell sp">{toolText}</span>
+          <span className="mono b5">{message.toolName ?? (message.role === 'toolCall' ? 'tool call' : 'tool result')}</span>
+          <span className="mono f2 ell sp">{compact}</span>
         </summary>
-        <pre className="pre" style={{ marginTop: 8 }}>{toolText}</pre>
+        <div className="col" style={{ marginTop: 8, gap: 8 }}>{blocks.map((block, index) => renderBlock(block, `t-${index}`, true))}</div>
       </details>
     );
   }
-  if (text.trim() === '') return <div className="tl"><StateGlyph kind="done" size={12} /><span className="mono b5 sp">{message.role}</span></div>;
-  return <div className="message">{text}</div>;
+  if (blocks.length === 0) return <div className="tl"><StateGlyph kind="done" size={12} /><span className="mono b5 sp">{message.role}</span></div>;
+  return (
+    <div className="message">
+      {blocks.map((block, index) => renderBlock(block, `a-${index}`, false))}
+      {message.streaming === true && <span className="caret" />}
+    </div>
+  );
+}
+
+
+function renderBlock(block: ContentBlock, key: string, compact: boolean): JSX.Element | null {
+  if (block.type === 'text' && typeof block.text === 'string') {
+    if (block.text.trim() === '') return null;
+    return <div key={key} className={compact ? 'pre' : 'message'} style={compact ? { maxHeight: 260, whiteSpace: 'pre-wrap', overflow: 'auto' } : undefined}>{block.text}</div>;
+  }
+  if (block.type === 'thinking' && typeof block.thinking === 'string') {
+    return (
+      <details key={key} className="card" style={{ padding: '8px 10px', background: 'var(--in)', border: 0 }}>
+        <summary className="row t12 f2"><span className="mono">思考</span><span className="sp" />{block.thinking.length} 字</summary>
+        <div className="t13 f2" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{block.thinking}</div>
+      </details>
+    );
+  }
+  if (block.type === 'image') {
+    const id = typeof block.id === 'string' ? block.id : '';
+    if (id === '') return <div key={key} className="t12 f3">[图片]</div>;
+    return (
+      <a key={key} href={`/api/v1/attachments/${id}`} target="_blank" rel="noreferrer">
+        <img src={`/api/v1/attachments/${id}`} alt="附件图片" style={{ maxWidth: 'min(520px, 100%)', maxHeight: 360, borderRadius: 8, border: '1px solid var(--ln)', display: 'block' }} />
+      </a>
+    );
+  }
+  if (block.type === 'document') {
+    const id = typeof block.id === 'string' ? block.id : '';
+    const text = typeof block.text === 'string' ? block.text : '';
+    return (
+      <div key={key} className="card" style={{ padding: '10px 12px', gap: 6 }}>
+        <div className="row">
+          <StateGlyph kind="done" size={12} />
+          <span className="t13 b5 ell sp">{typeof block.name === 'string' ? block.name : 'document'}</span>
+          {id !== '' && <a className="t12 f2" style={{ textDecoration: 'underline' }} href={`/api/v1/attachments/${id}`} target="_blank" rel="noreferrer">打开</a>}
+        </div>
+        <div className="t12 f3">{typeof block.mimeType === 'string' && block.mimeType !== '' ? block.mimeType : 'document'}{text !== '' ? ` · 提取 ${text.length.toLocaleString()} 字` : ''}</div>
+        {text !== '' && <pre className="pre" style={{ maxHeight: 240, whiteSpace: 'pre-wrap' }}>{text}</pre>}
+      </div>
+    );
+  }
+  if (block.type === 'toolCall' || block.type === 'tool_use') {
+    const argumentsText = typeof block.argumentsText === 'string' && block.argumentsText !== ''
+      ? block.argumentsText
+      : JSON.stringify(block.arguments ?? block.input ?? {}, null, 2);
+    return (
+      <div key={key} className="tl" style={{ height: 'auto', padding: '4px 10px' }}>
+        <span className="mono b5">{typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'}</span>
+        <pre className="pre sp" style={{ maxHeight: 160 }}>{argumentsText}</pre>
+      </div>
+    );
+  }
+  const text = compactText(block);
+  if (text === '') return null;
+  return <pre key={key} className="pre" style={{ maxHeight: 220, whiteSpace: 'pre-wrap' }}>{text}</pre>;
 }
 
 function EmptyChat(): JSX.Element {
@@ -613,27 +766,6 @@ function EmptyChat(): JSX.Element {
       <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="run" /><span className="sp t13">“实施 B-41”</span><span className="t12 f3">建实施 Task，进入交付</span></div>
     </div>
   );
-}
-
-function flattenText(content: unknown, compact = false): string {
-  if (content === null || content === undefined) return '';
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((item) => flattenText(item, compact)).filter((value) => value !== '').join(compact ? ' ' : '\n\n');
-  if (typeof content !== 'object') return String(content);
-  const object = content as Record<string, unknown>;
-  if (object.type === 'text' && typeof object.text === 'string') return object.text;
-  if (object.type === 'thinking' && typeof object.thinking === 'string') return compact ? '思考' : object.thinking;
-  if (object.type === 'toolCall' || object.type === 'tool_use') {
-    return compact ? `${String(object.name ?? 'tool')} ${JSON.stringify(object.arguments ?? object.input ?? {})}` : JSON.stringify(object.arguments ?? object.input ?? {}, null, 2);
-  }
-  if (object.type === 'image') return compact ? '[图片]' : '';
-  if (typeof object.text === 'string') return object.text;
-  if (compact) return '';
-  try {
-    return JSON.stringify(content, null, 2);
-  } catch {
-    return '';
-  }
 }
 
 function classifyError(code: string, message: string): string {

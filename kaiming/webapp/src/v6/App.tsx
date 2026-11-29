@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Api, RpcError, methods, requestId } from './api';
 import { projectHref, useRoute } from './router';
-import { readStored, writeStored } from './storage';
+import { readStored, removeStored, writeStored } from './storage';
 import { ChatScreen } from './chat/ChatScreen';
 import { FilesPage } from './files/FilesPage';
 import { InboxPage } from './inbox/InboxPage';
@@ -240,12 +240,24 @@ export function V6App(): JSX.Element {
       ) : (
         <div className="app-row">
           <ProjectRail
+            api={api}
             project={current}
             sessions={sessions}
             currentSessionId={selectedSessionId}
             menu={activeMenu}
             onMenu={(kind) => navigate(kind === 'chat' ? '/v6' : `/v6/${kind}`, { project: current.projectId })}
             onSession={selectSession}
+            onSessionRemoved={(sessionId) => {
+              removeStored(`v6.session.${current.projectId}`);
+              if (selectedSessionId === sessionId) window.location.reload();
+              else refresh();
+            }}
+            onSessionCreated={(sessionId) => {
+              writeStored(`v6.session.${current.projectId}`, sessionId);
+              if (route.segments[1] !== undefined && route.segments[1] !== 'chat') navigate('/v6', { project: current.projectId });
+              else refresh();
+            }}
+            onChanged={refresh}
             onNewSession={() => void newSession()}
           />
           <div className="sp" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -270,6 +282,12 @@ export function V6App(): JSX.Element {
                 project={current}
                 sessionId={selectedSessionId}
                 sessionRevision={sessions.find((row) => row.sessionId === selectedSessionId)?.revision ?? null}
+                storedTitle={sessions.find((row) => row.sessionId === selectedSessionId)?.title ?? null}
+                onSessionCreated={(sessionId) => {
+                  writeStored(`v6.session.${current.projectId}`, sessionId);
+                  if (route.segments[1] !== undefined && route.segments[1] !== 'chat') navigate('/v6', { project: current.projectId });
+                  else refresh();
+                }}
                 onChanged={refresh}
               />
             )}

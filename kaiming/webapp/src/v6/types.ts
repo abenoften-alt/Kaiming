@@ -134,6 +134,7 @@ export interface TranscriptMessage {
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
+  streaming?: boolean;
 }
 
 export interface PreparedSnapshot {

@@ -338,3 +338,24 @@
 - 独立 Review/Test 记录见 `.dev/work/v6-rebuild-20261129/{review,test}.md`；最终 Review 结论为 passed。
 
 **边界**：v6 左栏会话行悬停的归档/清理、`session.recovery.inspect` 消费者与 i18n catalog 接入未实现，已在 [缺口登记](gap-register.md#v6-双壳2026-11-29-重写) 登记。设置外观提供深色/浅色/跟随，但 v6 深色布局仍以复用令牌为主，未逐页出稿。当前 workbench 已由静态构建托管新 UI；无需后端重启。
+
+### 2026-11-30 · v6 完善波次：会话生命周期、流式与附件
+
+**问题**：v6 重写后核心浏览可用，但会话管理不全、多问题卡可能并发误答、流式渲染只做终帧刷新、附件体验不完整。
+
+**实现**：
+- 左栏会话行接入 `session.rename`、`session.fork`、`session.archive`、`session.cleanup`；清理有二次确认；对话页接入 `session.recovery.inspect`。
+- 多问题卡维护活动卡：键盘只作用于活动卡，其他卡可点击“处理”切换；输入控件与按钮内的 Enter 不触发全局作答。
+- 新增纯函数 `stream-model.ts`：`message_start/update/end`、text/thinking/toolcall 增量、tool_call/tool_result upsert、终帧替换、重连快照清理；转录渲染覆盖文本、思考、工具、图片、文档、错误与流式光标。
+- 新增 `transcript-content.ts`：解析全部 `kaiming-document` marker，输出文档卡片；compact 摘要不泄漏 marker。
+- composer 支持选择、粘贴、拖入；上限 6；图片缩略图与文档卡片可移除；消息图片/文档走附件地址。
+- 会话标题优先使用存储标题；chat header fork 后切到新会话；rail 嵌套动作按钮允许键盘激活。
+
+**验证**：
+- `npm --prefix webapp run typecheck` / `build` 通过。
+- `npm --prefix webapp test`：24 文件 / 157 用例通过，新增 `v6-stream-model.test.ts`、`v6-transcript-content.test.ts`。
+- `npx playwright test browser/v6.spec.ts browser/v6-completion.spec.ts browser/smoke.spec.ts`：16/16 通过，覆盖改名/归档/恢复/键盘清理、附件上限、慢速流式。
+- 独立 Review 三轮：第一轮 4 项修复，第二轮发现 rail 键盘激活回归并修复，第三轮 passed。
+- 独立 Review/Test 记录见 `.dev/work/v6-completion-20261129/{review,test}.md`。
+
+**边界**：Worktree 原始字节路由、待办预填、i18n catalog、深色逐页设计按用户决定暂缓；stub 流式不证明真实模型性能；多消息输入在消息边界间仍复用临时 streaming 槽，终帧刷新会校正。

@@ -208,7 +208,7 @@
 
 新增方法时同步这张表；有任何一行是「无」且未登记缺口，按缺陷处理。
 
-## U12 第六版双壳（v6，2026-11-29 重写）
+## U12 第六版双壳（v6，2026-11-29 重写，2026-11-30 完善波次）
 
 第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 与几何权威；经典页面仍保留在 `/`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。2026-11-29 起 v6 UI 从零重建：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；v6 有自己的 RPC/SSE 客户端、类型、令牌与测试。
 
@@ -218,7 +218,9 @@
 | 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6`，并由 `webapp/test/v6-isolation.test.ts` 拒绝越界 import |
 | 主题 | v6 首版浅色令牌来自 `HANDOFF.md`；设置外观提供深色/浅色/跟随切换，深色复用原型 `.km.dark` 令牌 |
 | 外壳 | 48px 顶栏 + 264px 项目左栏 + 主区；对话右侧 364px Task 账本，`<1280px` 收为抽屉并默认收起 |
-| 对话 | 转录内容最大宽 720、左右 48；会话标题栏 52；快照 + SSE；`confirm` 交互发 `{confirmed:boolean}`；历史用 `session.messages.list` 的 `before/previousCursor` 反向翻页 |
+| 会话 | 左栏行悬停/键盘聚焦展开改名、分支、归档/恢复、清理；清理二次确认；对话页选择时读 `session.recovery.inspect` 并显示中断/未停稳提示；标题优先使用存储标题，再回退首条用户消息 |
+| 对话 | 转录内容最大宽 720、左右 48；会话标题栏 52；快照 + SSE；Pi `message_update` 按 `text/thinking/toolcall` 增量合并，终帧替换权威数据；`confirm` 交互发 `{confirmed:boolean}`；历史用 `session.messages.list` 的 `before/previousCursor` 反向翻页；多问题卡只有活动卡响应键盘 |
+| 附件 | composer 支持文件选择、粘贴与拖入，单条最多 6；上传失败显示服务端原因；转录中图片走 `/api/v1/attachments/<id>`，文档 marker 解析为文件卡片并可展开提取文本 |
 | Task 账本 | 进展 / Plan / 报告；阶段轨道、成员、范围检查、暂停/取消；`scopeCheck` 使用服务端 `declared|null` 与 `outOfScope`；报告判定只使用 `passed/failed/blocked` |
 | 项目页 | 待办看板 / 任务表 / 模块；任务详情复用 `task.get`；待办写回复用 `backlog.*` 并处理 digest 冲突 |
 | 等你决定 | 用 `interaction.list`（不带 sessionId）直接回答；`interaction.respond` 带 `chiefSessionId`；删除确认仍按服务端选项字符串回答，不新增信任态 |
@@ -236,4 +238,4 @@
 | `runtime.status` | `specialists{used,max}` 与实时 `sandbox`；无模型调用 |
 | `project.worktrees` | main / worktrees / residual、ahead/behind、dirty、changedPaths、overlaps、expected；按需读 Git |
 
-验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import；`browser/v6.spec.ts` 覆盖项目/任务/工作区/文件/设置、390px 无横向溢出与首用引导；经典 `browser/*.spec.ts` 继续覆盖旧界面；服务端 `test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。
+验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import；`v6-stream-model.test.ts` 与 `v6-transcript-content.test.ts` 覆盖流式与复杂内容；`browser/v6.spec.ts` 覆盖项目/任务/工作区/文件/设置、390px 无横向溢出与首用引导；`browser/v6-completion.spec.ts` 覆盖会话生命周期、附件上限与慢速流式；经典 `browser/*.spec.ts` 继续覆盖旧界面；服务端 `test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。

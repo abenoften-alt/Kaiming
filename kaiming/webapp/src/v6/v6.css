@@ -453,6 +453,33 @@
   box-shadow: 0 0 0 1px var(--ln);
 }
 
+.v6 .ss-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+  flex: none;
+}
+
+.v6 .ss:hover .ss-actions,
+.v6 .ss:focus-within .ss-actions,
+.v6 .ss:focus .ss-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.v6 .ss-actions .btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+@media (hover: none) {
+  .v6 .ss-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .v6 .main {
   flex: 1;
   min-width: 0;

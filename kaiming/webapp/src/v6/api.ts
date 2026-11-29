@@ -187,7 +187,7 @@ export const methods = {
       { requestId: requestId('stop') },
     ),
   recoveryInspect: (api: Api, input: { projectId: string; sessionId: string }) =>
-    api.call<{ interruptedInputs: unknown[]; pendingInputs: { inputId: string; status: string }[] }>(
+    api.call<{ interruptedInputs: unknown[]; pendingInputs: { inputId: string; status: string }[]; taskId: string | null }>(
       'session.recovery.inspect',
       input,
     ),
