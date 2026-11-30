@@ -212,6 +212,8 @@
 
 第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 与几何权威；经典页面仍保留在 `/`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。2026-11-29 起 v6 UI 从零重建：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；v6 有自己的 RPC/SSE 客户端、类型、令牌与测试。
 
+2026-11-30 起进入整层重做契约：[v6 重构契约](v6-rebuild.md)。本节保留为当前实现的实现面；重做完成后按新契约结算回写本页。
+
 | 项 | 规则 |
 |---|---|
 | 入口 | `/v6`、`/v6/inbox`、`/v6/project?tab=board|tasks|modules`、`/v6/files`、`/v6/workspace`、`/v6/settings/providers|models|usage|appearance`、`/v6/welcome` |

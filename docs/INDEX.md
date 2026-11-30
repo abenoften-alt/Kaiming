@@ -10,6 +10,7 @@
 | [产品验收](productnew/acceptance.md) | 可观察产品场景 | 制定验证与交付 |
 | [技术设计](technicalnew/README.md) | 总图、子图与各链路实现契约的导航 | 技术设计/实施前 |
 | [前端设计契约](technicalnew/ui-design.md) | 浏览器界面的布局、令牌、组件、会话面与验收门禁 | 界面设计/实施前 |
+| [v6 重构契约](technicalnew/v6-rebuild.md) | v6 整层重做的架构、页面、数据与验收契约 | v6 实施/回归前 |
 | [下一轮计划与缺口](technicalnew/gap-register.md) | **下一轮开发计划（P0～P3）**、活动风险与历史已关闭缺口归档 | 规划迭代/排障前 |
 | [待办与规格](productnew/modules/backlog-and-specs.md) | 待办、规格、模块地图与 Task 契约的分工，以及从不同起点开始工作 | 记录待办、组织设计、实施 |
 | [项目知识](productnew/modules/project-knowledge.md) | 权威文档、模块内聚、按需加载与项目记忆 | 整理文档/上下文/结算 |
