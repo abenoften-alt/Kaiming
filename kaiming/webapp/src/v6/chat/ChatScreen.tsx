@@ -6,6 +6,7 @@ import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, Str
 import { applyStreamFrame, dropStreaming } from '../stream-model';
 import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
 import { groupToolMessages, isToolGroup, type ToolGroup } from './tool-group';
+import { Markdown } from './Markdown';
 import { TaskLedger, TaskLedgerEmpty } from './TaskLedger';
 import { describeToolCall } from './tool-summary';
 
@@ -38,11 +39,15 @@ export function ChatScreen({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [activeInteractionId, setActiveInteractionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showRawError, setShowRawError] = useState(false);
   const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(() => window.matchMedia('(min-width: 1280px)').matches);
   const streamRef = useRef<SessionStream | null>(null);
   const tailRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [uploading, setUploading] = useState(false);
   const refreshRef = useRef<() => void>(() => undefined);
 
   const projectId = project.projectId;
@@ -184,8 +189,22 @@ export function ChatScreen({
   }, [loadTask, session?.task?.taskId, snapshot?.task?.taskId]);
 
   useEffect(() => {
-    tailRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, snapshot?.activity]);
+    const el = transcriptRef.current;
+    if (el === null) return;
+    const update = (): void => {
+      setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    return () => el.removeEventListener('scroll', update);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!atBottom) return;
+    const el = transcriptRef.current;
+    if (el === null) return;
+    el.scrollTo({ top: el.scrollHeight });
+  }, [messages, snapshot?.activity, atBottom]);
 
   const interactions = snapshot?.interactions ?? [];
   const activeInteraction = interactions.find((interaction) => interaction.interactionId === activeInteractionId) ?? interactions[0] ?? null;
@@ -195,8 +214,6 @@ export function ChatScreen({
   const running = activity === 'processing' || activity === 'stopping';
   const groupedMessages = useMemo(() => groupToolMessages(messages), [messages]);
   const taskId = session?.task?.taskId ?? snapshot?.task?.taskId ?? task?.task.taskId ?? null;
-  const taskInfo = task?.task ?? null;
-  const members = task?.members ?? [];
   const context = snapshot?.context ?? null;
   const sessionTitle = useMemo(() => {
     if (storedTitle !== null && storedTitle.trim() !== '') {
@@ -207,6 +224,7 @@ export function ChatScreen({
     const text = compact.split('\n').map((line: string) => line.trim()).find((line: string) => line !== '') ?? '';
     return text === '' ? '未命名会话' : text.length > 60 ? `${text.slice(0, 59)}…` : text;
   }, [messages, storedTitle]);
+  const lastInputError = snapshot?.lastInputError ?? null;
 
   const send = async (): Promise<void> => {
     if (sessionId === null || draft.trim() === '') return;
@@ -240,18 +258,31 @@ export function ChatScreen({
     }
   };
 
+  const cancelQueued = async (inputId: string): Promise<void> => {
+    if (sessionId === null) return;
+    try {
+      await methods.stopInput(api, { projectId, sessionId, inputId });
+      refreshRef.current();
+    } catch (cancelError) {
+      setError(errorText(cancelError));
+    }
+  };
+
   const addFiles = async (files: readonly File[]): Promise<void> => {
     if (files.length === 0) return;
     if (attachments.length + files.length > 6) {
       setError('一条消息最多 6 个附件。');
       return;
     }
+    setUploading(true);
     try {
       const uploaded = await Promise.all(files.map((file) => api.upload(file)));
       setAttachments((current) => [...current, ...uploaded].slice(0, 6));
       setError(null);
     } catch (uploadError) {
       setError(errorText(uploadError));
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -343,13 +374,33 @@ export function ChatScreen({
           </div>
         </div>
       )}
-      {snapshot?.lastInputError !== null && snapshot?.lastInputError !== undefined && (
+      {lastInputError !== null && (
         <div className="banner bad">
           <StateGlyph kind="block" />
           <div className="col sp" style={{ gap: 4 }}>
-            <div className="b6 c-bad">运行失败</div>
-            <div className="t13">{classifyError(snapshot.lastInputError.code, snapshot.lastInputError.message)}</div>
-            <div className="mono t12">服务商原文：{snapshot.lastInputError.message}</div>
+            <div className="row">
+              <div className="b6 c-bad">运行失败</div>
+              <span className="sp" />
+              <button type="button" className="btn gh sm" onClick={() => setShowRawError((value) => !value)}>
+                {showRawError ? '收起原文' : '服务商原文'}
+              </button>
+              <button
+                type="button"
+                className="btn gh sm"
+                onClick={() => { void navigator.clipboard?.writeText(lastInputError.message); }}
+              >
+                复制
+              </button>
+            </div>
+            <div className="t13">{classifyError(lastInputError.code, lastInputError.message)}</div>
+            {showRawError && (
+              <pre className="pre" style={{ maxHeight: 180 }}>{lastInputError.message}</pre>
+            )}
+            {!showRawError && (
+              <div className="mono t12 f2 ell" title={lastInputError.message}>
+                {singleLine(lastInputError.message).slice(0, 180)}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -366,7 +417,7 @@ export function ChatScreen({
 
       <div className="chat-body">
         <div className="chat-main">
-          <div className="transcript">
+          <div className="transcript" ref={transcriptRef}>
             <div className="transcript-inner">
               {hasEarlier && (
                 <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
@@ -374,10 +425,13 @@ export function ChatScreen({
               {messages.length === 0 && <EmptyChat />}
               {groupedMessages.map((item) => isToolGroup(item) ? <ToolGroupRow key={item.key} group={item} /> : <MessageRow key={item.entryId} message={item} />)}
               {queued.map((input) => (
-                <div key={input.inputId} className="tl">
+                <div key={input.inputId} className="tl" data-testid="v6-queued-input">
                   <StateGlyph kind="wait" />
                   <span className="mono b5">排队</span>
                   <span className="ell sp">{input.text ?? `${input.imageCount ?? 0} 张图片 · ${input.documentCount ?? 0} 个文档`}</span>
+                  <button type="button" className="btn gh ic sm" aria-label="撤回排队消息" title="撤回排队消息" onClick={() => void cancelQueued(input.inputId)}>
+                    <Icon name="close" />
+                  </button>
                 </div>
               ))}
               {running && (
@@ -391,6 +445,11 @@ export function ChatScreen({
                   <StateGlyph kind="decide" />
                   <span className="b5 sp c-dec">有一个问题需要你回答，工作暂停在这里。</span>
                 </div>
+              )}
+              {!atBottom && (
+                <button type="button" className="scroll-latest" onClick={() => { setAtBottom(true); transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' }); }}>
+                  回到最新
+                </button>
               )}
               <div ref={tailRef} />
             </div>
@@ -451,11 +510,12 @@ export function ChatScreen({
                 </label>
                 <span className="sp" />
                 <span className="ell">Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片与文档</span>
-                {running ? (
+                {running && snapshot?.currentInputId !== null && snapshot?.currentInputId !== undefined && (
                   <button type="button" className="btn sm" onClick={stop}>停止</button>
-                ) : (
-                  <button type="button" className="btn pri sm" onClick={send} disabled={draft.trim() === '' && attachments.length === 0}>发送</button>
                 )}
+                <button type="button" className="btn pri sm" onClick={send} disabled={uploading || (draft.trim() === '' && attachments.length === 0)}>
+                  {running ? '排队发送' : '发送'}
+                </button>
               </div>
               {attachments.length > 0 && (
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -513,7 +573,7 @@ export function ChatScreen({
               <div className="b6 sp">{report.title}</div>
               <button type="button" className="btn gh ic sm" onClick={() => setReport(null)} aria-label="关闭"><Icon name="close" /></button>
             </div>
-            <pre className="pre" style={{ margin: 16, maxHeight: '68vh' }}>{report.text}</pre>
+            <div className="modal-body"><Markdown text={report.text} /></div>
           </div>
         </div>
       )}
@@ -640,7 +700,9 @@ function ToolGroupRow({ group }: { group: ToolGroup }): JSX.Element {
 function renderBlock(block: ContentBlock, key: string, compact: boolean, toolLive = false): JSX.Element | null {
   if (block.type === 'text' && typeof block.text === 'string') {
     if (block.text.trim() === '') return null;
-    return <div key={key} className={compact ? 'pre' : 'message'} style={compact ? { maxHeight: 260, whiteSpace: 'pre-wrap', overflow: 'auto' } : undefined}>{block.text}</div>;
+    return compact
+      ? <div key={key} className="pre" style={{ maxHeight: 260, whiteSpace: 'pre-wrap', overflow: 'auto' }}>{block.text}</div>
+      : <Markdown key={key} text={block.text} />;
   }
   if (block.type === 'thinking' && typeof block.thinking === 'string') {
     return (
@@ -741,9 +803,12 @@ function toolSummary(content: unknown, isCall: boolean): string {
 }
 
 function classifyError(code: string, message: string): string {
-  if (code === 'MODEL_ERROR' || code === 'MODEL_UNAVAILABLE') return '请检查服务商余额，或在设置里换一个模型。这条消息没有被执行，重试不会重复执行任何操作。';
-  if (message !== '') return message;
-  return '运行没有完成。';
+  if (code === 'MODEL_UNAVAILABLE') return '当前模型不可用。请检查服务商余额，或在设置里换一个模型。';
+  if (code === 'MODEL_RATE_LIMITED') return '服务商限流或额度不足。请稍后重试，或在设置里换一个模型。';
+  if (code === 'MODEL_ERROR') return '模型运行失败。请检查服务商余额，或在设置里换一个模型。';
+  if (code === 'INVALID_ARGUMENT') return '请求参数不合法。请检查输入或重试。';
+  if (code === 'TASK_BUSY') return '当前会话仍在推进一项未结束的 Task，请等待或暂停后继续。';
+  return '运行没有完成。这条消息没有被执行，重试不会重复执行任何操作。';
 }
 
 function errorText(error: unknown): string {

@@ -670,6 +670,126 @@
   margin-left: 2px;
 }
 
+.v6 .markdown-body {
+  max-width: var(--transcript-max);
+  overflow-wrap: anywhere;
+}
+
+.v6 .markdown-body p {
+  margin: 0 0 10px;
+}
+
+.v6 .markdown-body ul,
+.v6 .markdown-body ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.v6 .markdown-body li {
+  margin-bottom: 3px;
+}
+
+.v6 .markdown-body code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--in);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.v6 .markdown-body pre {
+  margin: 0 0 10px;
+}
+
+.v6 .markdown-body a {
+  color: var(--run);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.v6 .markdown-body h1,
+.v6 .markdown-body h2,
+.v6 .markdown-body h3,
+.v6 .markdown-body h4 {
+  margin: 14px 0 8px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.v6 .markdown-body blockquote {
+  margin: 0 0 10px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--ln2);
+  color: var(--f2);
+}
+
+.v6 .markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 10px;
+}
+
+.v6 .markdown-body th,
+.v6 .markdown-body td {
+  border-bottom: 1px solid var(--ln);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.v6 .markdown-body th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--f3);
+  text-transform: uppercase;
+}
+
+.v6 .markdown-body img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.v6 .markdown-body hr {
+  height: 1px;
+  border: 0;
+  background: var(--ln);
+  margin: 12px 0;
+}
+
+.v6 .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.v6 .markdown-code {
+  max-height: 420px;
+}
+
+.v6 .scroll-latest {
+  position: sticky;
+  bottom: 10px;
+  align-self: flex-end;
+  margin-top: 8px;
+  padding: 0 10px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--ln2);
+  background: var(--sf);
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(21, 24, 28, 0.12);
+}
+
+.v6 .modal-body {
+  padding: 16px 22px;
+  max-height: 68vh;
+  overflow: auto;
+}
+
+.v6 .modal-body .markdown-body {
+  max-width: none;
+}
+
 .v6 .ledger-empty {
   padding: 36px 22px;
   display: flex;
