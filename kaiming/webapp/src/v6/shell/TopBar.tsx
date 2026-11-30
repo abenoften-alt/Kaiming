@@ -46,7 +46,7 @@ export function TopBar({
 
   return (
     <header className="topbar" data-testid="v6-top">
-      <span className="row" style={{ gap: 8, paddingRight: 14 }}>
+      <span className="row brand" style={{ gap: 8, paddingRight: 14 }}>
         <span style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>开</span>
         <span className="b6">开明</span>
       </span>

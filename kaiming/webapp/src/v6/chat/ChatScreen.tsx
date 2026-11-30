@@ -310,10 +310,16 @@ export function ChatScreen({
         <button type="button" className="btn gh ic sm" onClick={rename} aria-label="改名"><Icon name="pencil" /></button>
         <button type="button" className="btn gh ic sm" onClick={fork} aria-label="分支这个会话" title="分支：复制到新会话"><Icon name="branch" /></button>
         {context !== null && (
-          <span className="chip mono" title="占用是对下一次请求的估算">
+          <span className="chip mono token-chip" title="占用是对下一次请求的估算">
             {snapshot?.config?.modelId ?? '—'}
-            <span className="meter"><span style={{ width: `${Math.min(100, Math.max(0, context.percent ?? 0))}%` }} /></span>
-            {context.tokens === null ? '—' : tokenShort(context.tokens)} / {tokenShort(context.contextWindow)} · {context.percent === null ? '—' : `${Math.round(context.percent)}%`}
+            {context.contextWindow > 0 && context.percent !== null ? (
+              <>
+                <span className="meter"><span style={{ width: `${Math.min(100, Math.max(0, context.percent))}%` }} /></span>
+                {context.tokens === null ? '—' : tokenShort(context.tokens)} / {tokenShort(context.contextWindow)} · {Math.round(context.percent)}%
+              </>
+            ) : (
+              <span className="f2">{context.tokens === null ? '占用未知' : `${tokenShort(context.tokens)} · 占用未知`}</span>
+            )}
           </span>
         )}
         <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)}>账本</button>
@@ -471,7 +477,7 @@ export function ChatScreen({
 
         {ledgerOpen && (
           <aside className="ledger" aria-label="Task 账本">
-            <button type="button" className="btn gh sm" style={{ alignSelf: 'flex-end', margin: '8px 8px 0' }} onClick={() => setLedgerOpen(false)} aria-label="关闭 Task 账本"><Icon name="close" /></button>
+            <button type="button" className="btn gh sm ledger-close" style={{ alignSelf: 'flex-end', margin: '8px 8px 0' }} onClick={() => setLedgerOpen(false)} aria-label="关闭 Task 账本"><Icon name="close" /></button>
             {taskInfo === null ? (
               <LedgerEmpty />
             ) : (
@@ -512,10 +518,10 @@ export function ChatScreen({
 
 function LedgerEmpty(): JSX.Element {
   return (
-    <div className="col" style={{ padding: 16, gap: 14 }}>
-      <div className="cap">Task 账本</div>
-      <div className="b6">还没有 Task</div>
-      <div className="t13 f2">讨论不产生 Task。开始实施或设计后，这里会出现计划、阶段和报告。</div>
+    <div className="ledger-empty">
+      <div className="t11 f3 b6">Task 账本</div>
+      <div className="ledger-empty-title">还没有 Task</div>
+      <div className="ledger-empty-detail">讨论不产生 Task。开始实施或设计后，这里会出现计划、阶段和报告。</div>
     </div>
   );
 }
@@ -681,37 +687,36 @@ function MessageRow({ message }: { message: TranscriptMessage }): JSX.Element {
     return <div className="message u">{blocks.map((block, index) => renderBlock(block, `u-${index}`, false))}</div>;
   }
   if (message.role === 'toolResult' || message.role === 'toolCall' || message.toolName !== undefined) {
+    const live = message.streaming === true;
     return (
-      <details className="tl" style={{ minHeight: 30, height: 'auto', padding: '4px 10px' }}>
-        <summary className="row" style={{ gap: 8 }}>
-          <StateGlyph kind={message.isError === true ? 'block' : 'done'} size={12} />
-          <span className="mono b5">{message.toolName ?? (message.role === 'toolCall' ? 'tool call' : 'tool result')}</span>
-          <span className="mono f2 ell sp">{compact}</span>
+      <details className="tool-row" data-testid="v6-tool-row">
+        <summary>
+          <StateGlyph kind={message.isError === true ? 'block' : message.role === 'toolCall' ? (live ? 'run' : 'idle') : 'done'} size={12} />
+          <span className="tool-name">{message.toolName ?? (message.role === 'toolCall' ? 'tool call' : 'tool result')}</span>
+          <span className="tool-summary">{toolSummary(message.content, message.role === 'toolCall')}</span>
         </summary>
-        <div className="col" style={{ marginTop: 8, gap: 8 }}>{blocks.map((block, index) => renderBlock(block, `t-${index}`, true))}</div>
+        <div className="tool-body col" style={{ gap: 8 }}>{blocks.map((block, index) => renderBlock(block, `t-${index}`, true, live))}</div>
       </details>
     );
   }
-  if (blocks.length === 0) return <div className="tl"><StateGlyph kind="done" size={12} /><span className="mono b5 sp">{message.role}</span></div>;
   return (
     <div className="message">
-      {blocks.map((block, index) => renderBlock(block, `a-${index}`, false))}
+      {blocks.map((block, index) => renderBlock(block, `a-${index}`, false, message.streaming === true))}
       {message.streaming === true && <span className="caret" />}
     </div>
   );
 }
 
-
-function renderBlock(block: ContentBlock, key: string, compact: boolean): JSX.Element | null {
+function renderBlock(block: ContentBlock, key: string, compact: boolean, toolLive = false): JSX.Element | null {
   if (block.type === 'text' && typeof block.text === 'string') {
     if (block.text.trim() === '') return null;
     return <div key={key} className={compact ? 'pre' : 'message'} style={compact ? { maxHeight: 260, whiteSpace: 'pre-wrap', overflow: 'auto' } : undefined}>{block.text}</div>;
   }
   if (block.type === 'thinking' && typeof block.thinking === 'string') {
     return (
-      <details key={key} className="card" style={{ padding: '8px 10px', background: 'var(--in)', border: 0 }}>
-        <summary className="row t12 f2"><span className="mono">思考</span><span className="sp" />{block.thinking.length} 字</summary>
-        <div className="t13 f2" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{block.thinking}</div>
+      <details key={key} className="thinking-row">
+        <summary><span className="mono">思考</span><span className="sp" />{block.thinking.length} 字</summary>
+        <div className="thinking-body">{block.thinking}</div>
       </details>
     );
   }
@@ -740,14 +745,18 @@ function renderBlock(block: ContentBlock, key: string, compact: boolean): JSX.El
     );
   }
   if (block.type === 'toolCall' || block.type === 'tool_use') {
-    const argumentsText = typeof block.argumentsText === 'string' && block.argumentsText !== ''
+    const argumentsText = typeof block.argumentsText === 'string' && block.argumentsText.trim() !== ''
       ? block.argumentsText
       : JSON.stringify(block.arguments ?? block.input ?? {}, null, 2);
     return (
-      <div key={key} className="tl" style={{ height: 'auto', padding: '4px 10px' }}>
-        <span className="mono b5">{typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'}</span>
-        <pre className="pre sp" style={{ maxHeight: 160 }}>{argumentsText}</pre>
-      </div>
+      <details key={key} className="tool-row">
+        <summary>
+          <StateGlyph kind={toolLive ? 'run' : 'idle'} size={12} />
+          <span className="tool-name">{typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'}</span>
+          <span className="tool-summary">{singleLine(argumentsText)}</span>
+        </summary>
+        <pre className="pre tool-body" style={{ maxHeight: 180 }}>{argumentsText}</pre>
+      </details>
     );
   }
   const text = compactText(block);
@@ -766,6 +775,24 @@ function EmptyChat(): JSX.Element {
       <div className="card row" style={{ padding: '11px 14px', gap: 10 }}><StateGlyph kind="run" /><span className="sp t13">“实施 B-41”</span><span className="t12 f3">建实施 Task，进入交付</span></div>
     </div>
   );
+}
+
+function singleLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function toolSummary(content: unknown, isCall: boolean): string {
+  const blocks = contentBlocks(content);
+  if (isCall) {
+    const call = blocks.find((block) => block.type === 'toolCall' || block.type === 'tool_use');
+    const raw = JSON.stringify(call?.arguments ?? call?.input ?? {}, null, 2);
+    return singleLine(raw);
+  }
+  const text = blocks.filter((block) => block.type === 'text').map((block) => typeof block.text === 'string' ? block.text : '').join(' ');
+  const imageCount = blocks.filter((block) => block.type === 'image').length;
+  const documentCount = blocks.filter((block) => block.type === 'document').length;
+  const suffix = [imageCount > 0 ? `${imageCount} 图片` : '', documentCount > 0 ? `${documentCount} 文档` : ''].filter(Boolean).join(' · ');
+  return [singleLine(text), suffix].filter(Boolean).join(' · ');
 }
 
 function classifyError(code: string, message: string): string {

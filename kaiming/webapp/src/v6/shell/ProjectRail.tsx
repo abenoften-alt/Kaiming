@@ -96,15 +96,15 @@ export function ProjectRail({
 
   return (
     <nav className="rail" aria-label="项目导航" data-testid="v6-rail">
-      <div className="col" style={{ padding: '4px 10px 12px', gap: 2 }}>
-        <div className="b6 ell" style={{ fontSize: 15 }}>{projectNameOf(project)}</div>
+      <div className="col rail-brand" style={{ padding: '2px 10px 14px', gap: 3 }}>
+        <div className="b6 ell" style={{ fontSize: 15, lineHeight: 1.4 }}>{projectNameOf(project)}</div>
         <div className="mono t11 f2 ell">{project.realPath.replace(/^\/Users\/[^/]+/, '~')}</div>
       </div>
       <RailMenu count={pending} icon="decide" kind="inbox" label="等你决定" on={menu === 'inbox'} onMenu={onMenu} />
-      <RailMenu icon="none" kind="chat" label="对话" on={menu === 'chat'} onMenu={onMenu} />
-      <RailMenu icon="none" kind="project" label="项目" on={menu === 'project'} onMenu={onMenu} />
-      <RailMenu icon="none" kind="files" label="文件" on={menu === 'files'} onMenu={onMenu} />
-      <div className="hr" style={{ margin: '10px 4px' }} />
+      <RailMenu icon="chat" kind="chat" label="对话" on={menu === 'chat'} onMenu={onMenu} />
+      <RailMenu icon="board" kind="project" label="项目" on={menu === 'project'} onMenu={onMenu} />
+      <RailMenu icon="folder" kind="files" label="文件" on={menu === 'files'} onMenu={onMenu} />
+      <div className="hr" style={{ margin: '12px 8px 10px' }} />
       <div className="rail-scroll sp">
         {actionError !== null && <div className="error-note" style={{ padding: '2px 10px 8px' }}>{actionError}</div>}
         <Group
@@ -170,8 +170,8 @@ export function ProjectRail({
 
 function Group({ title, count, action, children }: { title: string; count: number; action?: React.ReactNode; children: React.ReactNode }): JSX.Element {
   return (
-    <section style={{ marginBottom: 10 }}>
-      <div className="row cap" style={{ padding: '2px 10px' }}>
+    <section style={{ marginBottom: 12 }}>
+      <div className="row cap" style={{ padding: '0 10px 6px' }}>
         {title} · {count}
         <div className="sp" />
         {action}
@@ -181,10 +181,10 @@ function Group({ title, count, action, children }: { title: string; count: numbe
   );
 }
 
-function RailMenu({ icon, kind, label, on, onMenu, count }: { icon: 'decide' | 'none'; kind: MenuKind; label: string; on: boolean; onMenu: (kind: MenuKind) => void; count?: number }): JSX.Element {
+function RailMenu({ icon, kind, label, on, onMenu, count }: { icon: 'decide' | 'chat' | 'board' | 'folder'; kind: MenuKind; label: string; on: boolean; onMenu: (kind: MenuKind) => void; count?: number }): JSX.Element {
   return (
     <button type="button" className={`ri${on ? ' on' : ''}`} onClick={() => onMenu(kind)}>
-      {icon === 'decide' && <StateGlyph kind="decide" size={13} />}
+      {icon === 'decide' ? <StateGlyph kind="decide" size={13} /> : <Icon name={icon} className={on ? '' : 'f2'} />}
       {label}
       {count !== undefined && count > 0 && <StateChip kind="decide" label={String(count)} small />}
     </button>

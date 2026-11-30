@@ -18,6 +18,9 @@ export function Icon({ name, className = '' }: { name: IconName; className?: str
     pause: <path d="M6 4v8M10 4v8" {...common} />,
     check: <path d="M3.8 8.3l2.4 2.4 5.9-6.2" {...common} />,
     external: <path d="M6 3.5h6.5V10M12.5 3.5L3.8 12.2" {...common} />,
+    chat: <path d="M3 4.5A1.5 1.5 0 014.5 3h7A1.5 1.5 0 0113 4.5v4A1.5 1.5 0 0111.5 10H7l-3 3v-3H4.5A1.5 1.5 0 013 8.5v-4z" {...common} />,
+    board: <><rect x="3" y="3" width="4" height="10" rx="1" {...common} /><rect x="9" y="3" width="4" height="6" rx="1" {...common} /></>,
+    folder: <path d="M3 5A1.5 1.5 0 014.5 3.5h2.2l1.3 1.6h3.5A1.5 1.5 0 0113 6.6v4.9A1.5 1.5 0 0111.5 13h-7A1.5 1.5 0 013 11.5V5z" {...common} />,
   };
   return (
     <svg className={`g ${className}`} width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -40,7 +43,10 @@ export type IconName =
   | 'back'
   | 'pause'
   | 'check'
-  | 'external';
+  | 'external'
+  | 'chat'
+  | 'board'
+  | 'folder';
 
 /** Fixed state glyphs. A status word never travels without its symbol. */
 export function StateGlyph({ kind, size = 13 }: { kind: StateKind | 'unknown'; size?: number }): JSX.Element {

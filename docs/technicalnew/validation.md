@@ -359,3 +359,24 @@
 - 独立 Review/Test 记录见 `.dev/work/v6-completion-20261129/{review,test}.md`。
 
 **边界**：Worktree 原始字节路由、待办预填、i18n catalog、深色逐页设计按用户决定暂缓；stub 流式不证明真实模型性能；多消息输入在消息边界间仍复用临时 streaming 槽，终帧刷新会校正。
+
+### 2026-11-30 · v6 chat 视觉细化
+
+**问题**：用户指出 chat 页整体观感差，主要原因是工具调用/结果铺成大块 JSON、左栏缺少图标和层级、账本空态像空白面板、事件行没有转录节奏。
+
+**实现**：
+- 工具调用与结果默认折叠成一行；展开才显示参数/输出；加 `›` 展开提示。
+- 思考块改为紧凑折叠行。
+- 左栏菜单加图标，当前项加左侧强调线。
+- Task 账本空态居中收窄；桌面端隐藏额外关闭按钮。
+- 会话行悬停动作改为浮层，不再挤压标题。
+- token 芯片限制宽度并裁切；窗口未知时显示“占用未知”，不渲染误导性 meter。
+- 历史工具调用显示 idle，仅进行中显示 run。
+
+**验证**：
+- `npm --prefix webapp run typecheck` / `build` 通过。
+- `npx playwright test browser/v6.spec.ts browser/smoke.spec.ts`：13/13 通过。
+- 1440 截图见 `.dev/work/v6-chat-polish-20261130/chat-after.png`。
+- 独立视觉 Review 通过；遗留的非阻塞项是连续 call/result 尚未合并成一条汇总行，属后续结构优化。
+
+**边界**：仅改 chat 展示层；未改事件语义、后端接口或 classic 页面；连续工具行合并未做。
