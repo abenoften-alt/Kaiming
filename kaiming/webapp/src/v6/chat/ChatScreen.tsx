@@ -5,6 +5,7 @@ import { ErrorNote, Icon, phaseName, StateChip, StateGlyph, timeLabel, workKindN
 import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, StreamFrame, TaskDetail, TaskMember, TaskSummary, TranscriptMessage, UploadedAttachment } from '../types';
 import { applyStreamFrame, dropStreaming } from '../stream-model';
 import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
+import { groupToolMessages, isToolGroup, type ToolGroup } from './tool-group';
 
 type Attachment = UploadedAttachment;
 
@@ -190,6 +191,7 @@ export function ChatScreen({
   const activity = snapshot?.activity ?? 'idle';
   const queued = (snapshot?.inputs ?? []).filter((input) => input.status === 'queued');
   const running = activity === 'processing' || activity === 'stopping';
+  const groupedMessages = useMemo(() => groupToolMessages(messages), [messages]);
   const taskId = session?.task?.taskId ?? snapshot?.task?.taskId ?? task?.task.taskId ?? null;
   const taskInfo = task?.task ?? null;
   const members = task?.members ?? [];
@@ -368,7 +370,7 @@ export function ChatScreen({
                 <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
               )}
               {messages.length === 0 && <EmptyChat />}
-              {messages.map((message) => <MessageRow key={message.entryId} message={message} />)}
+              {groupedMessages.map((item) => isToolGroup(item) ? <ToolGroupRow key={item.key} group={item} /> : <MessageRow key={item.entryId} message={item} />)}
               {queued.map((input) => (
                 <div key={input.inputId} className="tl">
                   <StateGlyph kind="wait" />
@@ -706,6 +708,30 @@ function MessageRow({ message }: { message: TranscriptMessage }): JSX.Element {
       {blocks.map((block, index) => renderBlock(block, `a-${index}`, false, message.streaming === true))}
       {message.streaming === true && <span className="caret" />}
     </div>
+  );
+}
+
+function ToolGroupRow({ group }: { group: ToolGroup }): JSX.Element {
+  const { call, result } = group;
+  const toolName = call.toolName ?? result?.toolName ?? 'tool';
+  const live = call.streaming === true && result === null;
+  const failed = result?.isError === true;
+  const callSummary = toolSummary(call.content, true);
+  const resultSummary = result === null ? null : toolSummary(result.content, false);
+  const summary = [callSummary, resultSummary].filter(Boolean).join(' → ');
+  const resultBlocks = result === null ? [] : contentBlocks(result.content);
+  return (
+    <details className="tool-row" data-testid="v6-tool-row">
+      <summary>
+        <StateGlyph kind={failed ? 'block' : result !== null ? 'done' : live ? 'run' : 'idle'} size={12} />
+        <span className="tool-name">{toolName}</span>
+        <span className="tool-summary">{singleLine(summary)}</span>
+      </summary>
+      <div className="tool-body col" style={{ gap: 8 }}>
+        <pre className="pre" style={{ maxHeight: 180 }}>{callSummary}</pre>
+        {resultBlocks.map((block, index) => renderBlock(block, `r-${index}`, true))}
+      </div>
+    </details>
   );
 }
 
