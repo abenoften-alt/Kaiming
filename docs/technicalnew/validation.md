@@ -388,6 +388,7 @@
 **实现**：
 - 工具 call/result 按 `toolCallId` 合并成一行；内联 `tool_use` 也按语义摘要，不直接铺 JSON；失败态与运行态可分辨。
 - 助手正文与报告正文改走 v6 Markdown 渲染；标题、列表、表格、引用、代码块有样式；`<script>` 被转义。
+- Markdown 代码块按语言语法高亮，使用 v6 自己的 highlight 注册表与作用域样式；未知语言保持纯文本。
 - 转录流跟随尾部；离开底部出现“回到最新”胶囊，点击回底。
 - 输入区支持运行中排队发送；排队消息可撤回；上传中禁用发送。
 - 模型错误横幅分类为不可用 / 限流 / 一般失败 / 参数 / Task 忙；服务商原文折叠为单行摘要，可展开、可复制。
@@ -399,4 +400,4 @@
 - `npx playwright test browser/v6.spec.ts browser/v6-completion.spec.ts browser/smoke.spec.ts`：16/16 通过。
 - 1440 截图见 `.dev/work/v6-full-rebuild-20261130/chat-after-20261130.png`；真实项目转录覆盖 markdown、工具行、错误横幅、Task 账本与 composer。
 
-**边界**：v6 Markdown 不做语法高亮；图片/文档外链不拦截项目外路径；Worktree 字节路由、i18n catalog、深色逐页设计仍按用户决定暂缓。
+**边界**：图片/文档外链不拦截项目外路径；Worktree 字节路由、i18n catalog、深色逐页设计仍按用户决定暂缓。

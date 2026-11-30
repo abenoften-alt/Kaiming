@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import MarkdownIt from 'markdown-it';
+import { hasLanguage, highlightToHtml } from './highlight';
 
 const markdownIt = new MarkdownIt({ breaks: true, linkify: true });
 
@@ -8,12 +9,31 @@ export function renderMarkdown(text: string): string {
   return markdownIt.render(text);
 }
 
+interface CodeBlockProps {
+  code: string;
+  language: string;
+}
+
+function CodeBlock({ code, language }: CodeBlockProps): JSX.Element {
+  const [html, setHtml] = useState<string | null>(() => highlightToHtml(code, language) || null);
+  useEffect(() => {
+    if (html !== null) return;
+    const handle = window.setTimeout(() => {
+      if (hasLanguage(language)) setHtml(highlightToHtml(code, language));
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [code, html, language]);
+  return html === null
+    ? <pre className="pre markdown-code"><code>{code}</code></pre>
+    : <pre className="pre markdown-code"><code dangerouslySetInnerHTML={{ __html: html }} /></pre>;
+}
+
 export function Markdown({ text }: { text: string }): JSX.Element {
   const blocks = useMemo(() => splitTopLevelFences(text), [text]);
   return (
     <>
       {blocks.map((block, index) => block.kind === 'fence'
-        ? <pre key={`${index}:${block.code.length}:${block.code.slice(-24)}`} className="pre markdown-code"><code>{block.code}</code></pre>
+        ? <CodeBlock key={`${index}:${block.code.length}:${block.code.slice(-24)}`} code={block.code} language={block.language} />
         : <div key={index} className="markdown-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }} />)}
     </>
   );

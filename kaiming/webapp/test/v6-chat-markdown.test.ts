@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderMarkdown, splitTopLevelFences } from '../src/v6/chat/Markdown';
+import { highlightToHtml } from '../src/v6/chat/highlight';
 
 describe('v6 markdown', () => {
   it('splits fenced code from prose and keeps an unclosed fence growing', () => {
@@ -17,5 +18,10 @@ describe('v6 markdown', () => {
     const html = renderMarkdown('hello <script>alert(1)</script>');
     expect(html).toContain('hello &lt;script&gt;');
     expect(html).not.toContain('<script>');
+  });
+
+  it('highlights known languages and keeps unknown ones plain', () => {
+    expect(highlightToHtml('const a = 1;', 'ts')).toContain('<span class="hljs-keyword">const</span>');
+    expect(highlightToHtml('const a = 1;', 'unknown')).toBe('');
   });
 });

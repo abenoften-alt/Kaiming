@@ -767,6 +767,44 @@
   max-height: 420px;
 }
 
+.v6 .markdown-code .hljs-keyword,
+.v6 .markdown-code .hljs-selector-tag,
+.v6 .markdown-code .hljs-built_in {
+  color: var(--run);
+}
+
+.v6 .markdown-code .hljs-string,
+.v6 .markdown-code .hljs-attr {
+  color: var(--ok);
+}
+
+.v6 .markdown-code .hljs-number,
+.v6 .markdown-code .hljs-literal {
+  color: var(--dec);
+}
+
+.v6 .markdown-code .hljs-comment {
+  color: var(--f3);
+  font-style: italic;
+}
+
+.v6 .markdown-code .hljs-title,
+.v6 .markdown-code .hljs-function .hljs-title,
+.v6 .markdown-code .hljs-section {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.v6 .markdown-code .hljs-variable,
+.v6 .markdown-code .hljs-params {
+  color: var(--f2);
+}
+
+.v6 .markdown-code .hljs-meta,
+.v6 .markdown-code .hljs-type {
+  color: var(--unk);
+}
+
 .v6 .scroll-latest {
   position: sticky;
   bottom: 10px;
