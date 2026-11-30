@@ -777,12 +777,14 @@ function renderBlock(block: ContentBlock, key: string, compact: boolean, toolLiv
     const argumentsText = typeof block.argumentsText === 'string' && block.argumentsText.trim() !== ''
       ? block.argumentsText
       : JSON.stringify(block.arguments ?? block.input ?? {}, null, 2);
+    const name = typeof block.name === 'string' && block.name !== '' ? block.name : 'tool';
+    const summary = describeToolCall(name, block.arguments ?? block.input ?? {});
     return (
       <details key={key} className="tool-row">
         <summary>
           <StateGlyph kind={toolLive ? 'run' : 'idle'} size={12} />
-          <span className="tool-name">{typeof block.name === 'string' && block.name !== '' ? block.name : 'tool'}</span>
-          <span className="tool-summary">{singleLine(argumentsText)}</span>
+          <span className="tool-name">{name}</span>
+          <span className="tool-summary">{singleLine(summary || argumentsText)}</span>
         </summary>
         <pre className="pre tool-body" style={{ maxHeight: 180 }}>{argumentsText}</pre>
       </details>
@@ -810,12 +812,24 @@ function singleLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
+function parseToolArgs(content: unknown): unknown {
+  if (typeof content === 'string' && content.trim().startsWith('{')) {
+    try {
+      return JSON.parse(content);
+    } catch {
+      return {};
+    }
+  }
+  if (typeof content === 'object' && content !== null && !Array.isArray(content)) return content;
+  return {};
+}
+
 function toolSummary(content: unknown, isCall: boolean): string {
   const blocks = contentBlocks(content);
   if (isCall) {
     const call = blocks.find((block) => block.type === 'toolCall' || block.type === 'tool_use');
     const name = typeof call?.name === 'string' && call.name !== '' ? call.name : 'tool';
-    const args = call?.arguments ?? call?.input ?? {};
+    const args = call?.arguments ?? call?.input ?? parseToolArgs(content);
     return singleLine(describeToolCall(name, args));
   }
   const text = blocks.filter((block) => block.type === 'text').map((block) => typeof block.text === 'string' ? block.text : '').join(' ');
