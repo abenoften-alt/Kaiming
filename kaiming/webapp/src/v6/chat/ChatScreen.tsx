@@ -102,19 +102,21 @@ export function ChatScreen({
     }
   }, [api, projectId, sessionId]);
 
-  const loadTask = useCallback(async (taskId: string | null | undefined) => {
+  const loadTask = useCallback(async (taskId: string | null | undefined, ownerSessionId: string | null = sessionId) => {
     if (taskId === undefined || taskId === null) {
       setTask(null);
       return;
     }
     try {
       const detail = await methods.taskGet(api, { projectId, taskId, includePlan: true });
+      if (ownerSessionId !== sessionId) return;
       setTask(detail);
     } catch (loadError) {
+      if (ownerSessionId !== sessionId) return;
       setTask(null);
       setError(errorText(loadError));
     }
-  }, [api, projectId]);
+  }, [api, projectId, sessionId]);
 
   const refresh = useCallback(() => {
     void loadSession();
