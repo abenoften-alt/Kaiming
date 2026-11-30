@@ -1,8 +1,8 @@
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methods, SessionStream, RpcError, type Api } from '../api';
-import { ErrorNote, Icon, phaseName, StateChip, StateGlyph, timeLabel, workKindName } from '../ui';
-import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, StreamFrame, TaskDetail, TaskMember, TaskSummary, TranscriptMessage, UploadedAttachment } from '../types';
+import { Icon, StateGlyph } from '../ui';
+import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, StreamFrame, TaskDetail, TranscriptMessage, UploadedAttachment } from '../types';
 import { applyStreamFrame, dropStreaming } from '../stream-model';
 import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
 import { groupToolMessages, isToolGroup, type ToolGroup } from './tool-group';
