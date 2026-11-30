@@ -6,6 +6,7 @@ import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, Str
 import { applyStreamFrame, dropStreaming } from '../stream-model';
 import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
 import { groupToolMessages, isToolGroup, type ToolGroup } from './tool-group';
+import { TaskLedger, TaskLedgerEmpty } from './TaskLedger';
 import { describeToolCall } from './tool-summary';
 
 type Attachment = UploadedAttachment;
@@ -483,12 +484,11 @@ export function ChatScreen({
         {ledgerOpen && (
           <aside className="ledger" aria-label="Task 账本">
             <button type="button" className="btn gh sm ledger-close" style={{ alignSelf: 'flex-end', margin: '8px 8px 0' }} onClick={() => setLedgerOpen(false)} aria-label="关闭 Task 账本"><Icon name="close" /></button>
-            {taskInfo === null ? (
-              <LedgerEmpty />
+            {taskId === null ? (
+              <TaskLedgerEmpty />
             ) : (
-              <Ledger
+              <TaskLedger
                 task={task}
-                projectId={projectId}
                 onControl={async (command) => {
                   if (task === null) return;
                   try {
@@ -515,105 +515,6 @@ export function ChatScreen({
             </div>
             <pre className="pre" style={{ margin: 16, maxHeight: '68vh' }}>{report.text}</pre>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LedgerEmpty(): JSX.Element {
-  return (
-    <div className="ledger-empty">
-      <div className="t11 f3 b6">Task 账本</div>
-      <div className="ledger-empty-title">还没有 Task</div>
-      <div className="ledger-empty-detail">讨论不产生 Task。开始实施或设计后，这里会出现计划、阶段和报告。</div>
-    </div>
-  );
-}
-
-function Ledger({
-  task,
-  onControl,
-  onOpenReport,
-}: {
-  task: TaskDetail | null;
-  projectId: string;
-  onControl: (command: 'pause' | 'resume' | 'cancel') => Promise<void>;
-  onOpenReport: (resultId: string) => Promise<void>;
-}): JSX.Element {
-  const [tab, setTab] = useState<'progress' | 'plan' | 'reports'>('progress');
-  if (task === null) return <div className="loading" style={{ padding: 16 }}>读取 Task…</div>;
-  const info = task.task;
-  const status = taskState(info.status);
-  const flow = flowOf(info, task.members);
-
-  return (
-    <div className="col" style={{ padding: 16, gap: 14 }}>
-      <div className="row">
-        <span className="mono b6">{info.taskId}</span>
-        <StateChip kind={status.kind} label={status.label} />
-        <span className="sp" />
-        <span className="mono t12 f3">{timeLabel(info.updatedAt)}</span>
-      </div>
-      <div className="b6" style={{ fontSize: 15 }}>{info.goal}</div>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span className="chip">{workKindName(info.workKind)}</span>
-        {info.verificationProfile !== null && <span className="chip">验证档 {info.verificationProfile}</span>}
-        {info.backlogIds.map((id) => <span key={id} className="chip mono">{id}</span>)}
-        {info.branchName !== null && <span className="chip mono">⎇ {info.branchName}</span>}
-      </div>
-      <div className="row" style={{ gap: 6 }}>
-        {info.status === 'paused' || info.status === 'pausing' ? (
-          <button type="button" className="btn sm" onClick={() => onControl('resume')}>继续</button>
-        ) : (
-          <button type="button" className="btn sm" onClick={() => onControl('pause')}><Icon name="pause" />暂停</button>
-        )}
-        <button type="button" className="btn gh sm" onClick={() => onControl('cancel')}>取消 Task</button>
-      </div>
-      <div className="row" style={{ borderBottom: '1px solid var(--ln)' }}>
-        <button type="button" className={`tab${tab === 'progress' ? ' on' : ''}`} onClick={() => setTab('progress')}>进展</button>
-        <button type="button" className={`tab${tab === 'plan' ? ' on' : ''}`} onClick={() => setTab('plan')}>Plan</button>
-        <button type="button" className={`tab${tab === 'reports' ? ' on' : ''}`} onClick={() => setTab('reports')}>报告 · {task.results.length}</button>
-      </div>
-      {tab === 'progress' && (
-        <div className="col" style={{ gap: 0 }}>
-          {flow.map((step, index) => (
-            <div key={`${step.phase}-${step.round}-${index}`} className="ph">
-              {step.kind === 'plan' ? <div className="ln dash" /> : null}
-              <StateGlyph kind={step.kind} />
-              <div className="col sp" style={{ gap: 2, paddingBottom: step.kind === 'plan' ? 0 : 4 }}>
-                <div className={`t13${step.kind === 'run' ? ' b6 c-run' : ' b5'}`}>
-                  {phaseName(step.phase)}{step.round > 1 ? ` · 第 ${step.round} 轮` : ''}
-                </div>
-                {step.members > 0 && <div className="t12 f3">{step.members} 名成员{step.running > 0 ? ` · ${step.running} 运行中` : ''}</div>}
-              </div>
-            </div>
-          ))}
-          <div className="cap" style={{ marginTop: 6 }}>成员</div>
-          {task.members.map((member) => (
-            <div key={member.sessionId} className="row t12 f2" style={{ minHeight: 28 }}>
-              <StateGlyph kind={member.activity === 'processing' ? 'run' : member.activity === 'queued' ? 'wait' : member.lastInputStatus === 'completed' ? 'done' : member.lastInputStatus === null ? 'plan' : 'block'} size={12} />
-              <span className="mono">{member.roleId}</span>
-              <span className="ell sp">{phaseName(member.phase)}{member.label === null ? '' : ` · ${member.label}`}</span>
-            </div>
-          ))}
-          <div className="cap" style={{ marginTop: 8 }}>范围检查</div>
-          <div className="t12 f2">声明 {task.scopeCheck?.declared?.length ?? 0} 个路径 · 越界 {task.scopeCheck?.outOfScope?.length ?? 0}</div>
-        </div>
-      )}
-      {tab === 'plan' && (task.plan === null ? <div className="empty-note">没有 Plan</div> : <pre className="pre">{task.plan.markdown}</pre>)}
-      {tab === 'reports' && (
-        <div className="col" style={{ gap: 8 }}>
-          {task.results.map((result) => (
-            <button key={result.resultId} type="button" className="card" style={{ padding: '10px 12px', textAlign: 'left' }} onClick={() => onOpenReport(result.resultId)}>
-              <div className="row">
-                <StateChip kind={result.verdict === 'passed' ? 'done' : result.verdict === 'failed' ? 'block' : 'unknown'} label={result.verdict === 'passed' ? '通过' : result.verdict === 'failed' ? '未通过' : '待核实'} small />
-                <span className="mono t11 f3 sp">{timeLabel(result.createdAt)}</span>
-              </div>
-              <div className="t13" style={{ marginTop: 4 }}>{result.summary}</div>
-            </button>
-          ))}
-          {task.results.length === 0 && <div className="empty-note">还没有报告</div>}
         </div>
       )}
     </div>
@@ -857,44 +758,3 @@ function tokenShort(value: number): string {
   return String(value);
 }
 
-function taskState(status: string): { kind: 'run' | 'done' | 'block' | 'paused'; label: string } {
-  switch (status) {
-    case 'completed': return { kind: 'done', label: '已完成' };
-    case 'cancelled': return { kind: 'block', label: '已取消' };
-    case 'paused': case 'pausing': return { kind: 'paused', label: '已暂停' };
-    case 'resuming': case 'processing': return { kind: 'run', label: '运行中' };
-    default: return { kind: 'run', label: '实施中' };
-  }
-}
-
-interface FlowStep {
-  phase: string;
-  round: number;
-  kind: 'run' | 'decide' | 'wait' | 'paused' | 'block' | 'done' | 'idle' | 'plan';
-  members: number;
-  running: number;
-}
-
-function flowOf(task: TaskSummary, members: readonly TaskMember[]): FlowStep[] {
-  const phases = new Map<string, number>();
-  for (const member of members) phases.set(member.phase, (phases.get(member.phase) ?? 0) + 1);
-  const steps: FlowStep[] = [...phases.entries()].map(([phase, count], index) => {
-    const phaseMembers = members.filter((member) => member.phase === phase);
-    return {
-      phase,
-      round: index + 1,
-      kind: phaseMembers.some((member) => member.activity === 'processing')
-        ? 'run'
-        : phaseMembers.some((member) => member.lastInputStatus === 'failed')
-          ? 'block'
-          : 'done',
-      members: count,
-      running: phaseMembers.filter((member) => member.activity === 'processing').length,
-    };
-  });
-  const order = ['clarify', 'analyze', 'design', 'plan', 'develop', 'review', 'test', 'settle'];
-  const current = Math.max(order.indexOf(task.phase), ...steps.map((step) => order.indexOf(step.phase)));
-  const sequence = task.workKind === 'design' ? ['clarify', 'analyze', 'design', 'review', 'settle'] : ['plan', 'develop', 'review', ...(task.requiresTest ? ['test'] : []), 'settle'];
-  const tail = sequence.filter((phase) => order.indexOf(phase) > current).map((phase): FlowStep => ({ phase, round: 1, kind: 'plan', members: 0, running: 0 }));
-  return [...steps, ...tail];
-}
