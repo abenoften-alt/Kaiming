@@ -1,0 +1,586 @@
+/*
+ * Settings page geometry from workbench-v6/13-settings-providers.html through 17-settings-appearance.html.
+ * Every selector is scoped to `.v6`; colors and type come from the shared token block in styles.css.
+ */
+
+.v6 .stg-shell {
+  flex: 1;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-items: stretch;
+  overflow: hidden;
+  background: var(--bg);
+}
+.v6 .stg-rail {
+  width: 264px;
+}
+
+.v6 .stg-rail-head {
+  padding: 4px 10px 12px;
+  gap: 2px;
+}
+
+.v6 .stg-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v6 .stg-rail-note {
+  gap: 4px;
+  padding: 10px;
+  border-top: 1px solid var(--ln);
+  font-size: 12px;
+  color: var(--f2);
+}
+
+.v6 .stg-env {
+  font-size: 11px;
+  color: var(--f3);
+  word-break: break-all;
+}
+
+.v6 .stg-main {
+  padding: 24px 32px;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+  align-items: flex-start;
+}
+
+.v6 .stg-pane {
+  width: 100%;
+  max-width: 980px;
+  gap: 14px;
+  min-width: 0;
+}
+
+.v6 .stg-pane.models {
+  gap: 16px;
+  max-width: 1080px;
+}
+
+.v6 .stg-pane.usage {
+  max-width: 1180px;
+}
+
+.v6 .stg-pane.narrow {
+  max-width: 640px;
+}
+
+.v6 .stg-mono {
+  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.v6 .stg-readonly {
+  background: var(--bg);
+  color: var(--f3);
+}
+
+.v6 .stg-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.v6 .stg-link:hover {
+  color: var(--f2);
+}
+
+.v6 .stg-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--bad);
+  border-radius: 6px;
+  background: var(--badbg);
+  color: var(--bad);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.v6 .stg-empty {
+  padding: 14px 16px;
+  gap: 4px;
+}
+
+/* Providers ----------------------------------------------------------------------------------- */
+
+.v6 .stg-provider-list {
+  gap: 10px;
+  min-width: 0;
+}
+
+.v6 .stg-provider {
+  padding: 14px 16px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.v6 .stg-provider-head {
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v6 .stg-provider-meta {
+  gap: 14px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.v6 .stg-dialog-head {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--ln);
+  flex: none;
+}
+
+.v6 .stg-provider-backdrop.dialog-backdrop {
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.v6 .stg-provider-backdrop .stg-provider-dialog {
+  width: min(880px, calc(100vw - 32px));
+  max-height: 86vh;
+}
+
+.v6 .stg-dialog-body {
+  flex: 1 1 auto;
+  padding: 16px 22px;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.v6 .stg-dialog-foot {
+  flex: none;
+  padding: 14px 22px;
+  border-top: 1px solid var(--ln);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v6 .stg-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.v6 .stg-form-protocol {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+
+.v6 .stg-field {
+  gap: 4px;
+  min-width: 0;
+}
+
+.v6 .stg-field > .inp {
+  width: 100%;
+}
+
+.v6 .stg-field-protocol {
+  width: 300px;
+  flex: none;
+}
+
+.v6 .stg-models-block {
+  gap: 4px;
+  min-width: 0;
+}
+
+.v6 .stg-models-head {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v6 .stg-model-rows {
+  padding-top: 6px;
+  gap: 0;
+}
+
+.v6 .stg-model-block {
+  padding: 10px 0;
+  gap: 4px;
+  border-bottom: 1px solid var(--ln);
+}
+
+.v6 .stg-model-line {
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.v6 .stg-model-id {
+  width: 240px;
+  flex: none;
+}
+
+.v6 .stg-picker {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+  max-width: 360px;
+}
+
+.v6 .stg-picker-field {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.v6 .stg-picker-field .inp {
+  width: 100%;
+  padding-right: 34px;
+  min-width: 0;
+}
+
+.v6 .stg-picker-toggle {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+
+.v6 .stg-picker-missing {
+  color: var(--dec);
+  border-color: var(--dec);
+}
+
+.v6 .stg-picker-pop {
+  position: relative;
+  margin-top: 4px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--ln2);
+  border-radius: 6px;
+  background: var(--sf);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.v6 .stg-picker-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--fg);
+}
+
+.v6 .stg-picker-option.on,
+.v6 .stg-picker-option:hover {
+  background: var(--sel);
+}
+
+.v6 .stg-picker-empty {
+  padding: 8px 10px;
+}
+
+.v6 .stg-add-model {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+/* Models -------------------------------------------------------------------------------------- */
+
+.v6 .stg-cmp {
+  padding: 14px 16px;
+  gap: 8px;
+  border: 1px solid var(--ln2);
+  border-radius: 10px;
+}
+
+.v6 .stg-cmp-row {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.v6 .stg-check {
+  gap: 8px;
+}
+
+.v6 .stg-check input {
+  accent-color: var(--run);
+}
+
+.v6 .stg-threshold {
+  width: 90px;
+  height: 32px;
+}
+
+.v6 .stg-scope-row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v6 .stg-seg {
+  display: inline-flex;
+  border: 1px solid var(--ln2);
+  border-radius: 6px;
+  overflow: hidden;
+  flex: none;
+}
+
+.v6 .stg-seg-btn {
+  border: 0;
+  border-radius: 0;
+  height: 30px;
+  background: transparent;
+  color: var(--f2);
+}
+
+.v6 .stg-seg-btn[aria-pressed='true'] {
+  background: var(--sel);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.v6 .stg-seg-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.v6 .stg-table-card {
+  overflow: hidden;
+  min-width: 0;
+}
+
+.v6 .stg-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.v6 .stg-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+}
+
+.v6 .stg-model-select {
+  width: 240px;
+  max-width: 100%;
+}
+
+.v6 .stg-level {
+  width: 150px;
+  max-width: 100%;
+}
+
+/* Usage --------------------------------------------------------------------------------------- */
+
+.v6 .stg-usage-sum {
+  padding: 16px 18px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.v6 .stg-figs {
+  gap: 48px;
+  flex-wrap: wrap;
+}
+
+.v6 .stg-fig {
+  gap: 0;
+}
+
+.v6 .stg-fig-v {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.v6 .stg-usage-panels {
+  gap: 16px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.v6 .stg-usage-panel {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.v6 .stg-panel-head {
+  padding: 10px 14px;
+  background: var(--in);
+  border-bottom: 1px solid var(--ln);
+}
+
+.v6 .stg-panel-empty {
+  padding: 12px 14px;
+}
+
+.v6 .stg-usage-table {
+  min-width: 520px;
+}
+
+.v6 .stg-usage-name {
+  min-width: 140px;
+}
+
+.v6 .stg-usage-name > span {
+  display: block;
+}
+
+.v6 .stg-num {
+  text-align: right;
+}
+
+.v6 .stg-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--in);
+}
+
+.v6 .stg-bar-fill {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--f2);
+}
+
+/* Appearance ---------------------------------------------------------------------------------- */
+
+.v6 .stg-appearance-card {
+  padding: 16px 18px;
+  gap: 10px;
+}
+
+/* Mobile: the rail becomes a horizontal menu; tables scroll inside their cards. ----------------- */
+
+@media (max-width: 860px) {
+  .v6 .stg-shell {
+    flex-direction: column;
+  }
+
+  .v6 .stg-rail {
+    width: 100%;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ln);
+    padding: 8px;
+    overflow-x: auto;
+  }
+
+  .v6 .stg-rail-head,
+  .v6 .stg-rail-note {
+    display: none;
+  }
+
+  .v6 .stg-rail .sp {
+    display: none;
+  }
+
+  .v6 .stg-tabs {
+    flex-direction: row;
+    gap: 2px;
+    flex: none;
+  }
+
+  .v6 .stg-tabs .ri {
+    width: auto;
+    padding: 0 12px;
+    flex: none;
+  }
+
+  .v6 .stg-rail > a.ri {
+    flex: none;
+    width: auto;
+    padding: 0 10px;
+  }
+
+  .v6 .stg-main {
+    padding: 16px;
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .v6 .stg-figs {
+    gap: 24px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .v6 .stg-usage-panels {
+    flex-direction: column;
+  }
+
+  .v6 .stg-usage-panel {
+    width: 100%;
+    flex: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .v6 .stg-provider-backdrop.dialog-backdrop {
+    padding: 8px;
+  }
+
+  .v6 .stg-provider-backdrop .stg-provider-dialog {
+    width: 100%;
+    max-height: calc(100vh - 16px);
+  }
+
+  .v6 .stg-dialog-head,
+  .v6 .stg-dialog-foot {
+    padding: 12px 14px;
+  }
+
+  .v6 .stg-dialog-body {
+    padding: 12px 14px;
+  }
+
+  .v6 .stg-form-grid,
+  .v6 .stg-form-protocol {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .v6 .stg-field-protocol {
+    width: 100%;
+  }
+
+  .v6 .stg-model-line {
+    flex-wrap: wrap;
+  }
+
+  .v6 .stg-model-id,
+  .v6 .stg-picker {
+    width: 100%;
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .v6 .stg-model-select,
+  .v6 .stg-level,
+  .v6 .stg-threshold {
+    width: 100%;
+  }
+}

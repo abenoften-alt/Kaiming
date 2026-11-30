@@ -1,3 +1,11 @@
+/**
+ * The one place highlight.js grammars are registered. The transcript's markdown fences and the
+ * file viewer both colour code, and they must agree: two registration lists would mean `.ts` is
+ * coloured in a file but not in a message, or the reverse.
+ *
+ * Registration is per grammar, not automatic: `highlight.js/lib/core` ships none, which is what
+ * keeps the bundle small. A language not in this list renders as plain text on purpose.
+ */
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import c from 'highlight.js/lib/languages/c';
@@ -28,7 +36,7 @@ import yaml from 'highlight.js/lib/languages/yaml';
 
 let registered = false;
 
-/** Register the same grammar set as the file viewer. Idempotent. */
+/** Register every grammar the workbench colours with. Idempotent: callers never need to check. */
 export function registerLanguages(): void {
   if (registered) return;
   registered = true;
@@ -65,14 +73,16 @@ export function registerLanguages(): void {
   }
 }
 
-/** True when this grammar is registered; unknown languages stay plain. */
+/** True when this grammar is registered; an unknown one stays plain rather than guessing. */
 export function hasLanguage(language: string): boolean {
   registerLanguages();
   return language !== '' && hljs.getLanguage(language) !== undefined;
 }
 
-/** Return highlighted HTML for known languages; unknown languages stay plain. */
+/** Colour one file's whole text. `''` means "no grammar", which the viewer draws uncoloured. */
 export function highlightToHtml(code: string, language: string): string {
   if (!hasLanguage(language)) return '';
   return hljs.highlight(code, { language }).value;
 }
+
+export { hljs };

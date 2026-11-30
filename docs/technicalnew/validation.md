@@ -401,3 +401,25 @@
 - 1440 截图见 `.dev/work/v6-full-rebuild-20261130/chat-after-20261130.png`；真实项目转录覆盖 markdown、工具行、错误横幅、Task 账本与 composer。
 
 **边界**：图片/文档外链不拦截项目外路径；Worktree 字节路由、i18n catalog、深色逐页设计仍按用户决定暂缓。
+
+### 2026-12-01 · v6 HTML 1:1 重建
+
+**问题**：用户要求删除现有 `webapp/src/v6`，按 `workbench-v6/*.html` 1:1 重建；原型缺失的功能按原型语言补，原型与业务冲突时业务事实优先；核心功能不变，只允许扩只读查询。
+
+**实现**：
+- 删除旧 v6 及其旧测试；新建 `webapp/src/v6/**`，按 18 个 HTML 页面/状态重建外壳、对话、Inbox、项目、文件、工作区、项目切换、设置和引导。
+- 对话：用户气泡、聚合工具活动、Task/dispatch 事件、问题卡、流式/错误/连接/恢复横幅、Task 账本（Plan/报告/完成条件/范围）、附件与 composer。
+- 外壳：项目左栏 248px、三栏全高、设置页设置栏 264px、`?project=`/`?session=` 与深链 `path/line/task` 参数保留；每个项目记住上次会话。
+- 项目/文件/工作区/设置/引导均为真实 RPC；清理对话框不再承诺丢弃脏文件，脏/未知状态下禁用确认。
+- 后端只读：`readBacklog` 增加按 `(mtimeMs,size)` 失效的解析缓存，并在缓存命中时重新校验 specRefs 存在性；缓存失效与创建 spec 文件均有测试。
+
+**验证**：
+- `npx tsc --noEmit`（webapp）：通过。
+- `npm --prefix webapp test -- --run`：23 文件 / 152 用例通过。
+- `npm --prefix webapp run build`：通过。
+- `npx playwright test browser/v6-html.spec.ts browser/smoke.spec.ts`：19/19 通过（v6 9 项：18 路由/390 溢出/流式/首用/问题卡/会话改名归档恢复/附件/设置与 Provider 弹框/模型失败；smoke 10 项）。
+- `npx vitest run test/backlog-store.test.ts`：25/25 通过。
+- 全量服务端测试：74/75 文件通过；`test/git-commit-gate.test.ts` 在并行负载下 2 个 5s 超时，单文件重跑 30/30 通过（环境负载导致的超时，不是本改动路径）。
+- 独立 Review：两轮；第一轮 4 个 P1 + 8 个非阻断项，修复后第二轮 `passed`；清理文案小改动另获 `passed`。独立 Test 报告见 `.dev/work/v6-html-rebuild-20261130/test.md`。
+
+**边界**：v6 仍在 `/v6`，classic 留在 `/`，本轮不做默认切换/退役；v6 v1 文案按原型保留中文，`i18n/catalog.ts` 统一迁移与语言/密度切换后续；Worktree 媒体/下载受字节路由无 `taskId` 限制；`project.worktrees` 残留行仍报告 `dirtyFiles: 0`；恢复检查在 idle 时读取；自动化未覆盖待办抽屉保存/冲突、清理对话框、项目切换浮层和排队/停止。

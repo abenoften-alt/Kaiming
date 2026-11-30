@@ -1,1294 +1,1490 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import type { JSX } from 'react';
-import { Api, RpcError, methods } from '../api';
-import { writeStored } from '../storage';
-import {
-  Empty,
-  ErrorNote,
-  Icon,
-  Loading,
-  PhaseChip,
-  StateChip,
-  StateGlyph,
-  dateLabel,
-  phaseName,
-  timeLabel,
-  workKindName,
-} from '../ui';
-import type { StateChipKind, StateGlyphKind } from '../ui';
-import type { BacklogView, ProjectRow, ReportDetail, StateKind, TaskDetail, TaskSummary } from '../types';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { newRequestId, RpcClient } from '../data/rpc';
+import { toast } from '../data/toast';
+import { Icon, StateGlyph, type GlyphKind } from '../design/Icon';
+import { phaseLabel, taskStatusLabel } from '../chat/labels';
+import { Markdown } from '../chat/Markdown';
+import { formatDuration } from '../chat/transcript';
+import { BacklogDrawer, type BacklogItemView, type BacklogIssueView, type BacklogTaskRefView } from './BacklogDrawer';
+import './project-pages.css';
 
-export type ProjectTab = 'board' | 'tasks' | 'modules';
+export interface ProjectPageProps {
+  readonly rpc: RpcClient;
+  readonly projectId: string;
+  readonly tab: 'board' | 'tasks' | 'modules';
+  readonly selected: string | null;
+  readonly onNavigate: (path: string) => void;
+}
 
-type BoardColumn = 'idea' | 'designing' | 'ready' | 'doing';
-type FilterKey = 'all' | 'implement' | 'design' | 'document' | 'read' | 'cancelled';
+interface ProjectAggregateRow {
+  readonly projectId: string;
+  readonly realPath: string;
+  readonly revision: number;
+  readonly directoryExists: boolean;
+  readonly problem?: string;
+  readonly taskCount: number;
+  readonly updatedAt: string;
+  readonly pendingDecisions?: number;
+  readonly worktreeCount?: number;
+  readonly residualCount?: number;
+}
 
-const TERMINAL_STATUSES: Record<string, true> = { completed: true, cancelled: true };
-const EARLY_PHASES: Record<string, true> = { clarify: true, analyze: true, design: true };
-const BOARD_COLUMNS: { key: BoardColumn; title: string; hint: string }[] = [
-  { key: 'idea', title: '想法', hint: '无规格引用' },
-  { key: 'designing', title: '设计中', hint: '' },
-  { key: 'ready', title: '就绪', hint: '可以实施' },
-  { key: 'doing', title: '实施中', hint: '' },
-];
-const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'implement', label: '实施' },
-  { key: 'design', label: '设计' },
-  { key: 'document', label: '文档' },
-  { key: 'read', label: '只读' },
-  { key: 'cancelled', label: '已取消' },
-];
+interface BacklogRead {
+  readonly items: readonly BacklogItemView[];
+  readonly issues: readonly BacklogIssueView[];
+  readonly warnings: readonly BacklogIssueView[];
+  readonly nextCursor: string | null;
+}
 
-export function ProjectPage({
-  api,
-  project,
-  tab,
-  onChanged,
-  navigate,
-  refreshKey = 0,
-}: {
-  api: Api;
-  project: ProjectRow;
-  tab: ProjectTab;
-  onChanged: () => void;
-  navigate: (path: string) => void;
-  refreshKey?: number;
-}): JSX.Element {
-  const projectId = project.projectId;
-  const [items, setItems] = useState<BacklogView[] | null>(null);
-  const [tasks, setTasks] = useState<TaskSummary[] | null>(null);
-  const [problems, setProblems] = useState<string[]>([]);
+interface PendingInteractionView {
+  readonly interactionId: string;
+  readonly method: string;
+  readonly title: string;
+  readonly message: string | null;
+  readonly options: string[] | null;
+  readonly placeholder: string | null;
+  readonly inputId: string | null;
+  readonly taskId: string | null;
+  readonly sourceSessionId: string;
+  readonly chiefSessionId?: string;
+  readonly revision: number;
+  readonly createdAt: string;
+}
+
+interface TaskRowView {
+  readonly taskId: string;
+  readonly type: string;
+  readonly workKind?: string;
+  readonly phase: string;
+  readonly status: string;
+  readonly goal: string;
+  readonly chiefSessionId: string;
+  readonly backlogIds?: readonly string[];
+  readonly reworkCount?: number;
+  readonly requiresTest?: boolean;
+  readonly verificationProfile?: string | null;
+  readonly workspaceState?: string;
+  readonly branchName?: string | null;
+  readonly workspacePath?: string | null;
+  readonly scope?: string;
+  readonly updatedAt: string;
+  readonly createdAt?: string;
+}
+
+interface TaskMemberView {
+  readonly sessionId: string;
+  readonly roleId: string;
+  readonly phase: string;
+  readonly label: string;
+  readonly activity: string;
+  readonly executionStartedAt?: string | null;
+  readonly executionEndedAt?: string | null;
+  readonly lastInputStatus?: string | null;
+  readonly reportMissing?: boolean;
+}
+
+interface TaskResultView {
+  readonly resultId: string;
+  readonly kind: string;
+  readonly verdict: string | null;
+  readonly summary: string | null;
+  readonly sessionId: string;
+  readonly createdAt: string;
+}
+
+interface TaskDetailTaskView extends TaskRowView {
+  readonly verificationProfile?: string | null;
+  readonly scope: string;
+  readonly summary: string | null;
+  readonly nextStep: string | null;
+  readonly blockReason: string | null;
+  readonly completionResultId: string | null;
+  readonly worktreeRoot: string | null;
+  readonly workspacePath: string | null;
+  readonly branchName: string | null;
+}
+
+interface ScopeCheck {
+  readonly declared: readonly string[] | null;
+  readonly outOfScope: readonly string[];
+}
+
+interface TaskDetailRead {
+  readonly task: TaskDetailTaskView;
+  readonly plan: { readonly markdown: string; readonly current: boolean } | null;
+  readonly scopeCheck: ScopeCheck | null;
+  readonly members: readonly TaskMemberView[];
+  readonly results: readonly TaskResultView[];
+}
+
+interface TaskReportRead {
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly version: string;
+  readonly path: string;
+  readonly relativePath: string | null;
+  readonly result: TaskResultView;
+}
+
+interface ChainStep {
+  readonly key: string;
+  readonly gate?: boolean;
+  readonly state: 'done' | 'current' | 'planned';
+}
+
+const OPEN_STATUS: Record<string, true> = {
+  active: true,
+  waiting: true,
+  pausing: true,
+  paused: true,
+  cancelling: true,
+};
+
+const RESULT_KIND: Record<string, string> = {
+  plan: '计划',
+  design: '设计',
+  develop: '开发',
+  review: '审核',
+  test: '测试',
+  settlement: '结算',
+  investigate: '调查',
+  document: '文档',
+};
+
+const WORK_KIND: Record<string, string> = {
+  implement: '实施',
+  design: '设计',
+  document: '文档',
+  investigate: '只读',
+};
+
+
+function projectHref(projectId: string, tab: 'board' | 'tasks' | 'modules', selected: string | null = null): string {
+  const params = new URLSearchParams();
+  if (projectId !== '') params.set('project', projectId);
+  if (tab !== 'board') params.set('tab', tab);
+  if (selected !== null && selected !== '') params.set('selected', selected);
+  const query = params.toString();
+  return `/v6/project${query === '' ? '' : `?${query}`}`;
+}
+
+function chatHref(projectId: string, sessionId: string | undefined): string {
+  const params = new URLSearchParams();
+  if (projectId !== '') params.set('project', projectId);
+  if (sessionId !== undefined && sessionId !== '') params.set('session', sessionId);
+  const query = params.toString();
+  return `/v6${query === '' ? '' : `?${query}`}`;
+}
+
+function filesHref(projectId: string, path: string, line?: number): string {
+  const params = new URLSearchParams();
+  if (projectId !== '') params.set('project', projectId);
+  params.set('path', path);
+  if (line !== undefined && line > 0) params.set('line', String(line));
+  return `/v6/files?${params.toString()}`;
+}
+function inboxHref(projectId: string): string {
+  return `/v6/inbox${projectId === '' ? '' : `?project=${encodeURIComponent(projectId)}`}`;
+}
+
+function isOpenTask(task: { readonly status: string }): boolean {
+  return OPEN_STATUS[task.status] === true;
+}
+
+function statusView(status: string): { readonly cls: 'run' | 'dec' | 'ok' | 'bad' | 'unk' | 'idle'; readonly glyph: GlyphKind } {
+  if (status === 'active' || status === 'pausing') return { cls: 'run', glyph: 'run' };
+  if (status === 'waiting' || status === 'paused' || status === 'cancelling') return { cls: 'dec', glyph: 'decide' };
+  if (status === 'completed') return { cls: 'ok', glyph: 'done' };
+  if (status === 'failed') return { cls: 'bad', glyph: 'block' };
+  if (status === 'cancelled') return { cls: 'idle', glyph: 'idle' };
+  return { cls: 'unk', glyph: 'wait' };
+}
+
+function workKindOf(workKind: string | undefined, type: string): 'implement' | 'design' | 'document' | 'investigate' {
+  if (workKind === 'design' || workKind === 'document' || workKind === 'investigate') return workKind;
+  return type === 'read' ? 'investigate' : 'implement';
+}
+
+function kindLabel(workKind: string | undefined, type: string): string {
+  return WORK_KIND[workKindOf(workKind, type)] ?? '实施';
+}
+
+function chainFor(
+  workKind: string | undefined,
+  taskType: string,
+  phase: string,
+  requiresTest: boolean | undefined,
+  pending: boolean,
+  completed: boolean,
+): readonly ChainStep[] {
+  const kind = workKind ?? (taskType === 'read' ? 'investigate' : 'implement');
+  const test = requiresTest ?? true;
+  const keys =
+    kind === 'design'
+      ? ['design', 'review', 'gate', 'settle']
+      : kind === 'document'
+        ? ['plan', 'design', 'review', 'settle']
+        : kind === 'investigate'
+          ? ['analyze', 'settle']
+          : phase === 'design'
+            ? ['design', 'develop', 'review', ...(test ? ['test'] : []), 'settle']
+            : ['plan', 'develop', 'review', ...(test ? ['test'] : []), 'settle'];
+  const current = keys.indexOf(phase);
+  return keys.map((key, index) => {
+    if (completed) return { key, ...(key === 'gate' ? { gate: true } : {}), state: 'done' as const };
+    if (key === 'gate') {
+      return {
+        key,
+        gate: true,
+        state: phase === 'settle' ? 'done' : pending ? 'current' : 'planned',
+      };
+    }
+    return { key, state: index < current ? 'done' : index === current ? 'current' : 'planned' };
+  });
+}
+
+function activeWork(item: BacklogItemView): BacklogTaskRefView | undefined {
+  return (
+    item.openTasks[0] ??
+    (item.producerTasks ?? []).find(
+      (task) => task.workKind === 'design' && OPEN_STATUS[task.status] === true,
+    )
+  );
+}
+
+function awaitingDesign(item: BacklogItemView): boolean {
+  return [...item.openTasks, ...(item.producerTasks ?? [])].some(
+    (task) => task.workKind === 'design' && OPEN_STATUS[task.status] === true,
+  );
+}
+
+function chainOfItem(item: BacklogItemView, pending: boolean): readonly ChainStep[] {
+  const active = activeWork(item);
+  return chainFor(
+    active?.workKind ?? (item.ready ? 'implement' : 'design'),
+    'write',
+    active?.phase ?? (item.ready ? 'plan' : 'design'),
+    active?.requiresTest,
+    pending,
+    false,
+  );
+}
+
+function workspaceLabel(task: { readonly workspaceState?: string; readonly branchName?: string | null }): string {
+  const state = task.workspaceState;
+  const branch = task.branchName === null || task.branchName === undefined || task.branchName === '' ? null : `⎇ ${task.branchName}`;
+  if (state === 'merged') return '已合入 main';
+  if (state === 'branch_kept') return branch === null ? '分支保留' : `分支保留 ${branch}`;
+  if (state === 'removed') return branch === null ? '已清理' : `已清理 · ${branch}`;
+  if (state === 'provisioning') return '准备中';
+  if (state === 'active') return branch ?? '工作区';
+  if (branch !== null) return branch;
+  if (state === 'legacy' || state === 'in_place') return 'main';
+  return state ?? '—';
+}
+
+function clockText(value: string | undefined): string {
+  if (value === undefined || value === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function dayTimeText(value: string | undefined): string {
+  if (value === undefined || value === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  return `${days[date.getDay()] ?? ''} ${clockText(value)}`;
+}
+
+function detailDuration(detail: TaskDetailRead, now: number): string | null {
+  let total = 0;
+  let seen = false;
+  for (const member of detail.members) {
+    if (member.executionStartedAt === null || member.executionStartedAt === undefined) continue;
+    const start = new Date(member.executionStartedAt).getTime();
+    const end =
+      member.executionEndedAt === null || member.executionEndedAt === undefined
+        ? member.activity === 'processing'
+          ? now
+          : null
+        : new Date(member.executionEndedAt).getTime();
+    if (end === null || Number.isNaN(start) || Number.isNaN(end) || end < start) continue;
+    total += end - start;
+    seen = true;
+  }
+  return seen ? formatDuration(total) : null;
+}
+
+/** Task window: creation to terminal state, or to now while it is still moving. */
+function taskWindowDuration(task: TaskRowView, now: number): string | null {
+  if (task.createdAt === undefined || task.createdAt === '') return null;
+  const start = new Date(task.createdAt).getTime();
+  const terminal = task.status === 'completed' || task.status === 'cancelled' || task.status === 'paused';
+  const end = terminal ? new Date(task.updatedAt).getTime() : now;
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  return formatDuration(end - start);
+}
+
+function acceptanceProgress(markdown: string | null): { readonly done: number; readonly total: number } | null {
+  if (markdown === null) return null;
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^#{2,4}\s+.*(验收|acceptance)/i.test(line.trim()));
+  if (start < 0) return null;
+  const level = (lines[start]?.match(/^#+/)?.[0] ?? '##').length;
+  let index = start + 1;
+  let total = 0;
+  let done = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    const heading = line.match(/^(#{1,6})\s+/);
+    if (heading !== null && (heading[1]?.length ?? 0) <= level) break;
+    const item = /^\s*[-*]\s+\[([ xX])\]/.exec(line);
+    if (item !== null) {
+      total += 1;
+      if (item[1] !== ' ') done += 1;
+    }
+    index += 1;
+  }
+  return total === 0 ? null : { done, total };
+}
+
+function moduleTable(markdown: string | null): { readonly headers: readonly string[]; readonly rows: readonly { readonly cells: readonly string[] }[] } | null {
+  if (markdown === null) return null;
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^#{2,3}\s+(模块|modules)\s*$/i.test(line.trim()));
+  if (start < 0) return null;
+  const level = (lines[start]?.match(/^#+/)?.[0] ?? '##').length;
+  let index = start + 1;
+  const body: string[] = [];
+  while (index < lines.length) {
+    const heading = lines[index]?.match(/^(#{1,6})\s+/);
+    if (heading != null && (heading[1]?.length ?? 0) <= level) break;
+    body.push(lines[index] ?? '');
+    index += 1;
+  }
+  const tableStart = body.findIndex((line) => line.trim().startsWith('|'));
+  if (tableStart < 0) return null;
+  const rows: { cells: string[] }[] = [];
+  for (const line of body.slice(tableStart)) {
+    if (!line.trim().startsWith('|')) {
+      if (rows.length > 0) break;
+      continue;
+    }
+    const cells = line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((cell) => cell.trim());
+    if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) continue;
+    rows.push({ cells });
+  }
+  const headers = rows[0];
+  return headers === undefined ? null : { headers: headers.cells, rows: rows.slice(1) };
+}
+
+function cellPath(cell: string): string | undefined {
+  const token = cell.trim().replace(/^`|`$/g, '');
+  if (token === '' || token.includes('`') || /\s/.test(token)) return undefined;
+  if (token.startsWith('/') || token.startsWith('~') || /^[a-z]+:\/\//i.test(token)) return undefined;
+  if (!/^[\w.@/-]+$/.test(token)) return undefined;
+  if (token.endsWith('/')) return token;
+  return /\.(tsx?|jsx?|json|md)$/i.test(token) ? token : undefined;
+}
+
+function useVisiblePoll(read: () => Promise<void>, everyMs = 5000): void {
+  useEffect(() => {
+    void read();
+    let timer: number | null = null;
+    const start = (): void => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') void read();
+      }, everyMs);
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') void read();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timer !== null) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [read, everyMs]);
+}
+
+/** A read that never settles must become a visible retryable error, not an endless skeleton. */
+function readWithTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  const timeout = new Promise<T>((_resolve, reject) => {
+    window.setTimeout(() => reject(new Error(`${label}读取超时；服务端可能正忙，请重试。`)), 15_000);
+  });
+  return Promise.race([promise, timeout]);
+}
+
+function useBacklog(rpc: RpcClient, projectId: string, enabled: boolean) {
+  const [data, setData] = useState<BacklogRead>({ items: [], issues: [], warnings: [], nextCursor: null });
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async (): Promise<void> => {
-    try {
-      const [backlog, taskRows] = await Promise.all([loadBacklog(api, projectId), loadAllTasks(api, projectId)]);
-      setItems(backlog.items);
-      setProblems(backlog.problems);
-      setTasks(taskRows);
-      setError(null);
-    } catch (loadError) {
-      setError(errorText(loadError));
-    }
-  }, [api, projectId]);
-
-  useEffect(() => {
-    setItems(null);
-    setTasks(null);
-    setProblems([]);
-    setError(null);
-  }, [projectId]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload, refreshKey]);
-
-  const openTask = useCallback(
-    (taskId: string) => navigate(`/v6/project?tab=tasks&taskId=${encodeURIComponent(taskId)}`),
-    [navigate],
-  );
-  const openSession = useCallback(
-    (sessionId: string) => {
-      writeStored(`v6.session.${projectId}`, sessionId);
-      navigate('/v6');
-    },
-    [navigate, projectId],
-  );
-
-  if (items === null || tasks === null) {
-    return (
-      <div className="page" data-testid="v6-project-page">
-        {error !== null ? (
-          <div className="col" style={{ gap: 10, alignItems: 'flex-start' }}>
-            <ErrorNote>{error}</ErrorNote>
-            <button type="button" className="btn" onClick={() => void reload()}>重试</button>
-          </div>
-        ) : (
-          <Loading label="读取项目数据…" />
-        )}
-      </div>
-    );
-  }
-
-  const grouped: Record<BoardColumn, BacklogView[]> = { idea: [], designing: [], ready: [], doing: [] };
-  let doneCount = 0;
-  let droppedCount = 0;
-  const done: BacklogView[] = [];
-  const dropped: BacklogView[] = [];
-  for (const item of items) {
-    if (item.state === 'open') grouped[backlogColumn(item)].push(item);
-    else if (item.state === 'done') {
-      done.push(item);
-      doneCount += 1;
-    } else {
-      dropped.push(item);
-      droppedCount += 1;
-    }
-  }
-  const runningCount = tasks.filter((task) => !(task.status in TERMINAL_STATUSES)).length;
-  const taskById = new Map(tasks.map((task) => [task.taskId, task]));
-  const problemChips = [...problems, ...(project.problem === null || project.problem === undefined ? [] : [project.problem])].slice(0, 2);
-  const queryTaskId = new URLSearchParams(window.location.search).get('taskId');
-
-  return (
-    <div className="page" data-testid="v6-project-page">
-      <div className="row">
-        <span className="t20 b6">项目</span>
-        <span className="sp" />
-        {problemChips.map((text) => (
-          <span
-            key={text}
-            className="row t12"
-            style={{ gap: 6, padding: '4px 10px', borderRadius: 6, background: 'var(--badbg)', color: 'var(--bad)' }}
-          >
-            <StateGlyph kind="block" size={12} />
-            <span className="ell">{text}</span>
-          </span>
-        ))}
-      </div>
-
-      <div className="row" style={{ gap: 22, borderBottom: '1px solid var(--ln)' }}>
-        <TabButton label="待办" count={String(items.length - doneCount - droppedCount)} on={tab === 'board'} onClick={() => navigate('/v6/project?tab=board')} />
-        <TabButton label="任务" count={`${runningCount} 进行中 · ${tasks.length}`} on={tab === 'tasks'} onClick={() => navigate('/v6/project?tab=tasks')} />
-        <TabButton label="模块" count="" on={tab === 'modules'} onClick={() => navigate('/v6/project?tab=modules')} />
-      </div>
-
-      {error !== null && <ErrorNote>{error}</ErrorNote>}
-
-      {tab === 'board' && (
-        <BoardTab
-          api={api}
-          projectId={projectId}
-          grouped={grouped}
-          done={done}
-          dropped={dropped}
-          doneCount={doneCount}
-          droppedCount={droppedCount}
-          tasks={tasks}
-          taskById={taskById}
-          onChanged={onChanged}
-          reload={reload}
-          openTask={openTask}
-          openSession={openSession}
-        />
-      )}
-      {tab === 'tasks' && (
-        <TasksTab
-          api={api}
-          projectId={projectId}
-          tasks={tasks}
-          initialTaskId={queryTaskId}
-          refreshKey={refreshKey}
-          navigate={navigate}
-          openSession={openSession}
-        />
-      )}
-      {tab === 'modules' && (
-        <Empty title="模块" detail="模块页签沿用现有模块区内容，这一版还没有独立的模块接口。模块信息以规格文档为准。" />
-      )}
-    </div>
-  );
-}
-
-function TabButton({ label, count, on, onClick }: { label: string; count: string; on: boolean; onClick: () => void }): JSX.Element {
-  return (
-    <button type="button" className={`tab${on ? ' on' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={onClick}>
-      {label}
-      {count !== '' && <span className="t12 f3">{count}</span>}
-    </button>
-  );
-}
-
-/* ---------------------------------- 待办看板 ---------------------------------- */
-
-function BoardTab({
-  api,
-  projectId,
-  grouped,
-  done,
-  dropped,
-  doneCount,
-  droppedCount,
-  tasks,
-  taskById,
-  onChanged,
-  reload,
-  openTask,
-  openSession,
-}: {
-  api: Api;
-  projectId: string;
-  grouped: Record<BoardColumn, BacklogView[]>;
-  done: BacklogView[];
-  dropped: BacklogView[];
-  doneCount: number;
-  droppedCount: number;
-  tasks: TaskSummary[];
-  taskById: Map<string, TaskSummary>;
-  onChanged: () => void;
-  reload: () => Promise<void>;
-  openTask: (taskId: string) => void;
-  openSession: (sessionId: string) => void;
-}): JSX.Element {
-  const [draft, setDraft] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [drawerId, setDrawerId] = useState<string | null>(null);
-
-  const direct = useMemo(() => {
-    const rows = tasks.filter((task) => task.backlogIds.length === 0);
-    rows.sort((left, right) => {
-      const leftOpen = left.status in TERMINAL_STATUSES ? 1 : 0;
-      const rightOpen = right.status in TERMINAL_STATUSES ? 1 : 0;
-      return leftOpen - rightOpen || right.updatedAt.localeCompare(left.updatedAt);
-    });
-    return rows;
-  }, [tasks]);
-  const directShown = direct.slice(0, 4);
-
-  const add = async (): Promise<void> => {
-    const title = draft.trim();
-    if (title === '' || adding) return;
-    setAdding(true);
-    try {
-      await methods.backlogAdd(api, { projectId, title });
-      setDraft('');
-      setError(null);
-      onChanged();
-      await reload();
-    } catch (addError) {
-      setError(errorText(addError));
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  return (
-    <>
-      <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
-        <CountStat value={grouped.idea.length} label="想法" />
-        <CountStat value={grouped.designing.length} label="设计中" />
-        <CountStat value={grouped.ready.length} label="就绪" />
-        <CountStat value={grouped.doing.length} label="实施中" tone="run" />
-        <CountStat value={doneCount} label="已完成" />
-        <span className="sp" />
-        <div className="fld" style={{ width: 380, maxWidth: '100%' }}>
-          <span className="f3"><Icon name="plus" /></span>
-          <input
-            data-testid="v6-backlog-add"
-            value={draft}
-            placeholder="记一条待办，回车保存（不开工）"
-            disabled={adding}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void add();
-              }
-            }}
-            style={{ border: 0, flex: 1, minWidth: 0, background: 'transparent' }}
-          />
-        </div>
-      </div>
-
-      <div className="col" style={{ gap: 6 }}>
-        <span className="cap">直接工作 · 没有关联待办{direct.length > directShown.length ? ` · 还有 ${direct.length - directShown.length} 条` : ''}</span>
-        {directShown.map((task) => (
-          <button
-            key={task.taskId}
-            type="button"
-            className="row card t13"
-            style={{ padding: '9px 12px', textAlign: 'left', width: '100%' }}
-            onClick={() => openTask(task.taskId)}
-          >
-            <StateGlyph kind={statusKind(task.status)} size={13} />
-            <span className="mono t11">{task.taskId}</span>
-            <span className="sp ell">{task.goal}</span>
-            <span className="chip">{task.type === 'read' ? '只读' : workKindName(task.workKind)}</span>
-            <span className="t12 f2 ell" style={{ maxWidth: 180 }}>
-              {statusInfo(task.status).label}
-              {task.status === 'completed' ? ' · 报告在任务页' : ''}
-            </span>
-          </button>
-        ))}
-        {directShown.length === 0 && <span className="t12 f3" style={{ padding: '2px 4px' }}>还没有直接工作的 Task</span>}
-      </div>
-
-      <div className="board-row">
-        {BOARD_COLUMNS.map((column) => {
-          const columnItems = grouped[column.key];
-          return (
-            <section key={column.key} className="col sp" style={{ gap: 8, minWidth: 0 }}>
-              <div className="row">
-                <span className="b6 t13">{column.title}</span>
-                <span className="t12 f3">{columnItems.length}</span>
-                <span className="sp" />
-                {column.hint !== '' && <span className="t11 f3">{column.hint}</span>}
-              </div>
-              {columnItems.slice(0, 5).map((item) => (
-                <BacklogCard key={item.id} item={item} taskById={taskById} onOpen={() => setDrawerId(item.id)} />
-              ))}
-              {columnItems.length > 5 && <span className="t12 f3" style={{ padding: '2px 4px' }}>还有 {columnItems.length - 5} 条</span>}
-              {columnItems.length === 0 && <span className="t12 f3" style={{ padding: '2px 4px' }}>—</span>}
-            </section>
-          );
-        })}
-      </div>
-
-      <button
-        type="button"
-        className="row t13 f2"
-        style={{ gap: 6, alignSelf: 'flex-start', border: 0, background: 'transparent' }}
-        aria-expanded={doneOpen}
-        onClick={() => setDoneOpen((value) => !value)}
-      >
-        <Icon name={doneOpen ? 'chevron' : 'right'} />
-        已完成 {doneCount}
-        {droppedCount > 0 ? ` · 已放弃 ${droppedCount}` : ''} · {doneOpen ? '收起' : '展开看来源、拆分去向和交付 Task'}
-      </button>
-      {doneOpen && (
-        <div className="col" style={{ gap: 8 }}>
-          {[...done, ...dropped].map((item) => (
-            <ClosedCard key={item.id} item={item} taskById={taskById} onOpen={() => setDrawerId(item.id)} onOpenItem={setDrawerId} onOpenTask={openTask} />
-          ))}
-          {done.length + dropped.length === 0 && <span className="t12 f3">没有已完成的待办</span>}
-        </div>
-      )}
-
-      {error !== null && <ErrorNote>{error}</ErrorNote>}
-
-      {drawerId !== null && (
-        <BacklogDrawer
-          api={api}
-          projectId={projectId}
-          id={drawerId}
-          tasks={tasks}
-          onChanged={onChanged}
-          reload={reload}
-          onClose={() => setDrawerId(null)}
-          onOpenItem={setDrawerId}
-          onOpenTask={openTask}
-          onOpenSession={openSession}
-        />
-      )}
-    </>
-  );
-}
-
-function CountStat({ value, label, tone }: { value: number; label: string; tone?: 'run' }): JSX.Element {
-  return (
-    <span className="row" style={{ gap: 6 }}>
-      <span className={`b6 t16${tone === 'run' ? ' c-run' : ''}`}>{value}</span>
-      <span className="t13 f2">{label}</span>
-    </span>
-  );
-}
-
-function BacklogCard({
-  item,
-  taskById,
-  onOpen,
-}: {
-  item: BacklogView;
-  taskById: Map<string, TaskSummary>;
-  onOpen: () => void;
-}): JSX.Element {
-  const openTask = item.openTasks[0];
-  const full = openTask === undefined ? undefined : taskById.get(openTask.taskId);
-  return (
-    <button type="button" className="col card" style={{ padding: '10px 12px', gap: 6, textAlign: 'left', width: '100%' }} onClick={onOpen}>
-      <div className="row">
-        <span className="mono t12 f2">{item.id}</span>
-        <span className="sp" />
-        {full !== undefined && <span className="mono t11 f2 ell">{workspaceLabel(full)}</span>}
-      </div>
-      <span className="t13 b5" style={{ lineHeight: 1.45 }}>{item.title}</span>
-      {openTask !== undefined ? (
-        <>
-          <PhaseFlow workKind={openTask.workKind} requiresTest={openTask.requiresTest} phase={openTask.phase} status={openTask.status} />
-          {openTask.workKind !== 'design' && (
-            <span className="t12 f2 ell">
-              {openTask.taskId}
-              {openTask.reworkCount > 0 ? ` · 返工 ${openTask.reworkCount} 次` : ''} · {timeLabel(openTask.updatedAt)}
-            </span>
-          )}
-        </>
-      ) : item.ready && item.specRefs.length > 0 ? (
-        <span className="mono t11 f2 ell">{item.specRefs[0]}</span>
-      ) : null}
-    </button>
-  );
-}
-
-function ClosedCard({
-  item,
-  taskById,
-  onOpen,
-  onOpenItem,
-  onOpenTask,
-}: {
-  item: BacklogView;
-  taskById: Map<string, TaskSummary>;
-  onOpen: () => void;
-  onOpenItem: (id: string) => void;
-  onOpenTask: (taskId: string) => void;
-}): JSX.Element {
-  return (
-    <div className="col card" style={{ padding: '10px 12px', gap: 6 }}>
-      <div className="row">
-        <span className="mono t12 f2">{item.id}</span>
-        <StateChip kind={item.state === 'dropped' ? 'block' : 'done'} label={item.state === 'dropped' ? '已放弃' : '已完成'} small />
-        <span className="sp" />
-        <span className="t12 f3">{dateLabel(item.closedAt ?? item.updatedAt)}</span>
-      </div>
-      <button type="button" className="t13 b5" style={{ border: 0, background: 'transparent', padding: 0, textAlign: 'left', alignSelf: 'flex-start' }} onClick={onOpen}>
-        {item.title}
-      </button>
-      {(item.note ?? '') !== '' && <span className="t12 f2">{item.note}</span>}
-      <div className="row t12 f3" style={{ gap: 10, flexWrap: 'wrap' }}>
-        {item.source !== '' && <span>来源 {item.source}</span>}
-        {item.splitInto.map((id) => (
-          <button key={id} type="button" className="chip" onClick={() => onOpenItem(id)}>拆分 {id}</button>
-        ))}
-      </div>
-      {item.relatedTasks.length > 0 && (
-        <div className="col" style={{ gap: 4 }}>
-          {item.relatedTasks.slice(0, 3).map((task) => (
-            <TaskLink key={task.taskId} task={task} taskById={taskById} onClick={() => onOpenTask(task.taskId)} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TaskLink({ task, taskById, onClick }: { task: TaskSummary; taskById: Map<string, TaskSummary>; onClick: () => void }): JSX.Element {
-  const full = taskById.get(task.taskId);
-  const branch = full === undefined ? null : workspaceLabel(full);
-  return (
-    <button type="button" className="row" style={{ gap: 6, border: 0, background: 'transparent', padding: 0, textAlign: 'left', alignSelf: 'flex-start', maxWidth: '100%' }} onClick={onClick}>
-      <StateGlyph kind={statusKind(task.status)} size={12} />
-      <span className="mono t11">{task.taskId}</span>
-      <span className="t12 f2 ell">{workKindName(task.workKind)} · {phaseName(task.phase)}{task.reworkCount > 0 ? ` · 返工 ${task.reworkCount} 次` : ''}</span>
-      {branch !== null && <span className="mono t11 f3 ell">{branch}</span>}
-    </button>
-  );
-}
-
-/* ---------------------------------- 待办抽屉 ---------------------------------- */
-
-interface ConflictState {
-  digest: string;
-  updatedAt: string | null;
-}
-
-function BacklogDrawer({
-  api,
-  projectId,
-  id,
-  tasks,
-  onChanged,
-  reload,
-  onClose,
-  onOpenItem,
-  onOpenTask,
-  onOpenSession,
-}: {
-  api: Api;
-  projectId: string;
-  id: string;
-  tasks: TaskSummary[];
-  onChanged: () => void;
-  reload: () => Promise<void>;
-  onClose: () => void;
-  onOpenItem: (id: string) => void;
-  onOpenTask: (taskId: string) => void;
-  onOpenSession: (sessionId: string) => void;
-}): JSX.Element {
-  const [item, setItem] = useState<BacklogView | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [mode, setMode] = useState<'idle' | 'close-done' | 'close-dropped' | 'reopen'>('idle');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<ConflictState | null>(null);
-  const [retry, setRetry] = useState<(() => Promise<void>) | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const view = await methods.backlogGet(api, { projectId, id });
-      setItem(view);
-      setDraft(view.body);
-      setConflict(null);
-      setRetry(null);
-      setError(null);
-    } catch (loadError) {
-      setError(errorText(loadError));
-    }
-  }, [api, id, projectId]);
-
-  useEffect(() => {
-    setItem(null);
-    setDraft(null);
-    setMode('idle');
-    setNote('');
-    setConflict(null);
-    setRetry(null);
-    setError(null);
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    const key = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onClose]);
-
-  const applySaved = (saved: BacklogView): void => {
-    setItem(saved);
-    setDraft(saved.body);
-    setMode('idle');
-    setNote('');
-    setConflict(null);
-    setRetry(null);
-    setError(null);
-    onChanged();
-    void reload();
-  };
-
-  /** The interface file changed under us: keep the draft, surface the fresh digest for a retry. */
-  const failWithConflict = (failure: unknown, action: (digest: string) => Promise<void>): boolean => {
-    if (!(failure instanceof RpcError) || failure.code !== 'VERSION_CONFLICT') return false;
-    const current = (failure.details as { current?: { digest?: unknown; updatedAt?: unknown } } | null)?.current;
-    const digest = typeof current?.digest === 'string' ? current.digest : '';
-    setConflict({ digest, updatedAt: typeof current?.updatedAt === 'string' ? current.updatedAt : null });
-    setRetry(() => () => action(digest));
-    return true;
-  };
-
-  const save = async (digestOverride?: string): Promise<void> => {
-    if (item === null || draft === null || busy) return;
-    setBusy(true);
-    try {
-      const saved = await methods.backlogUpdate(api, { projectId, id, expectedDigest: digestOverride ?? item.digest, body: draft });
-      applySaved(saved.item);
-    } catch (saveError) {
-      if (!failWithConflict(saveError, (digest) => save(digest))) setError(errorText(saveError));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitClose = async (state: 'done' | 'dropped', digestOverride?: string): Promise<void> => {
-    if (item === null || busy) return;
-    setBusy(true);
-    try {
-      const closed = await methods.backlogClose(api, { projectId, id, state, note: note.trim(), expectedDigest: digestOverride ?? item.digest });
-      applySaved(closed.item);
-    } catch (closeError) {
-      if (!failWithConflict(closeError, (digest) => submitClose(state, digest))) setError(errorText(closeError));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitReopen = async (digestOverride?: string): Promise<void> => {
-    if (item === null || busy) return;
-    setBusy(true);
-    try {
-      const reopened = await methods.backlogReopen(api, { projectId, id, expectedDigest: digestOverride ?? item.digest, note: note.trim() });
-      applySaved(reopened.item);
-    } catch (reopenError) {
-      if (!failWithConflict(reopenError, (digest) => submitReopen(digest))) setError(errorText(reopenError));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const taskById = useMemo(() => new Map(tasks.map((task) => [task.taskId, task])), [tasks]);
-  const chiefSessionId = (item?.openTasks ?? []).map((task) => task.chiefSessionId).find((value) => value !== null) ?? null;
-  const workspace = useMemo(() => {
-    if (item === null) return null;
-    for (const task of item.relatedTasks) {
-      const full = taskById.get(task.taskId);
-      if (full !== undefined) return workspaceLabel(full);
-    }
-    return null;
-  }, [item, taskById]);
-
-  const chip = item === null ? null : backlogChip(item);
-  const confirmTitle = mode === 'close-done' ? '标记为已完成' : mode === 'close-dropped' ? '放弃这条待办' : '重新打开待办';
-  const confirmHint = mode === 'close-done' ? '写一句完成说明，会记进待办文件。' : mode === 'close-dropped' ? '写一句放弃原因，会记进待办文件。' : '写一句重开原因，会记进待办文件。';
-  const confirmPlaceholder = mode === 'close-dropped' ? '放弃原因（必填）' : mode === 'reopen' ? '重开原因（必填）' : '完成说明（必填）';
-
-  return (
-    <>
-      <div className="shade" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label="待办详情">
-        <header className="hd" style={{ padding: '0 18px' }}>
-          <span className="mono b6">{id}</span>
-          {chip !== null && <StateChip kind={chip.kind} label={chip.label} small />}
-          <span className="sp" />
-          <button type="button" className="btn gh ic sm" onClick={onClose} aria-label="关闭"><Icon name="close" /></button>
-        </header>
-        {item === null || draft === null ? (
-          <div className="col" style={{ padding: 20, gap: 10, alignItems: 'flex-start' }}>
-            {error !== null ? <ErrorNote>{error}</ErrorNote> : <Loading />}
-          </div>
-        ) : (
-          <div className="col sp" style={{ padding: '18px 20px', gap: 16, overflow: 'auto', minHeight: 0 }}>
-            <span className="t20 b6">{item.title}</span>
-
-            {conflict !== null && (
-              <div className="col card" style={{ padding: '10px 12px', gap: 8, borderColor: 'var(--dec)' }}>
-                <div className="row">
-                  <StateGlyph kind="decide" size={13} />
-                  <span className="t13 b6 c-dec">待办已被他人修改</span>
-                </div>
-                <span className="t12 f2">
-                  待办文件里的这条在{conflict.updatedAt === null ? '刚才' : dateLabel(conflict.updatedAt)}被改过。你的草稿还保留着：可以覆盖对方版本，或读取最新内容。
-                </span>
-                <div className="row" style={{ gap: 8 }}>
-                  <button type="button" className="btn sm" disabled={busy || conflict.digest === '' || retry === null} onClick={() => void retry?.()}>
-                    以我的草稿为准
-                  </button>
-                  <button type="button" className="btn gh sm" disabled={busy} onClick={() => void load()}>读取最新版本</button>
-                </div>
-              </div>
-            )}
-
-            <div className="col" style={{ gap: 6 }}>
-              <label className="cap" htmlFor={`backlog-body-${id}`}>正文 · 可直接编辑</label>
-              <textarea
-                id={`backlog-body-${id}`}
-                className="fld"
-                style={{ background: 'var(--bg)', minHeight: 140 }}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-              />
-              <span className="t12 f3">写回 .dev/backlog.md；文件被别人改过时保留你的草稿并显示冲突。</span>
-            </div>
-
-            <div className="row t13" style={{ alignItems: 'flex-start', gap: 12 }}>
-              <span className="f2" style={{ width: 72, flex: 'none' }}>规格</span>
-              <span className="sp col" style={{ gap: 2 }}>
-                {item.specRefs.length === 0 && <span className="f3">没有规格引用</span>}
-                {item.specRefs.map((ref) => (
-                  <span key={ref} className="mono t12">{ref}</span>
-                ))}
-              </span>
-            </div>
-
-            <div className="row t13" style={{ alignItems: 'flex-start', gap: 12 }}>
-              <span className="f2" style={{ width: 72, flex: 'none' }}>来源</span>
-              <span className="sp">{item.source === '' ? '—' : item.source}{item.createdBy !== null && item.createdBy !== undefined && item.createdBy !== '' ? ` · ${item.createdBy}` : ''} · {dateLabel(item.createdAt)}</span>
-            </div>
-
-            <div className="row t13" style={{ alignItems: 'flex-start', gap: 12 }}>
-              <span className="f2" style={{ width: 72, flex: 'none' }}>交付 Task</span>
-              <span className="sp col" style={{ gap: 4 }}>
-                {item.relatedTasks.length === 0 && <span className="f3">还没有 Task</span>}
-                {item.relatedTasks.slice(0, 5).map((task) => (
-                  <TaskLink key={task.taskId} task={task} taskById={taskById} onClick={() => onOpenTask(task.taskId)} />
-                ))}
-              </span>
-            </div>
-
-            <div className="row t13" style={{ alignItems: 'flex-start', gap: 12 }}>
-              <span className="f2" style={{ width: 72, flex: 'none' }}>工作区</span>
-              <span className="sp mono t12">{workspace ?? '—'}</span>
-            </div>
-
-            <div className="hr" />
-            <span className="cap">操作</span>
-
-            {item.state === 'open' ? (
-              <>
-                {mode === 'idle' ? (
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn pri" disabled={busy || draft === item.body} onClick={() => void save()}>保存修改</button>
-                    <button type="button" className="btn" disabled={busy} onClick={() => { setMode('close-done'); setNote(''); }}>完成…</button>
-                    <button type="button" className="btn gh" disabled={busy} onClick={() => { setMode('close-dropped'); setNote(''); }}>放弃…</button>
-                    {chiefSessionId !== null && <button type="button" className="btn gh" onClick={() => onOpenSession(chiefSessionId)}>去主管会话</button>}
-                  </div>
-                ) : (
-                  <div className="col card" style={{ padding: '10px 12px', gap: 8 }}>
-                    <span className="t13 b6">{confirmTitle}</span>
-                    <span className="t12 f2">{confirmHint}</span>
-                    <textarea
-                      className="fld"
-                      style={{ background: 'var(--bg)', minHeight: 60 }}
-                      value={note}
-                      placeholder={confirmPlaceholder}
-                      onChange={(event) => setNote(event.target.value)}
-                    />
-                    <div className="row" style={{ gap: 8 }}>
-                      <button
-                        type="button"
-                        className="btn sm"
-                        disabled={busy || note.trim() === ''}
-                        onClick={() => void (mode === 'close-done' ? submitClose('done') : mode === 'close-dropped' ? submitClose('dropped') : submitReopen())}
-                      >
-                        确认{mode === 'close-done' ? '完成' : mode === 'close-dropped' ? '放弃' : '重开'}
-                      </button>
-                      <button type="button" className="btn gh sm" disabled={busy} onClick={() => setMode('idle')}>取消</button>
-                    </div>
-                  </div>
-                )}
-                <span className="t12 f2">实施与讨论在主管会话里发起；这里保存的是待办本身，不会替你开工。</span>
-              </>
-            ) : mode === 'idle' ? (
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn" disabled={busy} onClick={() => { setMode('reopen'); setNote(''); }}>重新打开…</button>
-              </div>
-            ) : (
-              <div className="col card" style={{ padding: '10px 12px', gap: 8 }}>
-                <span className="t13 b6">{confirmTitle}</span>
-                <span className="t12 f2">{confirmHint}</span>
-                <textarea
-                  className="fld"
-                  style={{ background: 'var(--bg)', minHeight: 60 }}
-                  value={note}
-                  placeholder={confirmPlaceholder}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-                <div className="row" style={{ gap: 8 }}>
-                  <button type="button" className="btn sm" disabled={busy || note.trim() === ''} onClick={() => void submitReopen()}>确认重开</button>
-                  <button type="button" className="btn gh sm" disabled={busy} onClick={() => setMode('idle')}>取消</button>
-                </div>
-              </div>
-            )}
-
-            {error !== null && <ErrorNote>{error}</ErrorNote>}
-          </div>
-        )}
-      </aside>
-    </>
-  );
-}
-
-/* ---------------------------------- 任务页签 ---------------------------------- */
-
-function TasksTab({
-  api,
-  projectId,
-  tasks,
-  initialTaskId,
-  refreshKey,
-  navigate,
-  openSession,
-}: {
-  api: Api;
-  projectId: string;
-  tasks: TaskSummary[];
-  initialTaskId: string | null;
-  refreshKey: number;
-  navigate: (path: string) => void;
-  openSession: (sessionId: string) => void;
-}): JSX.Element {
-  const [filter, setFilter] = useState<FilterKey>('all');
-  const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(initialTaskId);
-  const [detail, setDetail] = useState<TaskDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [report, setReport] = useState<{ taskId: string; detail: ReportDetail } | null>(null);
-  const [reportError, setReportError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    if (initialTaskId !== null) setSelectedId(initialTaskId);
-  }, [initialTaskId]);
-
-  const filtered = useMemo(
-    () => tasks.filter((task) => matchesFilter(task, filter) && matchesQuery(task, query)),
-    [tasks, filter, query],
-  );
-
-  useEffect(() => {
-    if (selectedId !== null && filtered.some((task) => task.taskId === selectedId)) return;
-    setSelectedId(filtered.find((task) => !(task.status in TERMINAL_STATUSES))?.taskId ?? filtered[0]?.taskId ?? null);
-  }, [filtered, selectedId]);
-
-  useEffect(() => {
-    if (selectedId === null) {
-      setDetail(null);
-      setDetailError(null);
+    if (!enabled) return;
+    if (projectId === '') {
+      setData({ items: [], issues: [], warnings: [], nextCursor: null });
+      setLoading(false);
+      setLoaded(true);
       return;
     }
-    let alive = true;
-    setDetailError(null);
-    methods
-      .taskGet(api, { projectId, taskId: selectedId, includePlan: false })
-      .then((loaded) => {
-        if (alive) setDetail(loaded);
-      })
-      .catch((loadError) => {
-        if (alive) {
-          setDetail(null);
-          setDetailError(errorText(loadError));
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [api, projectId, selectedId, refreshKey]);
-
-  const openReport = async (taskId: string, resultId: string): Promise<void> => {
     try {
-      const loaded = await methods.taskReport(api, { projectId, taskId, resultId });
-      setReportError(null);
-      setReport({ taskId, detail: loaded });
-    } catch (reportLoadError) {
-      setReportError(errorText(reportLoadError));
+      const read = await readWithTimeout(rpc.call<BacklogRead>('backlog.list', { projectId, state: 'all', limit: 200 }), '待办');
+      setData({ items: read.items, issues: read.issues, warnings: read.warnings, nextCursor: read.nextCursor });
+      setError(null);
+      setLoaded(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [rpc, projectId, enabled]);
+  useVisiblePoll(reload);
 
-  const runningRows = filtered.filter((task) => !(task.status in TERMINAL_STATUSES));
-  const closedRows = filtered.filter((task) => task.status in TERMINAL_STATUSES);
-
-  const renderRow = (task: TaskSummary): JSX.Element => (
-    <tr
-      key={task.taskId}
-      data-testid="v6-task-row"
-      style={{ cursor: 'pointer', ...(selectedId === task.taskId ? { background: 'var(--sel)' } : {}) }}
-      onClick={() => setSelectedId(task.taskId)}
-    >
-      <td className="td"><StateGlyph kind={statusKind(task.status)} size={13} /></td>
-      <td className="td mono" style={{ whiteSpace: 'nowrap' }}>{task.taskId}</td>
-      <td className="td b5">{task.goal}</td>
-      <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{task.type === 'read' ? '只读' : workKindName(task.workKind)}</td>
-      <td className="td"><PhaseFlow workKind={task.workKind} requiresTest={task.requiresTest} phase={task.phase} status={task.status} /></td>
-      <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task)}</td>
-      <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{durationLabel(task.createdAt, task.status in TERMINAL_STATUSES ? task.updatedAt : null, now)}</td>
-      <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{task.status in TERMINAL_STATUSES ? dateLabel(task.updatedAt) : statusInfo(task.status).label}</td>
-    </tr>
+  const write = useCallback(
+    async (method: string, params: Record<string, unknown>): Promise<BacklogItemView> => {
+      const result = await rpc.call<{ item: BacklogItemView }>(
+        method,
+        { projectId, ...params },
+        { requestId: newRequestId('backlog') },
+      );
+      await reload();
+      return result.item;
+    },
+    [rpc, projectId, reload],
   );
 
-  return (
-    <div className="row" style={{ gap: 18, alignItems: 'stretch', flex: 1, minHeight: 0 }}>
-      <div className="col sp" style={{ gap: 10, minWidth: 0, overflow: 'auto' }}>
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          {FILTERS.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              className="chip"
-              style={filter === entry.key ? { background: 'var(--ink)', color: 'var(--inkfg)', borderColor: 'var(--ink)' } : undefined}
-              onClick={() => setFilter(entry.key)}
-            >
-              {entry.label}
-            </button>
-          ))}
-          <span className="sp" />
-          <div className="fld" style={{ width: 220 }}>
-            <span className="f3"><Icon name="search" /></span>
-            <input
-              value={query}
-              placeholder="标题、编号、待办"
-              onChange={(event) => setQuery(event.target.value)}
-              style={{ border: 0, flex: 1, minWidth: 0, background: 'transparent' }}
-            />
-          </div>
-        </div>
-
-        <div className="card" style={{ overflow: 'hidden' }}>
-          <table>
-            <thead>
-              <tr>
-                <th className="th" />
-                <th className="th">编号</th>
-                <th className="th">目标</th>
-                <th className="th">类型</th>
-                <th className="th">阶段</th>
-                <th className="th">工作区</th>
-                <th className="th">耗时</th>
-                <th className="th">时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runningRows.map(renderRow)}
-              {closedRows.length > 0 && (
-                <tr>
-                  <td className="td" colSpan={8} style={{ paddingTop: 16 }}>
-                    <span className="cap">已结束 · {closedRows.length}</span>
-                  </td>
-                </tr>
-              )}
-              {closedRows.map(renderRow)}
-              {filtered.length === 0 && (
-                <tr>
-                  <td className="td" colSpan={8}><span className="empty-note">没有符合条件的 Task</span></td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <aside className="col card" style={{ width: 300, flex: 'none', padding: 16, gap: 10, overflow: 'auto' }}>
-        {reportError !== null && <ErrorNote>{reportError}</ErrorNote>}
-        {detailError !== null ? (
-          <ErrorNote>{detailError}</ErrorNote>
-        ) : detail === null ? (
-          selectedId === null ? <span className="empty-note">选择一个 Task 查看详情</span> : <Loading label="读取 Task…" />
-        ) : (
-          <TaskDetailPanel
-            detail={detail}
-            now={now}
-            onOpenReport={(resultId) => void openReport(detail.task.taskId, resultId)}
-            onOpenSession={openSession}
-          />
-        )}
-      </aside>
-
-      {report !== null && (
-        <ReportModal
-          taskId={report.taskId}
-          detail={report.detail}
-          onClose={() => setReport(null)}
-          onOpenFile={report.detail.relativePath === null ? null : (path) => {
-            setReport(null);
-            navigate(`/v6/files?taskId=${encodeURIComponent(report.taskId)}&path=${encodeURIComponent(path)}`);
-          }}
-        />
-      )}
-    </div>
+  const add = useCallback(
+    (title: string) => write('backlog.add', { title }),
+    [write],
   );
+  const update = useCallback(
+    (id: string, expectedDigest: string, patch: { title?: string; body?: string; specRefs?: string[] }) =>
+      write('backlog.update', { id, expectedDigest, ...patch }),
+    [write],
+  );
+  const close = useCallback(
+    (id: string, expectedDigest: string, state: 'done' | 'dropped', note: string) =>
+      write('backlog.close', { id, expectedDigest, state, note }),
+    [write],
+  );
+  const reopen = useCallback(
+    (id: string, expectedDigest: string, note: string) =>
+      write('backlog.reopen', { id, expectedDigest, note }),
+    [write],
+  );
+
+  return { data, loading, loaded, error, reload, add, update, close, reopen };
 }
 
-function TaskDetailPanel({
-  detail,
-  now,
-  onOpenReport,
-  onOpenSession,
-}: {
-  detail: TaskDetail;
-  now: number;
-  onOpenReport: (resultId: string) => void;
-  onOpenSession: (sessionId: string) => void;
-}): JSX.Element {
-  const info = detail.task;
-  const status = statusInfo(info.status);
-  const latest = (kind: string): (typeof detail.results)[number] | null =>
-    [...detail.results].reverse().find((result) => result.kind === kind) ?? null;
-  const review = latest('review');
-  const test = latest('test');
-  const settlement = latest('settlement');
-  const chief = info.chiefSessionId;
-  const verdictInfo = (verdict: string): { kind: StateChipKind; label: string } =>
-    verdict === 'passed' ? { kind: 'done', label: '通过' } : verdict === 'failed' ? { kind: 'block', label: '未通过' } : { kind: 'unknown', label: '被阻塞' };
+function useProjectAggregate(rpc: RpcClient, projectId: string) {
+  const [row, setRow] = useState<ProjectAggregateRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  return (
-    <>
-      <div className="row">
-        <span className="mono b6">{info.taskId}</span>
-        <StateChip kind={status.kind} label={status.label} small />
-        <span className="sp" />
-        <span className="mono t12 f3">{timeLabel(info.updatedAt)}</span>
-      </div>
-      <div className="b6" style={{ fontSize: 15 }}>{info.goal}</div>
-      <div className="row t12 f2" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span className="chip">{info.type === 'read' ? '只读' : workKindName(info.workKind)}</span>
-        {info.verificationProfile !== null && <span className="chip">验证档 <span className="mono t11">{info.verificationProfile}</span></span>}
-        <span className="chip">{info.backlogIds.length === 0 ? '无关联待办' : `关联 ${info.backlogIds.length} 条待办`}</span>
-        {info.reworkCount > 0 && <span className="chip">返工 {info.reworkCount} 次</span>}
-      </div>
-      <PhaseFlow workKind={info.workKind} requiresTest={info.requiresTest} phase={info.phase} status={info.status} />
-
-      <div className="col" style={{ gap: 6 }}>
-        {review !== null && (
-          <VerdictRow
-            glyph={review.verdict === 'passed' ? 'done' : review.verdict === 'failed' ? 'block' : 'unknown'}
-            label={`审核${review.verdict === null ? '待核实' : verdictInfo(review.verdict).label}`}
-          />
-        )}
-        {test !== null && (
-          <VerdictRow
-            glyph={test.verdict === 'passed' ? 'done' : test.verdict === 'failed' ? 'block' : 'unknown'}
-            label={`测试${test.verdict === null ? '待核实' : verdictInfo(test.verdict).label}`}
-          />
-        )}
-        <VerdictRow
-          glyph={info.workspaceState === 'merged' ? 'done' : info.status in TERMINAL_STATUSES ? 'plan' : 'run'}
-          label={workspaceSentence(info)}
-        />
-      </div>
-
-      <div className="hr" />
-      <span className="cap">报告 · {detail.results.length}</span>
-      <div className="col" style={{ gap: 6 }}>
-        {detail.results.map((result) => (
-          <button key={result.resultId} type="button" className="col card" style={{ padding: '8px 10px', gap: 4, textAlign: 'left' }} onClick={() => onOpenReport(result.resultId)}>
-            <span className="row">
-              <StateGlyph kind={(result.verdict === 'passed' ? 'done' : result.verdict === 'failed' ? 'block' : 'unknown') as StateKind} size={12} />
-              <span className="mono t12 b5">{resultKindLabel(result.kind)}</span>
-              <span className="sp" />
-              <span className="mono t11 f3">{timeLabel(result.createdAt)}</span>
-            </span>
-            <span className="t12 f2 ell">{result.summary}</span>
-          </button>
-        ))}
-        {detail.results.length === 0 && <span className="empty-note">还没有报告</span>}
-      </div>
-
-      {settlement !== null && (
-        <>
-          <div className="hr" />
-          <span className="cap">结算回写</span>
-          <span className="t13 f2">{settlement.summary}</span>
-        </>
-      )}
-
-      <div className="sp" />
-      {chief !== null && <button type="button" className="btn sm" onClick={() => onOpenSession(chief)}>打开会话</button>}
-      <span className="t12 f3">耗时 {durationLabel(info.createdAt, info.status in TERMINAL_STATUSES ? info.updatedAt : null, now)}</span>
-    </>
-  );
+  const reload = useCallback(async (): Promise<void> => {
+    if (projectId === '') {
+      setRow(null);
+      setError(null);
+      return;
+    }
+    try {
+      const read = await readWithTimeout(
+        rpc.call<{ projects: readonly ProjectAggregateRow[] }>('project.list', { limit: 200 }),
+        '项目',
+      );
+      setRow(read.projects.find((entry) => entry.projectId === projectId) ?? null);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [rpc, projectId]);
+  useVisiblePoll(reload, 10_000);
+  return { row, error, reload };
 }
 
-/** ui.StateGlyph's prop type omits 'unknown', but its implementation renders the unknown glyph; assert through. */
-function VerdictRow({ glyph, label }: { glyph: StateGlyphKind; label: string }): JSX.Element {
-  return (
-    <div className="row t13">
-      <StateGlyph kind={glyph as StateKind} size={13} />
-      <span className="sp">{label}</span>
-    </div>
-  );
+function usePendingInteractions(rpc: RpcClient, projectId: string) {
+  const [all, setAll] = useState<readonly PendingInteractionView[]>([]);
+  const [byTask, setByTask] = useState<ReadonlyMap<string, PendingInteractionView>>(new Map());
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (projectId === '') {
+      setAll([]);
+      setByTask(new Map());
+      setError(null);
+      return;
+    }
+    try {
+      const read = await readWithTimeout(
+        rpc.call<{ interactions: readonly PendingInteractionView[] }>('interaction.list', { projectId }),
+        '待回答',
+      );
+      const next = new Map<string, PendingInteractionView>();
+      for (const interaction of read.interactions) {
+        if (interaction.taskId !== null && !next.has(interaction.taskId)) {
+          next.set(interaction.taskId, interaction);
+        }
+      }
+      setAll(read.interactions);
+      setByTask(next);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [rpc, projectId]);
+  useVisiblePoll(reload);
+  return { all, byTask, error, reload };
 }
 
-function ReportModal({
-  taskId,
-  detail,
-  onClose,
-  onOpenFile,
-}: {
-  taskId: string;
-  detail: ReportDetail;
-  onClose: () => void;
-  onOpenFile: ((path: string) => void) | null;
-}): JSX.Element {
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="Task 报告">
-        <div className="row" style={{ padding: '16px 22px', borderBottom: '1px solid var(--ln)', gap: 10 }}>
-          <span className="mono b6">{taskId}</span>
-          <span className="b6 sp ell">{detail.result.summary || resultKindLabel(detail.result.kind)}</span>
-          {detail.truncated && <span className="chip">内容过长，已截断</span>}
-          <button type="button" className="btn gh ic sm" onClick={onClose} aria-label="关闭"><Icon name="close" /></button>
-        </div>
-        <pre className="pre" style={{ margin: 16, maxHeight: '62vh' }}>{detail.text}</pre>
-        {onOpenFile !== null && detail.relativePath !== null && (
-          <div className="row" style={{ padding: '0 22px 16px', gap: 8 }}>
-            <button type="button" className="btn sm" onClick={() => onOpenFile(detail.relativePath ?? '')}>在文件里看报告</button>
-            <span className="mono t12 f3 ell">{detail.relativePath}</span>
-          </div>
-        )}
-      </div>
-    </div>
+function useTaskRows(rpc: RpcClient, projectId: string, enabled: boolean) {
+  const [tasks, setTasks] = useState<readonly TaskRowView[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+
+  const page = useCallback(
+    async (after?: string): Promise<{ rows: readonly TaskRowView[]; next: string | null }> => {
+      const read = await readWithTimeout(
+        rpc.call<{ tasks: readonly TaskRowView[]; nextCursor: string | null }>('task.list', {
+          projectId,
+          limit: 200,
+          ...(after === undefined ? {} : { cursor: after }),
+        }),
+        'Task',
+      );
+      return { rows: read.tasks, next: read.nextCursor };
+    },
+    [rpc, projectId],
   );
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (!enabled) return;
+    if (projectId === '') {
+      setTasks([]);
+      setCursor(null);
+      setLoading(false);
+      setLoaded(true);
+      setError(null);
+      return;
+    }
+    try {
+      const first = await page();
+      setTasks(first.rows);
+      setCursor(first.next);
+      setError(null);
+      setLoaded(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, projectId, enabled]);
+  useVisiblePoll(reload);
+
+  const loadMore = useCallback(async (): Promise<void> => {
+    if (cursor === null) return;
+    try {
+      const next = await page(cursor);
+      setTasks((previous) => [
+        ...previous,
+        ...next.rows.filter((row) => !previous.some((shown) => shown.taskId === row.taskId)),
+      ]);
+      setCursor(next.next);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [cursor, page]);
+
+  return { tasks, error, loading, loaded, reload, loadMore, hasMore: cursor !== null };
 }
 
-/* ---------------------------------- 派生与格式化 ---------------------------------- */
+function useProjectFile(rpc: RpcClient, projectId: string) {
+  const [text, setText] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-function backlogColumn(item: BacklogView): BoardColumn {
-  if (item.openTasks.length > 0) {
-    return item.openTasks.every((task) => task.phase in EARLY_PHASES) ? 'designing' : 'doing';
+  const reload = useCallback(async (): Promise<void> => {
+    if (projectId === '') {
+      setText(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const read = await readWithTimeout(
+        rpc.call<{ text: string | null; binary: boolean }>('project.files.read', {
+          projectId,
+          path: '.dev/PROJECT.md',
+        }),
+        '.dev/PROJECT.md',
+      );
+      setText(read.text);
+      setError(read.text === null ? '.dev/PROJECT.md 不是文本文件。' : null);
+    } catch (cause) {
+      setText(null);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [rpc, projectId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { text, loading, error, reload };
+}
+
+function useTaskDetail(rpc: RpcClient, projectId: string, taskId: string | null) {
+  const [detail, setDetail] = useState<TaskDetailRead | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const loadedId = useRef<string | null>(null);
+
+  useEffect(() => {
+    loadedId.current = null;
+    setDetail(null);
+    setLoading(false);
+    setError(null);
+  }, [taskId]);
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (taskId === null || projectId === '') {
+      setDetail(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    const isNew = loadedId.current !== taskId;
+    if (isNew) {
+      setLoading(true);
+      setDetail(null);
+    }
+    try {
+      const read = await readWithTimeout(rpc.call<TaskDetailRead>('task.get', { projectId, taskId, includePlan: true }), 'Task 详情');
+      setDetail(read);
+      loadedId.current = taskId;
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (isNew) setLoading(false);
+    }
+  }, [rpc, projectId, taskId]);
+  useVisiblePoll(reload);
+
+  return { detail, loading, error, reload };
+}
+
+interface BoardCardView {
+  readonly item: BacklogItemView;
+  readonly awaitingDesign: boolean;
+  readonly reworkCount: number;
+}
+
+function boardOf(items: readonly BacklogItemView[]): {
+  readonly ideas: readonly BoardCardView[];
+  readonly designing: readonly BoardCardView[];
+  readonly ready: readonly BoardCardView[];
+  readonly implementing: readonly BoardCardView[];
+  readonly completed: readonly BacklogItemView[];
+} {
+  const ideas: BoardCardView[] = [];
+  const designing: BoardCardView[] = [];
+  const ready: BoardCardView[] = [];
+  const implementing: BoardCardView[] = [];
+  const completed: BacklogItemView[] = [];
+  for (const item of items) {
+    if (item.state !== 'open') {
+      completed.push(item);
+      continue;
+    }
+    const active = item.openTasks[0];
+    const reworkCount = Math.max(0, ...(item.relatedTasks ?? []).map((task) => task.reworkCount ?? 0));
+    const card = { item, awaitingDesign: awaitingDesign(item), reworkCount };
+    if (active?.workKind === 'design') designing.push(card);
+    else if (active !== undefined) implementing.push(card);
+    else if (item.ready) ready.push(card);
+    else ideas.push(card);
   }
-  return item.ready ? 'ready' : 'idea';
+  return { ideas, designing, ready, implementing, completed };
 }
 
-function backlogChip(item: BacklogView): { kind: StateChipKind; label: string } {
-  if (item.state === 'done') return { kind: 'done', label: '已完成' };
-  if (item.state === 'dropped') return { kind: 'block', label: '已放弃' };
-  const column = backlogColumn(item);
-  if (column === 'doing') return { kind: 'run', label: '实施中' };
-  if (column === 'designing') return { kind: 'run', label: '设计中' };
-  return { kind: 'idle', label: column === 'ready' ? '就绪' : '想法' };
-}
-
-function statusKind(status: string): StateKind {
-  switch (status) {
-    case 'completed': return 'done';
-    case 'cancelled': return 'block';
-    case 'paused': case 'pausing': return 'paused';
-    case 'waiting': return 'decide';
-    case 'cancelling': return 'wait';
-    default: return 'run';
-  }
-}
-
-function statusInfo(status: string): { kind: StateChipKind; label: string } {
-  switch (status) {
-    case 'completed': return { kind: 'done', label: '已完成' };
-    case 'cancelled': return { kind: 'block', label: '已取消' };
-    case 'paused': case 'pausing': return { kind: 'idle', label: '已暂停' };
-    case 'waiting': return { kind: 'decide', label: '等你回答' };
-    case 'cancelling': return { kind: 'idle', label: '停止中' };
-    default: return { kind: 'run', label: '进行中' };
-  }
-}
-
-/** Canonical phase order per work kind, mirroring the server contract (store.workKindPhases). */
-function phaseChain(workKind: string | null | undefined, requiresTest: boolean): string[] {
-  switch (workKind) {
-    case 'design': return ['clarify', 'analyze', 'design', 'review', 'settle'];
-    case 'document': return ['plan', 'design', 'review', 'settle'];
-    case 'investigate': return ['clarify', 'analyze', 'design', 'plan', 'settle'];
-    default: return requiresTest
-      ? ['plan', 'design', 'develop', 'review', 'test', 'settle']
-      : ['plan', 'design', 'develop', 'review', 'settle'];
-  }
-}
-
-function PhaseFlow({
-  workKind,
-  requiresTest,
-  phase,
-  status,
-}: {
-  workKind: string | null | undefined;
-  requiresTest: boolean;
-  phase: string;
-  status: string;
-}): JSX.Element {
-  const chain = phaseChain(workKind, requiresTest);
-  const index = chain.indexOf(phase);
-  if (index < 0) return <PhaseChip phase={phase} status={status} />;
+function Chain({ steps, pending }: { readonly steps: readonly ChainStep[]; readonly pending: boolean }): JSX.Element {
   return (
-    <span className="task-flow">
-      {chain.map((step, position) => {
-        const kind: StateKind = position < index ? 'done' : position === index ? statusKind(status) : 'plan';
+    <span className="v6p-chain" aria-label="阶段链">
+      {steps.map((step, index) => {
+        const glyph: GlyphKind =
+          step.state === 'done'
+            ? 'done'
+            : step.state === 'planned'
+              ? 'plan'
+              : step.gate === true && pending
+                ? 'decide'
+                : 'run';
         return (
-          <Fragment key={step}>
-            {position > 0 && <span className="t11 f3">›</span>}
-            <span className="row" style={{ gap: 3, flex: 'none' }}>
-              <StateGlyph kind={kind} size={10} />
-              <span className={`t12${position === index ? ' b6' : position < index ? ' f2' : ' f3'}`}>{phaseName(step)}</span>
+          <span key={`${step.key}-${String(index)}`} className="row" style={{ gap: 4 }}>
+            {index > 0 && <span className="f3 t11">›</span>}
+            <span className={`row t12 ${step.state === 'current' ? 'b6' : step.state === 'planned' ? 'f3' : 'f2'}`} style={{ gap: 3 }}>
+              <StateGlyph kind={glyph} size={10} />
+              {step.gate === true ? '确认' : phaseLabel(step.key)}
             </span>
-          </Fragment>
+          </span>
         );
       })}
     </span>
   );
 }
 
-function workspaceLabel(task: TaskSummary): string {
-  switch (task.workspaceState) {
-    case 'merged': return 'merged';
-    case 'branch_kept': return '分支保留';
-    case 'removed': return '—';
-    case 'provisioning': return '准备中';
-    default: return task.branchName !== null && task.branchName !== '' ? `⎇ ${task.branchName}` : 'main';
-  }
-}
+export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: ProjectPageProps): JSX.Element {
+  const backlog = useBacklog(rpc, projectId, tab === 'board');
+  const tasksState = useTaskRows(rpc, projectId, tab === 'board' || tab === 'tasks');
+  const pending = usePendingInteractions(rpc, projectId);
+  const aggregate = useProjectAggregate(rpc, projectId);
+  const projectFile = useProjectFile(rpc, projectId);
+  const taskIdSelected = tab === 'tasks' ? selected : null;
+  const taskDetail = useTaskDetail(rpc, projectId, taskIdSelected);
 
-function workspaceSentence(task: TaskSummary): string {
-  switch (task.workspaceState) {
-    case 'merged': return '已合入 main';
-    case 'branch_kept': return '分支已保留';
-    case 'removed': return '工作区已清理';
-    case 'legacy': case 'in_place': return '在 main 上工作';
-    case 'provisioning': return '工作区准备中';
-    default: return task.branchName !== null && task.branchName !== '' ? `工作分支 ${task.branchName}` : '在 main 上工作';
-  }
-}
+  const [addTitle, setAddTitle] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'implement' | 'design' | 'document' | 'read' | 'cancelled'>('all');
+  const [report, setReport] = useState<TaskReportRead | null>(null);
+  const [reportBusy, setReportBusy] = useState<string | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
-function resultKindLabel(kind: string): string {
-  switch (kind) {
-    case 'design': return '设计';
-    case 'implementation': return '开发';
-    case 'review': return '审核';
-    case 'test': return '测试';
-    case 'settlement': return '结算';
-    case 'investigation': return '调查';
-    case 'recovery': return '恢复';
-    default: return kind || '报告';
-  }
-}
+  useEffect(() => {
+    setReport(null);
+    setReportBusy(null);
+    setReportError(null);
+  }, [taskIdSelected]);
 
-function durationLabel(startedAt: string, endedAt: string | null, now: number): string {
-  const start = Date.parse(startedAt);
-  if (Number.isNaN(start)) return '—';
-  const parsedEnd = endedAt === null ? now : Date.parse(endedAt);
-  const end = Number.isNaN(parsedEnd) ? now : parsedEnd;
-  const seconds = Math.max(0, Math.floor((end - start) / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`;
-}
+  useEffect(() => {
+    if (taskDetail.detail === null || !isOpenTask(taskDetail.detail.task)) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [taskDetail.detail]);
 
-function matchesFilter(task: TaskSummary, filter: FilterKey): boolean {
-  switch (filter) {
-    case 'all': return true;
-    case 'read': return task.type === 'read';
-    case 'cancelled': return task.status === 'cancelled';
-    default: return task.workKind === filter;
-  }
-}
-
-function matchesQuery(task: TaskSummary, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === '') return true;
-  return (
-    task.goal.toLowerCase().includes(needle) ||
-    task.taskId.toLowerCase().includes(needle) ||
-    task.backlogIds.some((id) => id.toLowerCase().includes(needle))
+  const board = useMemo(() => boardOf(backlog.data.items), [backlog.data.items]);
+  const modules = useMemo(() => moduleTable(projectFile.text), [projectFile.text]);
+  const taskById = useMemo(
+    () => new Map(tasksState.tasks.map((task) => [task.taskId, task])),
+    [tasksState.tasks],
   );
-}
+  const direct = useMemo(
+    () => tasksState.tasks.filter((task) => (task.backlogIds ?? []).length === 0 && isOpenTask(task)),
+    [tasksState.tasks],
+  );
+  const openTaskCount = useMemo(
+    () => tasksState.tasks.filter((task) => isOpenTask(task)).length,
+    [tasksState.tasks],
+  );
+  const item = selected !== null ? backlog.data.items.find((entry) => entry.id === selected) : undefined;
 
-function isBacklogIssue(value: unknown): value is { line: number; reason: string } {
-  if (typeof value !== 'object' || value === null) return false;
-  const record = value as { line?: unknown; reason?: unknown };
-  return typeof record.line === 'number' && typeof record.reason === 'string';
-}
-
-async function loadBacklog(api: Api, projectId: string): Promise<{ items: BacklogView[]; problems: string[] }> {
-  const items: BacklogView[] = [];
-  const problems: string[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 10; page += 1) {
-    const result = await methods.backlogList(api, {
-      projectId,
-      state: 'all',
-      limit: 200,
-      ...(cursor === undefined ? {} : { cursor }),
+  const filteredTasks = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return tasksState.tasks.filter((task) => {
+      if (filter === 'implement' && workKindOf(task.workKind, task.type) !== 'implement') return false;
+      if (filter === 'design' && workKindOf(task.workKind, task.type) !== 'design') return false;
+      if (filter === 'document' && workKindOf(task.workKind, task.type) !== 'document') return false;
+      if (filter === 'read' && workKindOf(task.workKind, task.type) !== 'investigate') return false;
+      if (filter === 'cancelled' && task.status !== 'cancelled') return false;
+      if (needle === '') return true;
+      return (
+        task.taskId.toLowerCase().includes(needle) ||
+        task.goal.toLowerCase().includes(needle) ||
+        (task.backlogIds ?? []).some((id) => id.toLowerCase().includes(needle))
+      );
     });
-    items.push(...result.items);
-    for (const issue of result.issues) {
-      if (isBacklogIssue(issue)) problems.push(issue.line > 0 ? `${issue.reason}（backlog.md 第 ${issue.line} 行）` : `${issue.reason}（backlog.md）`);
+  }, [tasksState.tasks, query, filter]);
+
+  const openRows = filteredTasks.filter((task) => isOpenTask(task));
+  const closedRows = filteredTasks.filter((task) => !isOpenTask(task));
+  const openBacklogCount = backlog.data.items.filter((entry) => entry.state === 'open').length;
+  const doneBacklogCount = backlog.data.items.filter((entry) => entry.state === 'done').length;
+  const totalTaskCount = aggregate.row === null ? tasksState.tasks.length : aggregate.row.taskCount;
+  const totalResidual = aggregate.row?.residualCount ?? 0;
+  const totalWorktrees = aggregate.row?.worktreeCount ?? 0;
+  const pendingCount = pending.all.length;
+
+  const workspaceLabelOf = (taskId: string): string | null => {
+    const row = taskById.get(taskId);
+    return row === undefined ? null : workspaceLabel(row);
+  };
+
+  const navigateTab = (next: 'board' | 'tasks' | 'modules'): void => {
+    onNavigate(projectHref(projectId, next));
+  };
+
+  const selectItem = (id: string | null): void => {
+    onNavigate(projectHref(projectId, 'board', id));
+  };
+
+  const selectTask = (id: string | null): void => {
+    onNavigate(projectHref(projectId, 'tasks', id));
+  };
+
+  const openSession = (sessionId: string | undefined): void => {
+    onNavigate(chatHref(projectId, sessionId));
+  };
+
+  const openFile = (path: string, line?: number): void => {
+    onNavigate(filesHref(projectId, path, line));
+  };
+
+  const handOff = (text: string, chiefSessionId: string | undefined): void => {
+    try {
+      sessionStorage.setItem('v6.seed', text);
+    } catch {
+      // The composer is still reachable; losing the hint must not block navigation.
     }
-    if (result.nextCursor === null) break;
-    cursor = result.nextCursor;
-  }
-  return { items, problems };
-}
+    openSession(chiefSessionId);
+  };
 
-async function loadAllTasks(api: Api, projectId: string): Promise<TaskSummary[]> {
-  const tasks: TaskSummary[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 10; page += 1) {
-    const result = cursor === undefined
-      ? await methods.taskList(api, projectId, { limit: 200 })
-      : await methods.taskList(api, projectId, { limit: 200, cursor });
-    tasks.push(...result.tasks);
-    if (result.nextCursor === null) break;
-    cursor = result.nextCursor;
-  }
-  return tasks;
-}
+  const add = async (): Promise<void> => {
+    const value = addTitle.trim();
+    if (value === '' || addBusy) return;
+    setAddBusy(true);
+    try {
+      const created = await backlog.add(value);
+      setAddTitle('');
+      toast(`已记下 ${created.id}（没有开工）`, 'success');
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+    } finally {
+      setAddBusy(false);
+    }
+  };
 
-function errorText(error: unknown): string {
-  if (error instanceof RpcError) return `${error.code}: ${error.message}`;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  const loadReport = async (resultId: string): Promise<void> => {
+    if (taskIdSelected === null || reportBusy !== null) return;
+    setReportBusy(resultId);
+    setReport(null);
+    setReportError(null);
+    try {
+      const read = await readWithTimeout(
+        rpc.call<TaskReportRead>('task.report.get', {
+          projectId,
+          taskId: taskIdSelected,
+          resultId,
+        }),
+        '报告',
+      );
+      setReport(read);
+    } catch (cause) {
+      setReportError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
+  if (projectId === '') {
+    return (
+      <main className="col sp v6p-page" data-testid="v6-project-page">
+        <div className="v6p-empty">没有打开项目。</div>
+      </main>
+    );
+  }
+
+  const issue = backlog.data.issues[0] ?? backlog.data.warnings[0];
+  const issueCount = backlog.data.issues.length + backlog.data.warnings.length;
+
+  return (
+    <main className="col sp v6p-page" data-testid="v6-project-page">
+      <div className="row v6p-page-head">
+        <span className="t20 b6">项目</span>
+        <span className="sp" />
+        {tab === 'board' && issue !== undefined && (
+          <button type="button" className="v6p-alert" onClick={() => openFile('.dev/backlog.md', issue.line)}>
+            <StateGlyph kind="block" size={12} />
+            <span className="ell">
+              {issue.line === 0
+                ? `${issue.reason}${issueCount > 1 ? ` · 还有 ${String(issueCount - 1)} 处` : ''}`
+                : `.dev/backlog.md 第 ${String(issue.line)} 行需要修复${issueCount > 1 ? ` · 还有 ${String(issueCount - 1)} 处` : ''}`}
+            </span>
+            <span className="t12 f2">打开 ›</span>
+          </button>
+        )}
+      </div>
+
+      <div className="row v6p-tabs" role="tablist" aria-label="项目页签">
+        <button type="button" role="tab" aria-selected={tab === 'board'} className={`tab${tab === 'board' ? ' on' : ''}`} onClick={() => navigateTab('board')}>
+          待办 <span className="t12 f3">{backlog.loaded ? String(openBacklogCount) : ''}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'tasks'} className={`tab${tab === 'tasks' ? ' on' : ''}`} onClick={() => navigateTab('tasks')}>
+          任务 <span className="t12 f3">{tasksState.loaded ? `${String(openTaskCount)}${tasksState.hasMore ? '+' : ''} 进行中 · ${String(totalTaskCount)}` : ''}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'modules'} className={`tab${tab === 'modules' ? ' on' : ''}`} onClick={() => navigateTab('modules')}>
+          模块 <span className="t12 f3">{projectFile.loading ? '…' : modules === null ? '' : String(modules.rows.length)}</span>
+        </button>
+      </div>
+
+      {tab === 'board' && (
+        <>
+          {(backlog.error !== null || tasksState.error !== null || pending.error !== null || aggregate.error !== null) && (
+            <div className="v6p-banner bad" role="alert">
+              <StateGlyph kind="block" size={13} />
+              <span className="sp">
+                {[backlog.error, tasksState.error, pending.error, aggregate.error].filter((entry): entry is string => entry !== null).join('；')}
+              </span>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  void backlog.reload();
+                  void tasksState.reload();
+                  void pending.reload();
+                  void aggregate.reload();
+                }}
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          <div className="row v6p-flow">
+            <span className="row v6p-stat"><b>{board.ideas.length}</b><span className="t13 f2">想法</span></span>
+            <span className="row v6p-stat"><b>{board.designing.length}</b><span className="t13 f2">设计中</span></span>
+            <span className="row v6p-stat"><b>{board.ready.length}</b><span className="t13 f2">就绪</span></span>
+            <span className="row v6p-stat"><b className={board.implementing.length > 0 ? 'c-run' : ''}>{board.implementing.length}</b><span className="t13 f2">实施中</span></span>
+            <span className="row v6p-stat"><b>{doneBacklogCount}</b><span className="t13 f2">已完成</span></span>
+            {pendingCount > 0 && (
+              <button type="button" className="row v6p-decide" onClick={() => onNavigate(inboxHref(projectId))}>
+                <StateGlyph kind="decide" size={12} />
+                <span>等你决定 {pendingCount}</span>
+              </button>
+            )}
+            <span className="sp" />
+            <label className="fld v6p-add">
+              <Icon name="plus" size={14} />
+              <input
+                value={addTitle}
+                placeholder="记一条待办，回车保存（不开工）"
+                aria-label="新增待办"
+                disabled={addBusy}
+                onChange={(event) => setAddTitle(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void add();
+                  }
+                }}
+              />
+              {addBusy && <span className="t12 f3">保存中…</span>}
+            </label>
+          </div>
+
+          <div className="col v6p-direct">
+            <span className="cap">直接工作 · 没有关联待办</span>
+            {direct.length === 0 && <span className="t12 f3">没有正在直接工作的 Task。</span>}
+            {direct.map((task) => {
+              const pendingQuestion = pending.byTask.get(task.taskId);
+              return (
+                <button
+                  key={task.taskId}
+                  type="button"
+                  className="row card v6p-direct-row"
+                  onClick={() => openSession(pendingQuestion?.sourceSessionId ?? task.chiefSessionId)}
+                >
+                  <StateGlyph kind={statusView(task.status).glyph} size={13} />
+                  <span className="mono t11">{task.taskId}</span>
+                  <span className="sp ell">{task.goal}</span>
+                  {pendingQuestion !== undefined && <span className="tag new">等你回答</span>}
+                  <span className="chip">{kindLabel(task.workKind, task.type)}</span>
+                  <span className="t12 f2">{taskStatusLabel(task.status)}{task.phase === undefined ? '' : ` · ${phaseLabel(task.phase)}`}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {backlog.loading && backlog.data.items.length === 0 && <div className="v6p-empty">正在读取待办…</div>}
+
+          {!backlog.loading && (
+            <div className="v6p-lanes">
+              {([
+                ['ideas', '想法', board.ideas, '无规格引用', '暂无想法'],
+                ['designing', '设计中', board.designing, '', '暂无设计中的待办'],
+                ['ready', '就绪', board.ready, '可以实施', '暂无就绪待办'],
+                ['implementing', '实施中', board.implementing, '', '没有正在实施的待办'],
+              ] as const).map(([key, label, cards, hint, empty]) => (
+                <section key={key} className="col v6p-lane">
+                  <div className="row">
+                    <span className="b6 t13">{label}</span>
+                    <span className="t12 f3">{cards.length}</span>
+                    <span className="sp" />
+                    {hint !== '' && <span className="t11 f3">{hint}</span>}
+                  </div>
+                  {cards.length === 0 && <span className="t12 f3">{empty}</span>}
+                  {cards.map((card) => {
+                    const work = activeWork(card.item);
+                    const pendingQuestion = work === undefined ? undefined : pending.byTask.get(work.taskId);
+                    const workspace = work === undefined ? null : workspaceLabelOf(work.taskId);
+                    return (
+                      <button
+                        key={card.item.id}
+                        type="button"
+                        className="col card v6p-board-card"
+                        onClick={() => selectItem(card.item.id)}
+                      >
+                        <span className="row" style={{ gap: 6 }}>
+                          <span className="mono t12 f2">{card.item.id}</span>
+                          <span className="sp" />
+                          {workspace !== null && <span className="mono t11 f2">{workspace}</span>}
+                        </span>
+                        <span className="t13 b5" style={{ lineHeight: 1.45 }}>{card.item.title}</span>
+                        {card.item.specRefs.length > 0 && <span className="mono t11 f2 ell">{card.item.specRefs[0]}</span>}
+                        {card.item.problems.length > 0 && <span className="t11 c-bad">{card.item.problems.length} 处问题</span>}
+                        <Chain steps={chainOfItem(card.item, pendingQuestion !== undefined)} pending={pendingQuestion !== undefined} />
+                        {(work !== undefined || card.reworkCount > 0 || card.awaitingDesign || pendingQuestion !== undefined || (card.item.splitInto ?? []).length > 0) && (
+                          <span className="row t12 f2" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            {work !== undefined && <span>{kindLabel(work.workKind, 'write')}</span>}
+                            {card.reworkCount > 0 && <span>返工 {String(card.reworkCount)} 次</span>}
+                            {(card.item.splitInto ?? []).length > 0 && <span>切片 {(card.item.splitInto ?? []).length}</span>}
+                            {card.awaitingDesign && <span className="c-dec">等待设计收口</span>}
+                            {pendingQuestion !== undefined && <span className="c-dec">等你回答</span>}
+                            {work?.updatedAt !== undefined && <span className="mono t11">{dayTimeText(work.updatedAt)}</span>}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </section>
+              ))}
+            </div>
+          )}
+
+          {board.completed.length > 0 && (
+            <details className="card v6p-closed">
+              <summary>已结束 {board.completed.length} · 展开看来源、拆分去向和交付 Task</summary>
+              <div className="col" style={{ gap: 2 }}>
+                {board.completed.map((entry) => (
+                  <button key={entry.id} type="button" className="row v6p-closed-row" onClick={() => selectItem(entry.id)}>
+                    <StateGlyph kind={entry.state === 'done' ? 'done' : 'idle'} size={12} />
+                    <span className="mono t11 f2">{entry.id}</span>
+                    <span className="sp ell">{entry.title}</span>
+                    {(entry.splitInto ?? []).length > 0 && <span className="tag">拆分 {(entry.splitInto ?? []).length}</span>}
+                    {entry.note !== undefined && <span className="t11 f3 ell" style={{ maxWidth: 220 }}>{entry.note}</span>}
+                    <span className="t12 f2">{entry.state === 'done' ? '已完成' : '已放弃'}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+
+          {!backlog.loading && backlog.data.items.length === 0 && direct.length === 0 && (
+            <div className="v6p-empty">还没有待办。记一条想法，或在对话里让主管记下来。</div>
+          )}
+
+          {backlog.data.nextCursor !== null && (
+            <span className="t12 f3">待办超过 200 条，当前只显示最近更新的 200 条。</span>
+          )}
+          {totalResidual > 0 && (
+            <button type="button" className="row card v6p-workspace-link" onClick={() => onNavigate(`/v6/workspace?project=${encodeURIComponent(projectId)}`)}>
+              <StateGlyph kind="decide" size={13} />
+              <span className="sp">Git 工作区有 {totalResidual} 个残留{totalWorktrees > 0 ? ` · ${String(totalWorktrees)} 个 Worktree` : ''}</span>
+              <span className="t12 f2">去处理 ›</span>
+            </button>
+          )}
+        </>
+      )}
+
+      {tab === 'tasks' && (
+        <>
+          {(tasksState.error !== null || taskDetail.error !== null) && (
+            <div className="v6p-banner bad" role="alert">
+              <StateGlyph kind="block" size={13} />
+              <span className="sp">{[tasksState.error, taskDetail.error].filter((entry): entry is string => entry !== null).join('；')}</span>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  void tasksState.reload();
+                  void taskDetail.reload();
+                }}
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          <div className="row v6p-task-toolbar">
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {([
+                ['all', '全部', ''],
+                ['implement', '实施', ''],
+                ['design', '设计', ''],
+                ['document', '文档', ''],
+                ['read', '只读', ''],
+                ['cancelled', '已取消', ''],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`chip v6p-filter${filter === key ? ' on' : ''}`}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="sp" />
+            <label className="fld v6p-search">
+              <Icon name="search" size={13} />
+              <input
+                value={query}
+                placeholder="标题、编号、待办"
+                aria-label="搜索 Task"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="row sp v6p-task-body">
+            <div className="col sp v6p-task-main">
+              <div className="card v6p-table-wrap">
+                <table className="v6p-table">
+                  <thead>
+                    <tr>
+                      <th className="th" />
+                      <th className="th">编号</th>
+                      <th className="th">目标</th>
+                      <th className="th">类型</th>
+                      <th className="th">阶段</th>
+                      <th className="th">工作区</th>
+                      <th className="th">耗时</th>
+                      <th className="th">时间 / 状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openRows.map((task) => {
+                      const view = statusView(task.status);
+                      const pendingQuestion = pending.byTask.get(task.taskId);
+                      const selectedRow = taskIdSelected === task.taskId;
+                      const duration =
+                        taskWindowDuration(task, now) ??
+                        (selectedRow && taskDetail.detail !== null && taskDetail.detail.task.taskId === task.taskId
+                          ? detailDuration(taskDetail.detail, now)
+                          : null);
+                      return (
+                        <tr
+                          key={task.taskId}
+                          className={`v6p-task-row${selectedRow ? ' on' : ''}`}
+                          tabIndex={0}
+                          aria-current={selectedRow ? 'true' : undefined}
+                          onClick={() => selectTask(task.taskId)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              selectTask(task.taskId);
+                            }
+                          }}
+                        >
+                          <td className="td"><StateGlyph kind={view.glyph} size={13} /></td>
+                          <td className="td mono" style={{ whiteSpace: 'nowrap' }}>{task.taskId}</td>
+                          <td className="td b5 v6p-task-goal">
+                            <span className="ell" style={{ display: 'block' }}>{task.goal}</span>
+                            {(task.backlogIds ?? []).length > 0 && <span className="mono t11 f3">{task.backlogIds?.join(' · ')}</span>}
+                          </td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type)}</td>
+                          <td className="td"><Chain steps={chainFor(task.workKind, task.type, task.phase, task.requiresTest, pendingQuestion !== undefined, false)} pending={pendingQuestion !== undefined} /></td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task)}</td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }} title={duration === null ? '耗时从成员执行记录读取；选中后显示' : undefined}>
+                            {duration ?? '—'}
+                          </td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>
+                            {taskStatusLabel(task.status)}
+                            {!isOpenTask(task) && task.updatedAt !== undefined && ` · ${dayTimeText(task.updatedAt)}`}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {closedRows.length > 0 && (
+                      <tr>
+                        <td className="td v6p-group-row" colSpan={8}>已结束 · {closedRows.length}</td>
+                      </tr>
+                    )}
+                    {closedRows.map((task) => {
+                      const view = statusView(task.status);
+                      const selectedRow = taskIdSelected === task.taskId;
+                      const duration =
+                        taskWindowDuration(task, now) ??
+                        (selectedRow && taskDetail.detail !== null && taskDetail.detail.task.taskId === task.taskId
+                          ? detailDuration(taskDetail.detail, now)
+                          : null);
+                      return (
+                        <tr
+                          key={task.taskId}
+                          className={`v6p-task-row${selectedRow ? ' on' : ''}`}
+                          tabIndex={0}
+                          onClick={() => selectTask(task.taskId)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              selectTask(task.taskId);
+                            }
+                          }}
+                        >
+                          <td className="td"><StateGlyph kind={view.glyph} size={13} /></td>
+                          <td className="td mono" style={{ whiteSpace: 'nowrap' }}>{task.taskId}</td>
+                          <td className="td b5 v6p-task-goal">
+                            <span className="ell" style={{ display: 'block' }}>{task.goal}</span>
+                            {(task.backlogIds ?? []).length > 0 && <span className="mono t11 f3">{task.backlogIds?.join(' · ')}</span>}
+                          </td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type)}</td>
+                          <td className="td"><Chain steps={chainFor(task.workKind, task.type, task.phase, task.requiresTest, false, task.status === 'completed')} pending={false} /></td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task)}</td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{duration ?? '—'}</td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{taskStatusLabel(task.status)} · {dayTimeText(task.updatedAt)}</td>
+                        </tr>
+                      );
+                    })}
+                    {filteredTasks.length === 0 && (
+                      <tr>
+                        <td className="td t13 f3" colSpan={8}>{tasksState.loading ? '正在读取 Task…' : '没有匹配的 Task。'}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {tasksState.hasMore && (
+                  <button type="button" className="btn sm" onClick={() => void tasksState.loadMore()}>加载更早 Task</button>
+                )}
+                <span className="t12 f3">耗时按 Task 创建到结束；进行中按当前时间。成员耗时在详情里。</span>
+              </div>
+            </div>
+
+            {taskIdSelected !== null && (
+              <aside className="card col v6p-task-detail" data-testid="v6-task-detail">
+                {taskDetail.loading && taskDetail.detail === null && <span className="t13 f3">正在读取 Task…</span>}
+                {!taskDetail.loading && taskDetail.detail === null && taskDetail.error === null && (
+                  <span className="t13 f3">没有读取到 Task {taskIdSelected}。</span>
+                )}
+                {taskDetail.detail !== null && (() => {
+                  const detail = taskDetail.detail;
+                  const task = detail.task;
+                  const view = statusView(task.status);
+                  const plan = detail.plan;
+                  const acceptance = acceptanceProgress(plan?.markdown ?? null);
+                  const review = [...detail.results].reverse().find((result) => result.kind === 'review');
+                  const test = [...detail.results].reverse().find((result) => result.kind === 'test');
+                  const settlement = [...detail.results].reverse().find((result) => result.kind === 'settlement');
+                  const memberDuration = detailDuration(detail, now);
+                  const reviewTone: GlyphKind =
+                    review === undefined ? 'plan' : review.verdict === 'passed' ? 'done' : review.verdict === 'failed' || review.verdict === 'blocked' ? 'block' : 'wait';
+                  const reviewText =
+                    review === undefined ? '未开始' : review.verdict === 'passed' ? '通过' : review.verdict === 'blocked' ? '阻塞' : review.verdict === 'failed' ? '未通过' : '待核实';
+                  const testTone: GlyphKind =
+                    task.requiresTest === false || test === undefined ? 'plan' : test.verdict === 'passed' ? 'done' : test.verdict === 'failed' || test.verdict === 'blocked' ? 'block' : 'wait';
+                  const testText =
+                    task.requiresTest === false ? '不适用' : test === undefined ? '未开始' : test.verdict === 'passed' ? '通过' : test.verdict === 'blocked' ? '阻塞' : test.verdict === 'failed' ? '未通过' : '待核实';
+                  return (
+                    <>
+                      <div className="row">
+                        <span className="mono b6">{task.taskId}</span>
+                        <span className={`st ${view.cls}`}><StateGlyph kind={view.glyph} size={12} />{taskStatusLabel(task.status)}</span>
+                        <span className="sp" />
+                        <span className="t12 f2">{dayTimeText(task.updatedAt)}</span>
+                      </div>
+                      <span className="b6" style={{ fontSize: 15 }}>{task.goal}</span>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <span className="chip">{kindLabel(task.workKind, task.type)}</span>
+                        {task.verificationProfile !== null && task.verificationProfile !== undefined && (
+                          <span className="chip">验证档 <span className="mono t11">{task.verificationProfile}</span></span>
+                        )}
+                        {(task.backlogIds ?? []).length === 0 && <span className="chip">无关联待办</span>}
+                        {(task.backlogIds ?? []).map((id) => <span key={id} className="chip mono">{id}</span>)}
+                        {memberDuration !== null && <span className="chip mono">耗时 {memberDuration}</span>}
+                      </div>
+
+                      <div className="row t13" style={{ gap: 6 }}>
+                        <StateGlyph kind={plan === null ? 'plan' : plan.current ? 'done' : 'block'} size={13} />
+                        <span className="sp">
+                          {plan === null ? '没有 Plan 文件' : plan.current ? 'Plan 当前' : 'Plan 已变化'}
+                          {acceptance !== null ? ` · 验收清单 ${String(acceptance.done)} / ${String(acceptance.total)} 已勾选` : ''}
+                        </span>
+                      </div>
+                      {detail.scopeCheck !== null && (
+                        <div className="row t13" style={{ gap: 6 }}>
+                          <StateGlyph kind={detail.scopeCheck.outOfScope.length === 0 ? 'done' : 'block'} size={13} />
+                          <span className="sp">
+                            范围检查：声明 {detail.scopeCheck.declared === null ? 0 : detail.scopeCheck.declared.length} 个路径，越界 {detail.scopeCheck.outOfScope.length}
+                          </span>
+                        </div>
+                      )}
+                      <div className="row t13" style={{ gap: 6 }}>
+                        <StateGlyph kind={reviewTone} size={13} />
+                        <span className="sp">审核 {reviewText}</span>
+                      </div>
+                      <div className="row t13" style={{ gap: 6 }}>
+                        <StateGlyph
+                          kind={testTone}
+                          size={13}
+                        />
+                        <span className="sp">测试 {testText}</span>
+                      </div>
+                      <div className="row t13" style={{ gap: 6 }}>
+                        <StateGlyph kind={task.workspaceState === 'merged' ? 'done' : task.workspaceState === 'removed' || task.workspaceState === 'branch_kept' ? 'idle' : 'plan'} size={13} />
+                        <span className="sp">合入 · {workspaceLabel(task)}</span>
+                      </div>
+                      {task.blockReason !== null && (
+                        <div className="v6p-banner dec">
+                          <StateGlyph kind="block" size={13} />
+                          <span className="sp">{task.blockReason}</span>
+                        </div>
+                      )}
+
+                      <div className="hr" />
+                      <div className="row">
+                        <span className="cap">报告</span>
+                        <span className="sp" />
+                        <span className="t12 f3">{detail.results.length} 份</span>
+                      </div>
+                      {reportError !== null && (
+                        <div className="v6p-banner bad">
+                          <StateGlyph kind="block" size={12} />
+                          <span className="sp">{reportError}</span>
+                        </div>
+                      )}
+                      {detail.results.length === 0 && <span className="t13 f3">还没有报告。</span>}
+                      {detail.results.map((result) => (
+                        <button
+                          key={result.resultId}
+                          type="button"
+                          className="row v6p-report-row"
+                          disabled={reportBusy !== null}
+                          onClick={() => void loadReport(result.resultId)}
+                        >
+                          <StateGlyph kind={result.verdict === 'passed' ? 'done' : result.verdict === 'failed' || result.verdict === 'blocked' ? 'block' : 'idle'} size={12} />
+                          <Icon name="file" size={12} />
+                          <span className="sp ell t13">{RESULT_KIND[result.kind] ?? result.kind}{result.summary === null ? '' : ` · ${result.summary}`}</span>
+                          {reportBusy === result.resultId && <span className="t12 f3">读取中…</span>}
+                        </button>
+                      ))}
+                      {report !== null && (
+                        <div className="card col v6p-report" style={{ gap: 6 }}>
+                          <div className="row">
+                            <span className="mono t11 f2 ell">{report.relativePath ?? report.path}</span>
+                            <span className="sp" />
+                            <button type="button" className="btn gh ic sm" aria-label="关闭报告" onClick={() => setReport(null)}>
+                              <Icon name="close" size={12} />
+                            </button>
+                          </div>
+                          {report.truncated && <span className="t12 c-dec">报告被截断，完整内容请到文件里查看。</span>}
+                          <div className="v6p-report-body"><Markdown text={report.text} /></div>
+                          {report.relativePath !== null && (
+                            <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>在文件里看报告</button>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="hr" />
+                      <span className="cap">结算回写</span>
+                      {settlement === undefined ? (
+                        <span className="t13 f3">暂无结算报告。</span>
+                      ) : (
+                        <span className="t13 f2">{settlement.summary ?? '结算报告已生成，正文在报告里。'}</span>
+                      )}
+                      {task.summary !== null && <span className="t13 f2">结果：{task.summary}</span>}
+                      {task.nextStep !== null && <span className="t13 f2">下一步：{task.nextStep}</span>}
+                      {task.completionResultId !== null && <span className="mono t11 f3">完成结果 {task.completionResultId}</span>}
+
+                      <span className="sp" />
+                      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        <button type="button" className="btn sm" onClick={() => openSession(task.chiefSessionId)}>打开会话</button>
+                        {report !== null && report.relativePath !== null && (
+                          <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>在文件里看报告</button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+              </aside>
+            )}
+          </div>
+        </>
+      )}
+
+      {tab === 'modules' && (
+        <>
+          {(projectFile.error !== null) && (
+            <div className="v6p-banner bad" role="alert">
+              <StateGlyph kind="block" size={13} />
+              <span className="sp">{projectFile.error}</span>
+              <button type="button" className="btn sm" onClick={() => void projectFile.reload()}>重试</button>
+            </div>
+          )}
+          <div className="row">
+            <span className="b6">模块</span>
+            <span className="sp" />
+            <button type="button" className="v6p-file-link mono t12" onClick={() => openFile('.dev/PROJECT.md')}>.dev/PROJECT.md</button>
+          </div>
+          {projectFile.loading && <div className="v6p-empty">正在读取 .dev/PROJECT.md…</div>}
+          {!projectFile.loading && modules === null && (
+            <div className="v6p-empty">
+              {projectFile.error !== null ? '模块表读取失败。' : '「模块」章节还没有 Markdown 表格。'}
+            </div>
+          )}
+          {!projectFile.loading && modules !== null && (
+            <div className="card v6p-table-wrap">
+              <table className="v6p-table v6p-modules-table">
+                <thead>
+                  <tr>
+                    {modules.headers.map((cell, index) => <th key={`h-${String(index)}`} className="th">{cell}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {modules.rows.map((row, index) => (
+                    <tr key={`r-${String(index)}`}>
+                      {row.cells.map((cell, cellIndex) => {
+                        const path = cellPath(cell);
+                        return (
+                          <td key={`c-${String(cellIndex)}`} className="td">
+                            {path === undefined ? cell : (
+                              <button type="button" className="v6p-file-link mono t12" onClick={() => openFile(path)}>
+                                {cell.replace(/^`|`$/g, '')}
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'board' && item !== undefined && (
+        <BacklogDrawer
+          item={item}
+          workspaceLabelOf={workspaceLabelOf}
+          onClose={() => selectItem(null)}
+          onSave={backlog.update}
+          onCloseItem={backlog.close}
+          onReopen={backlog.reopen}
+          onHandOff={handOff}
+          onOpenRef={openFile}
+          onOpenTask={(sessionId) => openSession(sessionId)}
+          onOpenItem={(id) => selectItem(id)}
+        />
+      )}
+    </main>
+  );
 }

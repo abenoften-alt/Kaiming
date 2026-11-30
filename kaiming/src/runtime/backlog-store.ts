@@ -7,7 +7,7 @@
  * rewrite keeps every line outside the touched entry byte-for-byte.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseRef, resolveRef } from './refs.ts';
 
@@ -585,13 +585,49 @@ export function parseBacklog(
   return { items, issues, warnings };
 }
 
+const backlogCache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly result: BacklogReadResult }>();
+
+/**
+ * Read and parse the project backlog. The project page polls this read while it is visible, and a
+ * large backlog is expensive to parse; cache the parsed result until the file's own (mtime, size)
+ * stamp moves. Writes are atomic renames, so a changed file always produces a new stamp.
+ */
 export function readBacklog(cwd: string): BacklogReadResult {
+  const key = resolve(cwd);
+  let stamp: { mtimeMs: number; size: number } | null = null;
+  try {
+    const stat = statSync(backlogPath(cwd));
+    stamp = { mtimeMs: stat.mtimeMs, size: stat.size };
+  } catch {
+    stamp = null;
+  }
+  const cached = backlogCache.get(key);
+  if (cached !== undefined && stamp !== null && cached.mtimeMs === stamp.mtimeMs && cached.size === stamp.size) {
+    return freshSpecWarnings(cwd, cached.result);
+  }
   const parsed = parseBacklog(readText(cwd), cwd);
-  return {
+  const result: BacklogReadResult = {
     items: parsed.items.map(toPublicItem),
     issues: [...parsed.issues].sort((a, b) => a.line - b.line),
     warnings: [...parsed.warnings].sort((a, b) => a.line - b.line),
   };
+  if (stamp === null) backlogCache.delete(key);
+  else backlogCache.set(key, { ...stamp, result });
+  return result;
+}
+
+/** A spec file can appear or disappear without touching the backlog file; refresh that warning. */
+function freshSpecWarnings(cwd: string, result: BacklogReadResult): BacklogReadResult {
+  const warnings = result.warnings.filter((warning) => !warning.reason.startsWith('规格引用不存在：'));
+  for (const item of result.items) {
+    for (const ref of item.specRefs) {
+      if (!resolveRef(cwd, ref).exists) {
+        warnings.push({ line: item.line, excerpt: item.title, reason: `规格引用不存在：${ref}`, id: item.id });
+      }
+    }
+  }
+  warnings.sort((left, right) => left.line - right.line);
+  return { ...result, warnings };
 }
 
 function toPublicItem(item: ParsedItem): BacklogItem {

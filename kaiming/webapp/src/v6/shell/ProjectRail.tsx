@@ -1,267 +1,236 @@
-import type { JSX } from 'react';
-import { useCallback, useState } from 'react';
-import { Api, methods, RpcError } from '../api';
-import { Icon, StateChip, StateGlyph, phaseName } from '../ui';
-import type { ProjectRow, SessionRow } from '../types';
-import type { MenuKind } from '../App';
+import { useState, type JSX } from 'react';
+import type { RpcClient } from '../data/rpc';
+import type { SessionRow, WorkspaceApi } from '../data/useWorkspace';
+import { toast } from '../data/toast';
+import { StateGlyph, Icon } from '../design/Icon';
+import { sessionStatusLine } from '../chat/labels';
 
-export function ProjectRail({
-  api,
-  project,
-  sessions,
-  currentSessionId,
-  menu,
-  onMenu,
-  onSession,
-  onSessionRemoved,
-  onSessionCreated,
-  onChanged,
-  onNewSession,
-}: {
-  api: Api;
-  project: ProjectRow;
-  sessions: SessionRow[];
-  currentSessionId: string | null;
-  menu: MenuKind;
-  onMenu: (kind: MenuKind) => void;
-  onSession: (sessionId: string) => void;
-  onSessionRemoved: (sessionId: string) => void;
-  onSessionCreated: (sessionId: string) => void;
-  onChanged: () => void;
-  onNewSession: () => void;
-}): JSX.Element {
-  const active = sessions.filter((row) => row.archivedAt === null);
-  const running = active.filter((row) => row.activity === 'processing' || row.activity === 'queued' || row.activity === 'stopping' || row.task !== null);
-  const others = active.filter((row) => !running.includes(row));
-  const archived = sessions.filter((row) => row.archivedAt !== null);
-  const pending = project.pendingDecisions ?? 0;
-  const residual = project.residualCount ?? 0;
-  const [cleanup, setCleanup] = useState<SessionRow | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+export interface ProjectRailProps {
+  readonly rpc: RpcClient;
+  readonly workspace: WorkspaceApi;
+  readonly active: 'chat' | 'inbox' | 'project' | 'files' | 'workspace' | 'settings' | 'welcome';
+  readonly onNavigate: (path: string) => void;
+  readonly onOpenProjectSwitcher: () => void;
+}
 
-  const fail = useCallback((error: unknown): void => {
-    setActionError(error instanceof RpcError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error));
-  }, []);
+const OPEN_TASK = new Set(['active', 'waiting', 'pausing', 'paused', 'cancelling']);
 
-  const rename = useCallback(async (row: SessionRow): Promise<void> => {
-    const next = window.prompt('会话名称', row.title ?? '');
-    if (next === null || next.trim() === '') return;
+export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectSwitcher }: ProjectRailProps): JSX.Element {
+  const [renaming, setRenaming] = useState<{ sessionId: string; revision: number; draft: string } | null>(null);
+  const [armed, setArmed] = useState<string | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const currentProject = workspace.projects.find((project) => project.projectId === workspace.projectId) ?? null;
+  const pending = currentProject?.pendingDecisions ?? 0;
+  const live = workspace.sessions.filter((row) => row.archivedAt === null && isRunning(row));
+  const others = workspace.sessions.filter((row) => row.archivedAt === null && !isRunning(row));
+  const archived = workspace.sessions.filter((row) => row.archivedAt !== null);
+
+  const run = async (action: () => Promise<void>): Promise<void> => {
     try {
-      await methods.sessionRename(api, { projectId: project.projectId, sessionId: row.sessionId, expectedRevision: row.revision, title: next.trim() });
-      setActionError(null);
-      onChanged();
+      await action();
     } catch (error) {
-      fail(error);
+      toast(error instanceof Error ? error.message : String(error), 'error');
     }
-  }, [api, fail, onChanged, project.projectId]);
+  };
 
-  const fork = useCallback(async (row: SessionRow): Promise<void> => {
-    try {
-      const created = await methods.sessionFork(api, { projectId: project.projectId, sessionId: row.sessionId });
-      setActionError(null);
-      onChanged();
-      onSessionCreated(created.sessionId);
-    } catch (error) {
-      fail(error);
-    }
-  }, [api, fail, onChanged, onSessionCreated, project.projectId]);
+  const commitRename = async (): Promise<void> => {
+    const target = renaming;
+    if (target === null) return;
+    setRenaming(null);
+    await run(async () => {
+      const result = await rpc.call<{ sessionId: string; title: string | null; revision: number }>('session.rename', {
+        projectId: workspace.projectId,
+        sessionId: target.sessionId,
+        expectedRevision: target.revision,
+        title: target.draft,
+      });
+      workspace.applySessionRename(result.sessionId, result.title, result.revision);
+    });
+  };
 
-  const archive = useCallback(async (row: SessionRow): Promise<void> => {
-    const archivedNext = row.archivedAt === null;
-    try {
-      await methods.sessionArchive(api, { projectId: project.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: archivedNext });
-      setActionError(null);
-      if (archivedNext && row.sessionId === currentSessionId) onSessionRemoved(row.sessionId);
-      onChanged();
-    } catch (error) {
-      fail(error);
-    }
-  }, [api, currentSessionId, fail, onChanged, onSessionRemoved, project.projectId]);
-
-  const removeSession = useCallback(async (row: SessionRow): Promise<void> => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      await methods.sessionCleanup(api, { projectId: project.projectId, sessionId: row.sessionId, expectedRevision: row.revision });
-      setCleanup(null);
-      if (row.sessionId === currentSessionId) onSessionRemoved(row.sessionId);
-      onChanged();
-    } catch (error) {
-      fail(error);
-    } finally {
-      setBusy(false);
-    }
-  }, [api, currentSessionId, fail, onChanged, onSessionRemoved, project.projectId]);
+  if (workspace.project === null) {
+    return (
+      <nav className="rail" data-testid="v6-rail">
+        <div className="col" style={{ padding: '6px 10px 14px', gap: 2 }}>
+          <span className="b6">开明</span>
+          <span className="t12 f3">尚未打开项目</span>
+        </div>
+        <button type="button" className="ri" onClick={onOpenProjectSwitcher}>
+          <Icon name="plus" size={16} />
+          <span className="sp">添加项目</span>
+        </button>
+      </nav>
+    );
+  }
 
   return (
-    <nav className="rail" aria-label="项目导航" data-testid="v6-rail">
-      <div className="col rail-brand" style={{ padding: '2px 10px 14px', gap: 3 }}>
-        <div className="b6 ell" style={{ fontSize: 15, lineHeight: 1.4 }}>{projectNameOf(project)}</div>
-        <div className="mono t11 f2 ell">{project.realPath.replace(/^\/Users\/[^/]+/, '~')}</div>
+    <nav className="rail" data-testid="v6-rail">
+      <div className="col" style={{ padding: '2px 10px 10px', gap: 1 }}>
+        <span className="b6">{baseName(workspace.project.realPath)}</span>
+        <span className="t12 f3 ell" title={workspace.project.realPath}>{workspace.project.realPath}</span>
+        {workspace.project.problem !== undefined && <span className="t11 c-bad">{workspace.project.problem}</span>}
       </div>
-      <RailMenu count={pending} icon="decide" kind="inbox" label="等你决定" on={menu === 'inbox'} onMenu={onMenu} />
-      <RailMenu icon="chat" kind="chat" label="对话" on={menu === 'chat'} onMenu={onMenu} />
-      <RailMenu icon="board" kind="project" label="项目" on={menu === 'project'} onMenu={onMenu} />
-      <RailMenu icon="folder" kind="files" label="文件" on={menu === 'files'} onMenu={onMenu} />
-      <div className="hr" style={{ margin: '12px 8px 10px' }} />
-      <div className="rail-scroll sp">
-        {actionError !== null && <div className="error-note" style={{ padding: '2px 10px 8px' }}>{actionError}</div>}
-        <Group
-          title="运行中"
-          count={running.length}
-          action={<button type="button" className="btn gh ic sm" onClick={onNewSession} aria-label="新建会话"><Icon name="plus" /></button>}
-        >
-          {running.map((row) => (
-            <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} onRename={rename} onFork={fork} onArchive={archive} onCleanup={setCleanup} />
-          ))}
-          {running.length === 0 && <div className="t12 f3" style={{ padding: '2px 10px 8px' }}>没有运行中的会话</div>}
-        </Group>
-        <Group title="其他会话" count={others.length}>
-          {others.map((row) => (
-            <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} onRename={rename} onFork={fork} onArchive={archive} onCleanup={setCleanup} />
-          ))}
-        </Group>
-        {archived.length > 0 && (
-          <Group title="已归档" count={archived.length}>
-            {archived.map((row) => (
-              <SessionLine key={row.sessionId} row={row} on={row.sessionId === currentSessionId} onSession={onSession} muted onArchive={archive} onCleanup={setCleanup} />
-            ))}
-          </Group>
-        )}
+      <a className="ri" href={`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'inbox' ? 'page' : undefined}>
+        <Icon name="inbox" size={16} />
+        <span className="sp">等你决定</span>
+        {pending > 0 && <span className="st dec">{pending}</span>}
+      </a>
+      <a className={`ri${active === 'chat' ? ' on' : ''}`} href={`/v6?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6?project=${encodeURIComponent(workspace.projectId)}`); }}>
+        <Icon name="chat" size={16} />
+        <span className="sp">对话</span>
+      </a>
+      <a className="ri" href={`/v6/project?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/project?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'project' ? 'page' : undefined}>
+        <Icon name="project" size={16} />
+        <span className="sp">项目</span>
+      </a>
+      <a className="ri" href={`/v6/files?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/files?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'files' ? 'page' : undefined}>
+        <Icon name="files" size={16} />
+        <span className="sp">文件</span>
+      </a>
+
+      <div className="row" style={{ padding: '12px 10px 4px' }}>
+        <span className="cap sp">运行中 · {live.length}</span>
+        <button type="button" className="btn gh ic sm" aria-label="新建会话" title="新建会话" onClick={() => void run(async () => { const id = await workspace.createSession(); if (id !== null) workspace.selectSession(id); })} data-testid="v6-new-session">
+          <Icon name="plus" size={14} />
+        </button>
       </div>
-      <button
-        type="button"
-        className="card row"
-        data-testid="v6-workspace-summary"
-        onClick={() => onMenu('workspace')}
-      >
-        <Icon name="branch" />
-        <span className="col sp" style={{ gap: 2, alignItems: 'flex-start' }}>
-          <span className="t13 b5">Git 工作区</span>
-          <span className="mono t11 f2">{worktreeSummary(project)}</span>
-        </span>
-        {residual > 0 && <StateChip kind="decide" label={`残留 ${residual}`} small />}
-        <Icon name="right" className="f3" />
-      </button>
-      {cleanup !== null && (
-        <div className="overlay" role="dialog" aria-modal="true" aria-label="清理会话" onClick={() => { if (!busy) setCleanup(null); }}>
-          <div className="modal" style={{ width: 520 }} onClick={(event) => event.stopPropagation()}>
-            <div className="row" style={{ padding: '16px 22px', borderBottom: '1px solid var(--ln)' }}>
-              <div className="b6 t16 sp">清理会话 {cleanup.sessionId}？</div>
-              <button type="button" className="btn gh ic sm" disabled={busy} onClick={() => setCleanup(null)} aria-label="关闭"><Icon name="close" /></button>
-            </div>
-            <div className="col" style={{ padding: '18px 22px', gap: 12 }}>
-              <div className="t13">“{cleanup.title ?? '未命名会话'}”会被删除。这个操作不可恢复。</div>
-              <div className="t12 f2">只清理空闲且没有未结束 Task 的会话；如果服务端发现仍被引用，会返回原因。</div>
-              {actionError !== null && <div className="error-note">{actionError}</div>}
-              <div className="row">
-                <span className="sp" />
-                <button type="button" className="btn" disabled={busy} onClick={() => setCleanup(null)}>取消</button>
-                <button type="button" className="btn danger" disabled={busy} onClick={() => void removeSession(cleanup)}>{busy ? '清理中…' : '确认清理'}</button>
-              </div>
-            </div>
-          </div>
+      {live.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc))}
+      {live.length === 0 && <div className="t12 f3" style={{ padding: '4px 10px 8px' }}>没有运行中的会话</div>}
+
+      {others.length > 0 && <div className="row" style={{ padding: '12px 10px 4px' }}><span className="cap sp">其他会话 · {others.length}</span></div>}
+      {others.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc))}
+
+      {archived.length > 0 && (
+        <button type="button" className="ri f3" style={{ marginTop: 4 }} onClick={() => setArchivedOpen((open) => !open)}>
+          <span className="sp">已归档 · {archived.length}</span>
+          <Icon name={archivedOpen ? 'chevronDown' : 'chevron'} size={12} />
+        </button>
+      )}
+      {archivedOpen && archived.map((row) => (
+        <div key={row.sessionId} className="ss-wrap">
+          <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => workspace.selectSession(row.sessionId)}>
+            <StateGlyph kind="idle" />
+            <span className="col sp">
+              <span className="t13 ell">{row.title ?? '未命名会话'}</span>
+              <span className="row t12 f3"><span className="ell">已归档</span><span className="sp" /></span>
+            </span>
+          </button>
+          <span className="ss-actions">
+            <button type="button" className="sx" aria-label="恢复" title="恢复" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: false }); await workspace.refreshSessions(); })}><Icon name="restore" size={12} /></button>
+          </span>
+        </div>
+      ))}
+
+      {workspace.hasMoreSessions && <button type="button" className="ri f3" onClick={() => void workspace.loadMoreSessions()}>加载更多</button>}
+      <div className="sp" />
+      {currentProject !== null && (
+        <div className="rail-footer">
+          <a className="row" href={`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`); }}>
+            <span className="mono" style={{ fontSize: 13 }}>⎇</span>
+            <span className="col sp" style={{ gap: 0 }}>
+              <span className="t13 b5">Git 工作区</span>
+              <span className="t12 f2 ell">main + {currentProject.worktreeCount ?? 0} 个 Worktree</span>
+            </span>
+            {(currentProject.residualCount ?? 0) > 0 && <span className="st dec">残留 {currentProject.residualCount ?? 0}</span>}
+            <Icon name="chevron" size={12} />
+          </a>
         </div>
       )}
     </nav>
   );
 }
 
-function Group({ title, count, action, children }: { title: string; count: number; action?: React.ReactNode; children: React.ReactNode }): JSX.Element {
-  return (
-    <section style={{ marginBottom: 12 }}>
-      <div className="row cap" style={{ padding: '0 10px 6px' }}>
-        {title} · {count}
-        <div className="sp" />
-        {action}
+function isRunning(row: SessionRow): boolean {
+  return row.activity === 'processing' || row.activity === 'stopping' || row.activity === 'queued' || (row.task != null && OPEN_TASK.has(row.task.status));
+}
+
+function glyphFor(row: SessionRow): 'run' | 'decide' | 'paused' | 'wait' | 'idle' | 'done' {
+  if (row.task?.status === 'waiting') return 'decide';
+  if (row.activity === 'processing' || (row.task != null && row.task.status === 'active')) return 'run';
+  if (row.activity === 'stopping' || row.task?.status === 'paused' || row.task?.status === 'pausing') return 'paused';
+  if (row.activity === 'queued') return 'wait';
+  if (row.task?.status === 'completed') return 'done';
+  return 'idle';
+}
+
+function renderRow(
+  row: SessionRow,
+  workspace: WorkspaceApi,
+  renaming: { sessionId: string; revision: number; draft: string } | null,
+  setRenaming: (value: { sessionId: string; revision: number; draft: string } | null) => void,
+  armed: string | null,
+  setArmed: (value: string | null) => void,
+  commitRename: () => Promise<void>,
+  run: (action: () => Promise<void>) => Promise<void>,
+  rpc: RpcClient,
+): JSX.Element {
+  const task = row.task ?? null;
+  const status = sessionStatusLine(task, row.channel);
+  const branch = task?.branchName !== null && task?.branchName !== undefined ? `⎇ ${task.branchName}` : task !== null ? 'main' : '';
+  if (renaming !== null && renaming.sessionId === row.sessionId) {
+    return (
+      <div key={row.sessionId} className="ss-wrap">
+        <input
+          className="inp srn"
+          autoFocus
+          value={renaming.draft}
+          maxLength={60}
+          aria-label="会话名称"
+          onChange={(event) => setRenaming({ ...renaming, draft: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter') { event.preventDefault(); void commitRename(); }
+            if (event.key === 'Escape') { event.preventDefault(); setRenaming(null); }
+          }}
+          onBlur={() => setRenaming(null)}
+        />
       </div>
-      {children}
-    </section>
-  );
-}
-
-function RailMenu({ icon, kind, label, on, onMenu, count }: { icon: 'decide' | 'chat' | 'board' | 'folder'; kind: MenuKind; label: string; on: boolean; onMenu: (kind: MenuKind) => void; count?: number }): JSX.Element {
+    );
+  }
   return (
-    <button type="button" className={`ri${on ? ' on' : ''}`} onClick={() => onMenu(kind)}>
-      {icon === 'decide' ? <StateGlyph kind="decide" size={13} /> : <Icon name={icon} className={on ? '' : 'f2'} />}
-      {label}
-      {count !== undefined && count > 0 && <StateChip kind="decide" label={String(count)} small />}
-    </button>
-  );
-}
-
-function SessionLine({
-  row,
-  on,
-  onSession,
-  onRename,
-  onFork,
-  onArchive,
-  onCleanup,
-  muted = false,
-}: {
-  row: SessionRow;
-  on: boolean;
-  onSession: (sessionId: string) => void;
-  onRename?: (row: SessionRow) => Promise<void>;
-  onFork?: (row: SessionRow) => Promise<void>;
-  onArchive?: (row: SessionRow) => Promise<void>;
-  onCleanup?: (row: SessionRow) => void;
-  muted?: boolean;
-}): JSX.Element {
-  const kind = row.activity === 'processing' || row.activity === 'stopping' ? 'run' : row.activity === 'queued' ? 'wait' : row.task !== null ? 'run' : 'idle';
-  const open = (): void => onSession(row.sessionId);
-  return (
-    <div
-      className={`ss${on ? ' on' : ''}`}
-      role="button"
-      tabIndex={0}
-      style={muted ? { opacity: 0.72 } : undefined}
-      onClick={open}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          const target = event.target as HTMLElement | null;
-          if (target !== null && target.closest('button, a') !== null) return;
-          event.preventDefault();
-          open();
-        }
-      }}
-    >
-      <StateGlyph kind={kind} size={13} />
-      <span className="col sp" style={{ gap: 2, alignItems: 'stretch' }}>
-        <span className="t13 ell" style={{ fontWeight: on ? 600 : 500 }}>{row.title ?? '未命名会话'}</span>
-        <span className="row t12 f3" style={{ gap: 6 }}>
-          {row.task !== null && (
-            <>
-              <span className="mono">{row.task.taskId}</span>
-              <span className="ell">{phaseName(row.task.phase)} · {row.task.goal}</span>
-            </>
-          )}
-          {row.task === null && <span className="ell">讨论</span>}
+    <div key={row.sessionId} className="ss-wrap">
+      <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => workspace.selectSession(row.sessionId)} data-testid="session-row">
+        <StateGlyph kind={glyphFor(row)} />
+        <span className="col sp" style={{ gap: 1 }}>
+          <span className={`t13${row.sessionId === workspace.sessionId ? ' b6' : ''} ell`}>{row.title ?? '未命名会话'}</span>
+          <span className="row t12 f3" style={{ gap: 4, minWidth: 0 }}>
+            {task !== null && <span className="mono">{task.taskId}</span>}
+            <span className="ell">{status.replace(`${task?.taskId ?? ''} `, '')}</span>
+            <span className="sp" />
+            {branch !== '' && <span className="mono">{branch}</span>}
+          </span>
         </span>
-      </span>
-      <span className="mono t11 f3 ss-meta" style={{ flex: 'none' }}>{row.task?.branchName === null || row.task === null ? 'main' : `⎇ ${row.task.branchName}`}</span>
-      <span className="ss-actions row">
-        {onRename !== undefined && <button type="button" className="btn gh ic sm" onClick={(event) => { event.stopPropagation(); void onRename(row); }} aria-label="改名"><Icon name="pencil" /></button>}
-        {onFork !== undefined && <button type="button" className="btn gh ic sm" onClick={(event) => { event.stopPropagation(); void onFork(row); }} aria-label="分支"><Icon name="branch" /></button>}
-        {onArchive !== undefined && (
-          <button type="button" className="btn gh ic sm" onClick={(event) => { event.stopPropagation(); void onArchive(row); }} aria-label={row.archivedAt === null ? '归档' : '恢复'}>
-            {row.archivedAt === null ? '⌄' : '↑'}
+      </button>
+      <span className="ss-actions">
+        <button type="button" className="sx" aria-label="改名" title="改名" data-testid="session-rename" onClick={() => setRenaming({ sessionId: row.sessionId, revision: row.revision, draft: row.title ?? '' })}><Icon name="edit" size={12} /></button>
+        <button type="button" className="sx" aria-label="分支" title="分支" data-testid="session-fork" onClick={() => void run(async () => { const forked = await rpc.call<{ sessionId: string }>('session.fork', { projectId: workspace.projectId, sessionId: row.sessionId }); await workspace.refreshSessions(); workspace.selectSession(forked.sessionId); })}><Icon name="branch" size={12} /></button>
+        <button type="button" className="sx" aria-label={row.archivedAt === null ? '归档' : '恢复'} title={row.archivedAt === null ? '归档' : '恢复'} data-testid="session-archive" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: row.archivedAt === null }); await workspace.refreshSessions(); })}><Icon name={row.archivedAt === null ? 'archive' : 'restore'} size={12} /></button>
+        {row.sessionId !== workspace.sessionId && (
+          <button
+            type="button"
+            className="sx"
+            aria-label={armed === row.sessionId ? '确认清理' : '清理'}
+            title={armed === row.sessionId ? '确认清理' : '清理'}
+            data-testid="session-cleanup"
+            onClick={() => {
+              if (armed !== row.sessionId) { setArmed(row.sessionId); return; }
+              setArmed(null);
+              void run(async () => {
+                await rpc.call('session.cleanup', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision });
+                await workspace.refreshSessions();
+              });
+            }}
+          >
+            <Icon name={armed === row.sessionId ? 'check' : 'trash'} size={12} />
           </button>
         )}
-        {onCleanup !== undefined && <button type="button" className="btn gh ic sm" onClick={(event) => { event.stopPropagation(); onCleanup(row); }} aria-label="清理">✕</button>}
       </span>
     </div>
   );
 }
 
-export function worktreeSummary(project: ProjectRow): string {
-  const residual = (project.residualCount ?? 0) > 0 ? ` · 残留 ${project.residualCount}` : '';
-  return `main + ${project.worktreeCount ?? 0} 个 Worktree${residual}`;
-}
-
-export function projectNameOf(project: ProjectRow): string {
-  const value = project.realPath.split('/').filter(Boolean).pop();
-  return value === undefined ? project.projectId : value;
+function baseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  const index = trimmed.lastIndexOf('/');
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
 }

@@ -149,6 +149,28 @@ describe('parsing', () => {
     expect(read.warnings.some((warning) => warning.reason.startsWith('规格引用不存在'))).toBe(true);
     expect(readFileSync(path, 'utf8')).toBe(fixtureText('normal.md'));
   });
+
+  it('reuses a cached parse until the file stamp moves', () => {
+    const { cwd, path } = projectWith('normal.md');
+    expect(readBacklog(cwd).items.map((item) => item.id)).toEqual(['B-2', 'B-1', 'B-3']);
+    writeFileSync(path, fixtureText('duplicate.md'), 'utf8');
+    expect(readBacklog(cwd).items.map((item) => item.id)).toEqual(['B-5', 'B-5']);
+  });
+
+  it('revalidates spec-reference warnings without touching the backlog file', () => {
+    const { cwd, path } = projectWith();
+    writeFileSync(
+      path,
+      '# 待办\n\n## 未完成\n\n### B-9 规格引用\n- 状态: open\n- 规格: docs/spec.md\n',
+      'utf8',
+    );
+    const before = readBacklog(cwd);
+    expect(before.warnings.some((warning) => warning.reason.includes('规格引用不存在：docs/spec.md'))).toBe(true);
+    mkdirSync(join(cwd, 'docs'), { recursive: true });
+    writeFileSync(join(cwd, 'docs', 'spec.md'), '# spec\n', 'utf8');
+    const after = readBacklog(cwd);
+    expect(after.warnings.some((warning) => warning.reason.includes('规格引用不存在：docs/spec.md'))).toBe(false);
+  });
 });
 
 describe('entry-level writes', () => {

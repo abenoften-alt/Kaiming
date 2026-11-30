@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -38,15 +38,27 @@ describe('v6 isolation', () => {
     ).toEqual([]);
   });
 
-  it('rejects parent imports but allows sibling imports', () => {
-    const inside = join(ROOT, 'App.tsx');
-    expect(forbiddenImportsLike(inside, '../app/App')).toEqual(['../app/App']);
-    expect(forbiddenImportsLike(inside, './api')).toEqual([]);
+  it('flags a real file with a parent import', () => {
+    const file = join(ROOT, '__negctl__.ts');
+    writeFileSync(file, "import { App } from '../app/App';\n", 'utf8');
+    try {
+      expect(forbiddenImports(file)).toEqual(['../app/App']);
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
+});
+
+it('counts a sibling import as inside the tree', () => {
+  expect(forbiddenImportsLike(join(ROOT, 'App.tsx'), './api')).toEqual([]);
 });
 
 function forbiddenImportsLike(file: string, source: string): string[] {
   return source.startsWith('../')
-    ? resolve(dirname(file), source).startsWith(ROOT) ? [] : [source]
-    : isAbsolute(source) ? [source] : [];
+    ? resolve(dirname(file), source).startsWith(ROOT)
+      ? []
+      : [source]
+    : isAbsolute(source)
+      ? [source]
+      : [];
 }

@@ -1,409 +1,617 @@
-import type { JSX } from 'react';
-import { useCallback, useEffect, useState } from 'react';
-import { methods } from '../api';
-import type { Api } from '../api';
-import { writeStored } from '../storage';
-import { Empty, ErrorNote, Loading, StateGlyph } from '../ui';
-import type { InteractionRow, ProjectRow, SessionRow } from '../types';
+import { useCallback, useEffect, useState, type JSX } from 'react';
+import { newRequestId, RpcClient, RpcError } from '../data/rpc';
+import { StateGlyph } from '../design/Icon';
+import '../project/project-pages.css';
 
-/** An interaction whose options carry allow/reject/trust wording is a deletion confirmation. */
-const DELETE_WORDING = /允许|拒绝|信任|allow|approve|permit|reject|deny|trust/i;
+export interface InboxPageProps {
+  readonly rpc: RpcClient;
+  readonly projectId: string;
+  readonly onNavigate: (path: string) => void;
+}
 
-const ROLE_NAMES: Record<string, string> = {
+interface InteractionView {
+  readonly interactionId: string;
+  readonly method: string;
+  readonly title: string;
+  readonly message: string | null;
+  readonly options: string[] | null;
+  readonly placeholder: string | null;
+  readonly inputId: string | null;
+  readonly taskId: string | null;
+  readonly sourceSessionId: string;
+  readonly chiefSessionId?: string;
+  readonly revision: number;
+  readonly createdAt: string;
+}
+
+interface ProjectRowView {
+  readonly projectId: string;
+  readonly realPath: string;
+  readonly revision: number;
+  readonly directoryExists: boolean;
+  readonly taskCount: number;
+  readonly updatedAt: string;
+  readonly pendingDecisions?: number;
+  readonly worktreeCount?: number;
+  readonly residualCount?: number;
+}
+
+interface TaskMeta {
+  readonly goal: string;
+  readonly status: string;
+}
+
+const ROLE_LABEL: Record<string, string> = {
   chief: '主管',
-  design: '设计',
   designer: '设计',
-  develop: '开发',
   developer: '开发',
-  review: '审核',
   reviewer: '审核',
-  test: '测试',
   tester: '测试',
-  settle: '结算',
-  investigation: '调查',
+  settler: '结算',
   investigator: '调查',
 };
 
-export function InboxPage({
-  api,
-  project,
-  onChanged,
-  navigate,
-  refreshKey,
-}: {
-  api: Api;
-  project: ProjectRow;
-  onChanged: () => void;
-  navigate: (path: string) => void;
-  refreshKey: number;
-}): JSX.Element {
-  const projectId = project.projectId;
-  const [interactions, setInteractions] = useState<InteractionRow[]>([]);
-  const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [othersPending, setOthersPending] = useState<{ name: string; count: number }[]>([]);
-  const [loaded, setLoaded] = useState(false);
+const OPTION_LABEL: Record<string, string> = {
+  allow_once: '允许这一次',
+  allow: '允许',
+  reject: '拒绝',
+  trust_session: '本会话完全信任',
+};
+
+function useVisiblePoll(read: () => Promise<void>, everyMs = 5000): void {
+  useEffect(() => {
+    void read();
+    let timer: number | null = null;
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') void read();
+    };
+    const start = (): void => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') void read();
+      }, everyMs);
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timer !== null) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [read, everyMs]);
+}
+
+function useInteractions(rpc: RpcClient, projectId: string) {
+  const [interactions, setInteractions] = useState<readonly InteractionView[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const [interactionRows, sessionRows, projectRows] = await Promise.all([
-        methods.interactionList(api, { projectId }),
-        methods.sessionList(api, projectId, { limit: 200 }),
-        methods.projectList(api, { limit: 100 }).catch(() => null),
-      ]);
-      setInteractions(interactionRows.interactions);
-      setSessions(sessionRows.sessions);
-      setOthersPending(
-        (projectRows?.projects ?? [])
-          .filter((row) => row.projectId !== projectId && (row.pendingDecisions ?? 0) > 0)
-          .map((row) => ({ name: projectNameOf(row), count: row.pendingDecisions ?? 0 })),
-      );
+  const reload = useCallback(async (): Promise<void> => {
+    if (projectId === '') {
+      setInteractions([]);
+      setLoading(false);
       setError(null);
-      setLoaded(true);
-    } catch (loadError) {
-      setError(errorText(loadError));
-      setLoaded(true);
+      return;
     }
-  }, [api, projectId]);
+    try {
+      const read = await rpc.call<{ interactions: readonly InteractionView[] }>('interaction.list', { projectId });
+      setInteractions(read.interactions);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [rpc, projectId]);
+  useVisiblePoll(reload);
+
+  return { interactions, loading, error, reload };
+}
+
+function useProjects(rpc: RpcClient) {
+  const [projects, setProjects] = useState<readonly ProjectRowView[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async (): Promise<void> => {
+    try {
+      const read = await rpc.call<{ projects: readonly ProjectRowView[] }>('project.list', { limit: 200 });
+      setProjects(read.projects);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [rpc]);
+  useVisiblePoll(reload, 10_000);
+  return { projects, error };
+}
+
+/** Task goal + role labels are separate reads; failures stay visibly unknown rather than invented. */
+function useInteractionContext(
+  rpc: RpcClient,
+  projectId: string,
+  interactions: readonly InteractionView[],
+): {
+  readonly taskById: Readonly<Record<string, TaskMeta | null>>;
+  readonly roleById: Readonly<Record<string, string | null>>;
+} {
+  const [taskById, setTaskById] = useState<Record<string, TaskMeta | null>>({});
+  const [roleById, setRoleById] = useState<Record<string, string | null>>({});
+  const signature = interactions
+    .map((interaction) => `${interaction.taskId ?? '-'}:${interaction.sourceSessionId}`)
+    .join('|');
 
   useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+    if (signature === '' || projectId === '') return;
+    let cancelled = false;
+    const taskIds = [...new Set(interactions.flatMap((interaction) => (interaction.taskId === null ? [] : [interaction.taskId])))];
+    const sessionIds = [...new Set(interactions.map((interaction) => interaction.sourceSessionId))];
 
-  const respond = useCallback(
-    async (interaction: InteractionRow, response: string | boolean): Promise<void> => {
-      try {
-        await methods.interactionRespond(api, {
+    void Promise.all(
+      taskIds.map(async (taskId) => {
+        try {
+          const read = await rpc.call<{ task: { goal: string; status: string } }>('task.get', { projectId, taskId });
+          return [taskId, { goal: read.task.goal, status: read.task.status }] as const;
+        } catch {
+          return [taskId, null] as const;
+        }
+      }),
+    ).then((rows) => {
+      if (cancelled) return;
+      setTaskById((previous) => {
+        const next = { ...previous };
+        for (const [taskId, meta] of rows) next[taskId] = meta;
+        return next;
+      });
+    });
+
+    void Promise.all(
+      sessionIds.map(async (sessionId) => {
+        try {
+          const read = await rpc.call<{ session: { roleId: string } }>('session.get', { projectId, sessionId });
+          return [sessionId, ROLE_LABEL[read.session.roleId] ?? read.session.roleId] as const;
+        } catch {
+          return [sessionId, null] as const;
+        }
+      }),
+    ).then((rows) => {
+      if (cancelled) return;
+      setRoleById((previous) => {
+        const next = { ...previous };
+        for (const [sessionId, role] of rows) next[sessionId] = role;
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // The signature changes only when a question's task or source session changes; task/role
+    // maps are merged, never read here, so a resolved read cannot retrigger this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rpc, projectId, signature]);
+
+  return { taskById, roleById };
+}
+
+function rowsFor(interaction: InteractionView): readonly { readonly label: string; readonly value: string | boolean }[] {
+  if (interaction.method === 'confirm') {
+    return [
+      { label: '确认', value: true },
+      { label: '拒绝', value: false },
+    ];
+  }
+  if (interaction.method === 'select') {
+    return (interaction.options ?? []).map((option) => ({ label: OPTION_LABEL[option] ?? option, value: option }));
+  }
+  return [];
+}
+
+function responseFor(method: string, value: string | boolean): unknown {
+  if (method === 'confirm') return { confirmed: value === true };
+  return { value };
+}
+
+function echoOf(response: unknown): string {
+  if (typeof response === 'object' && response !== null) {
+    const record = response as Record<string, unknown>;
+    if (typeof record['value'] === 'string') return record['value'];
+    if (typeof record['confirmed'] === 'boolean') return record['confirmed'] ? '允许' : '拒绝';
+  }
+  return '—';
+}
+
+function answerErrorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof RpcError)) return text;
+  if (error.code === 'INTERACTION_STALE') return `这个提问已失效：${text}`;
+  if (error.code === 'VERSION_CONFLICT') return `这个提问已经被更新：${text}`;
+  if (error.code === 'FORBIDDEN') return `这条提问属于另一个主管会话：${text}`;
+  return text;
+}
+
+function waitedText(createdAt: string, now: number): string {
+  const start = new Date(createdAt).getTime();
+  if (Number.isNaN(start) || start < 0) return '';
+  const minutes = Math.floor(Math.max(0, now - start) / 60_000);
+  if (minutes < 1) return '不到 1 分钟';
+  if (minutes < 60) return `${String(minutes)} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${String(hours)} 小时`;
+  return `${String(Math.floor(hours / 24))} 天`;
+}
+
+function projectNameOf(realPath: string): string {
+  const parts = realPath.split('/').filter((part) => part !== '');
+  return parts[parts.length - 1] ?? realPath;
+}
+
+function inboxHref(projectId: string): string {
+  return `/v6/inbox${projectId === '' ? '' : `?project=${encodeURIComponent(projectId)}`}`;
+}
+
+export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.Element {
+  const { interactions, loading, error, reload } = useInteractions(rpc, projectId);
+  const { projects, error: projectsError } = useProjects(rpc);
+  const { taskById, roleById } = useInteractionContext(rpc, projectId, interactions);
+
+  const [selection, setSelection] = useState<Record<string, number>>({});
+  const [custom, setCustom] = useState<Record<string, true>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<Record<string, true>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [deferred, setDeferred] = useState<Record<string, true>>({});
+  const [answered, setAnswered] = useState<Record<string, true>>({});
+  const [receipt, setReceipt] = useState<{ readonly title: string; readonly echo: string } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (receipt === null) return;
+    const timer = window.setTimeout(() => setReceipt(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+
+  const visible = interactions.filter((interaction) => answered[interaction.interactionId] !== true);
+  const currentProject = projects.find((project) => project.projectId === projectId);
+  const currentName = currentProject === undefined ? '当前项目' : projectNameOf(currentProject.realPath);
+  const others = projects.filter(
+    (project) => project.projectId !== projectId && (project.pendingDecisions ?? 0) > 0,
+  );
+  const otherTotal = others.reduce((sum, project) => sum + (project.pendingDecisions ?? 0), 0);
+
+  const answer = async (interaction: InteractionView, response: unknown): Promise<void> => {
+    if (busy[interaction.interactionId] === true) return;
+    const id = interaction.interactionId;
+    setBusy((previous) => ({ ...previous, [id]: true }));
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    try {
+      await rpc.call(
+        'interaction.respond',
+        {
           projectId,
-          interactionId: interaction.interactionId,
+          interactionId: id,
           expectedRevision: interaction.revision,
-          response: interaction.method === 'confirm' ? { confirmed: response === true } : response,
-          ...(interaction.chiefSessionId ? { chiefSessionId: interaction.chiefSessionId } : {}),
-        });
-        onChanged();
-      } catch (respondError) {
-        setError(errorText(respondError));
-      }
-    },
-    [api, projectId, onChanged],
-  );
+          ...(interaction.chiefSessionId === undefined ? {} : { chiefSessionId: interaction.chiefSessionId }),
+          response,
+        },
+        { requestId: newRequestId('answer') },
+      );
+      setAnswered((previous) => ({ ...previous, [id]: true }));
+      setReceipt({ title: interaction.title, echo: echoOf(response) });
+      reload();
+    } catch (cause) {
+      setErrors((previous) => ({ ...previous, [id]: answerErrorText(cause) }));
+      // A stale revision or a raced answer is corrected by the next read; the card and its draft
+      // stay exactly where they are.
+      reload();
+    } finally {
+      setBusy((previous) => {
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
+    }
+  };
 
-  // The shell remembers the selected session per project; writing the key then entering /v6
-  // opens that session's chat.
-  const openSession = useCallback(
-    (sessionId: string | null): void => {
-      if (sessionId !== null) writeStored(`v6.session.${projectId}`, sessionId);
-      navigate('/v6');
-    },
-    [navigate, projectId],
-  );
+  const submit = (interaction: InteractionView): void => {
+    const id = interaction.interactionId;
+    const rows = rowsFor(interaction);
+    const customMode =
+      custom[id] === true ||
+      interaction.method === 'input' ||
+      (interaction.method !== 'confirm' && rows.length === 0);
+    if (customMode) {
+      const text = (drafts[id] ?? '').trim();
+      if (text === '') return;
+      void answer(interaction, responseFor(interaction.method, text));
+      return;
+    }
+    const index = selection[id] ?? 0;
+    const row = rows[index];
+    if (row === undefined) return;
+    void answer(interaction, responseFor(interaction.method, row.value));
+  };
 
-  const sessionOf = useCallback(
-    (interaction: InteractionRow): SessionRow | null =>
-      interaction.sourceSessionId === null
-        ? null
-        : sessions.find((row) => row.sessionId === interaction.sourceSessionId) ?? null,
-    [sessions],
-  );
-
-  const byOldest = (a: InteractionRow, b: InteractionRow): number => a.createdAt.localeCompare(b.createdAt);
-  const isDeleteConfirm = (row: InteractionRow): boolean => (row.options ?? []).some((option) => DELETE_WORDING.test(option));
-  const questions = interactions.filter((row) => !isDeleteConfirm(row)).sort(byOldest);
-  const confirmations = interactions.filter(isDeleteConfirm).sort(byOldest);
-  const residualCount = project.residualCount ?? 0;
+  const firstOther = others[0];
+  const otherHref = firstOther === undefined ? inboxHref(projectId) : inboxHref(firstOther.projectId);
 
   return (
-    <div className="page">
-      <div className="row">
+    <main className="col sp v6p-page" data-testid="v6-inbox-page">
+      <div className="row v6p-page-head">
         <span className="t20 b6">等你决定</span>
-        <span className="t13 f2">
-          {projectNameOf(project)} · {interactions.length} 件
-        </span>
+        <span className="v6p-inbox-head-meta">{currentName} · {loading ? '读取中…' : `${String(visible.length)} 件`}</span>
         <span className="sp" />
-        {othersPending.length > 0 && (
-          <span className="row t13" style={{ gap: 6, padding: '6px 10px', borderRadius: 6, background: 'var(--decbg)' }}>
+        {otherTotal > 0 && (
+          <button type="button" className="v6p-other" onClick={() => onNavigate(otherHref)}>
             <StateGlyph kind="decide" size={12} />
-            <span>{othersNotice(othersPending)}</span>
-          </span>
+            <span className="ell">
+              {others.length === 1
+                ? `${projectNameOf(firstOther?.realPath ?? '')} 还有 ${String(otherTotal)} 件`
+                : `其他 ${String(others.length)} 个项目还有 ${String(otherTotal)} 件`}
+            </span>
+            <span className="f2">切换 ›</span>
+          </button>
         )}
       </div>
 
-      {error !== null && <ErrorNote>{error}</ErrorNote>}
-
-      {!loaded && error === null ? (
-        <Loading />
-      ) : interactions.length === 0 ? (
-        <div style={{ maxWidth: 900 }}>
-          <Empty title="没有在等你决定的事情" detail="成员有问题或需要授权删除时，会在这里出现，并注明等了多久。" />
+      {error !== null && (
+        <div className="v6p-banner bad" role="alert">
+          <StateGlyph kind="block" size={13} />
+          <span className="sp">{error}</span>
+          <button type="button" className="btn sm" onClick={reload}>重试</button>
         </div>
-      ) : (
-        <div className="col" style={{ gap: 12, maxWidth: 900 }}>
-          {questions.map((interaction) => (
-            <QuestionCard
-              key={interaction.interactionId}
-              interaction={interaction}
-              session={sessionOf(interaction)}
-              onRespond={respond}
-              onOpenSession={openSession}
-            />
-          ))}
-          {confirmations.map((interaction) => (
-            <DeleteCard
-              key={interaction.interactionId}
-              interaction={interaction}
-              session={sessionOf(interaction)}
-              onRespond={respond}
-              onOpenSession={openSession}
-            />
-          ))}
+      )}
+      {projectsError !== null && otherTotal === 0 && (
+        <span className="t12 f3">其他项目的待决定数量读取失败：{projectsError}</span>
+      )}
+
+      {receipt !== null && (
+        <div className="v6p-inbox-receipt" role="status">
+          <StateGlyph kind="done" size={13} />
+          <span className="ell sp">答复已收到：{receipt.echo} · {receipt.title}</span>
+          <span className="t12">执行结果会随后单独显示。</span>
         </div>
       )}
 
-      {residualCount > 0 && (
-        <div className="col" style={{ gap: 6, maxWidth: 900, paddingTop: 6 }}>
+      {loading && visible.length === 0 && <div className="v6p-empty">正在读取这个项目的待答问题…</div>}
+      {!loading && visible.length === 0 && error === null && (
+        <div className="v6p-empty">这个项目没有待答问题。处理完这里，工作会自己继续。</div>
+      )}
+
+      <div className="v6p-inbox-list">
+        {visible.map((interaction) => {
+          const id = interaction.interactionId;
+          const rows = rowsFor(interaction);
+          const customMode =
+            custom[id] === true ||
+            interaction.method === 'input' ||
+            (interaction.method !== 'confirm' && rows.length === 0);
+          const selected = selection[id] ?? 0;
+          const draft = drafts[id] ?? '';
+          const isDeferred = deferred[id] === true;
+          const isBusy = busy[id] === true;
+          const task = interaction.taskId === null ? null : taskById[interaction.taskId] ?? null;
+          const role = roleById[interaction.sourceSessionId] ?? null;
+          const text = `${interaction.title} ${interaction.message ?? ''}`;
+          const destructive = /删除|delete|git clean|移除|丢弃/i.test(text);
+          const label = destructive ? '删除确认' : interaction.method === 'confirm' ? '确认' : '问题';
+          const metaParts: string[] = [];
+          if (task !== null && task.goal !== interaction.title) metaParts.push(task.goal);
+          if (interaction.taskId !== null) metaParts.push(interaction.taskId);
+          if (role !== null) metaParts.push(role);
+          const waited = waitedText(interaction.createdAt, now);
+          if (waited !== '') metaParts.push(`等了 ${waited}`);
+
+          return (
+            <article
+              key={id}
+              className={`col card v6p-question${destructive ? ' bad' : ''}${isDeferred ? ' deferred' : ''}`}
+              tabIndex={0}
+              role="group"
+              aria-label={interaction.title}
+              data-testid="v6-inbox-question"
+              onKeyDown={(event) => {
+                const target = event.target as HTMLElement | null;
+                if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON')) return;
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setDeferred((previous) => ({ ...previous, [id]: true }));
+                  return;
+                }
+                if (isDeferred) return;
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  submit(interaction);
+                  return;
+                }
+                if (customMode) return;
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  if (rows.length === 0) return;
+                  event.preventDefault();
+                  setSelection((previous) => {
+                    const current = previous[id] ?? 0;
+                    const next = event.key === 'ArrowDown' ? current + 1 : current - 1;
+                    return { ...previous, [id]: (next + rows.length) % rows.length };
+                  });
+                  return;
+                }
+                if (/^[1-9]$/.test(event.key)) {
+                  const index = Number(event.key) - 1;
+                  if (index < rows.length) {
+                    event.preventDefault();
+                    setSelection((previous) => ({ ...previous, [id]: index }));
+                  }
+                }
+              }}
+            >
+              <div className="row v6p-qhead">
+                <StateGlyph kind={destructive ? 'block' : 'decide'} size={14} />
+                <span className="t12 b6">{label}</span>
+                <span className="t12 f2 sp ell v6p-qmeta">{metaParts.join(' · ')}</span>
+              </div>
+              <div className="v6p-qtitle">{interaction.title}</div>
+              {!isDeferred && interaction.message !== null && interaction.message !== '' && (
+                destructive ? (
+                  <div className="pre" style={{ whiteSpace: 'pre-wrap' }}>{interaction.message}</div>
+                ) : (
+                  <div className="v6p-qmessage" style={{ whiteSpace: 'pre-wrap' }}>{interaction.message}</div>
+                )
+              )}
+
+              {isDeferred ? (
+                <div className="row v6p-qactions">
+                  <span className="t12 f3">已稍后。问题仍保留，处理完别的再回来。</span>
+                  <span className="sp" />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setDeferred((previous) => {
+                      const next = { ...previous };
+                      delete next[id];
+                      return next;
+                    })}
+                  >
+                    现在回答
+                  </button>
+                  <button type="button" className="btn gh sm" onClick={() => onNavigate(chatHrefFor(projectId, interaction.sourceSessionId))}>
+                    进入会话
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {rows.length > 0 && (
+                    <div className="v6p-options">
+                      {rows.map((row, index) => (
+                        <button
+                          key={`${row.label}-${String(index)}`}
+                          type="button"
+                          className={`opt v6p-option${customMode ? '' : selected === index ? ' on' : ''}`}
+                          disabled={isBusy}
+                          onClick={() => {
+                            setCustom((previous) => {
+                              const next = { ...previous };
+                              delete next[id];
+                              return next;
+                            });
+                            setSelection((previous) => ({ ...previous, [id]: index }));
+                          }}
+                        >
+                          <span className="kbd">{index + 1}</span>
+                          <span className="t13 b5">{row.label}</span>
+                        </button>
+                      ))}
+                      {interaction.method !== 'confirm' && (
+                        <button
+                          type="button"
+                          className={`opt v6p-option${customMode ? ' on' : ''}`}
+                          disabled={isBusy}
+                          onClick={() => setCustom((previous) => ({ ...previous, [id]: true }))}
+                        >
+                          <span className="kbd">{rows.length + 1}</span>
+                          <span className="t13 b5">自行输入…</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {customMode && (
+                    <div className="col v6p-custom">
+                      <label className="fld">
+                        <input
+                          value={draft}
+                          placeholder={interaction.placeholder ?? '输入答复…'}
+                          aria-label={`答复：${interaction.title}`}
+                          disabled={isBusy}
+                          autoFocus={custom[id] === true && interaction.method === 'select'}
+                          onChange={(event) => setDrafts((previous) => ({ ...previous, [id]: event.target.value }))}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape') {
+                              event.preventDefault();
+                              setDeferred((previous) => ({ ...previous, [id]: true }));
+                              return;
+                            }
+                            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                              event.preventDefault();
+                              submit(interaction);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {errors[id] !== undefined && (
+                    <div className="v6p-question-error" role="alert">
+                      <StateGlyph kind="block" size={12} />
+                      <span className="sp">{errors[id]}</span>
+                    </div>
+                  )}
+
+                  <div className="row v6p-qactions">
+                    <button
+                      type="button"
+                      className="btn pri sm"
+                      disabled={isBusy || (customMode && draft.trim() === '')}
+                      onClick={() => submit(interaction)}
+                    >
+                      {isBusy ? '发送中…' : '确认'}
+                    </button>
+                    <button type="button" className="v6p-later" onClick={() => setDeferred((previous) => ({ ...previous, [id]: true }))}>
+                      稍后
+                    </button>
+                    <span className="sp" />
+                    <button
+                      type="button"
+                      className="t12"
+                      style={{ border: 0, background: 'transparent', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                      onClick={() => onNavigate(chatHrefFor(projectId, interaction.sourceSessionId))}
+                    >
+                      进入会话
+                    </button>
+                  </div>
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      {currentProject !== undefined && (currentProject.residualCount ?? 0) > 0 && (
+        <div className="v6p-inbox-look">
           <span className="cap">也需要你看一眼</span>
-          <a
-            className="row card t13"
-            href="/v6/workspace"
-            style={{ padding: '10px 14px' }}
-            onClick={(event) => {
-              event.preventDefault();
-              navigate('/v6/workspace');
-            }}
+          <button
+            type="button"
+            className="row card"
+            style={{ padding: '10px 14px', textAlign: 'left' }}
+            onClick={() => onNavigate(`/v6/workspace?project=${encodeURIComponent(projectId)}`)}
           >
             <StateGlyph kind="decide" size={13} />
-            <span className="sp">Git 工作区有 {residualCount} 个残留</span>
+            <span className="sp">
+              Git 工作区有 {currentProject.residualCount} 个残留
+              {(currentProject.worktreeCount ?? 0) > 0 ? ` · ${String(currentProject.worktreeCount)} 个 Worktree` : ''}
+            </span>
             <span className="t12 f2">去处理 ›</span>
-          </a>
-        </div>
-      )}
-
-      <span className="t12 f3">答复直接回到提问的成员；答复已收到和执行结果会分开显示。处理完这里，工作会自己继续。</span>
-    </div>
-  );
-}
-
-function QuestionCard({
-  interaction,
-  session,
-  onRespond,
-  onOpenSession,
-}: {
-  interaction: InteractionRow;
-  session: SessionRow | null;
-  onRespond: (interaction: InteractionRow, response: string | boolean) => Promise<void>;
-  onOpenSession: (sessionId: string | null) => void;
-}): JSX.Element {
-  const options = interaction.options ?? [];
-  const confirmOnly = interaction.method === 'confirm' && options.length === 0;
-  const [selected, setSelected] = useState<number | null>(null);
-  const [customOpen, setCustomOpen] = useState(false);
-  const [custom, setCustom] = useState('');
-  const [busy, setBusy] = useState(false);
-  const canConfirm = !busy && (confirmOnly || selected !== null || custom.trim() !== '');
-
-  const confirm = async (): Promise<void> => {
-    if (!canConfirm) return;
-    const response = confirmOnly ? true : selected !== null ? (options[selected] ?? '') : custom.trim();
-    setBusy(true);
-    try {
-      await onRespond(interaction, response);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <article className="col card" style={{ padding: '16px 18px', gap: 10, borderColor: 'var(--dec)' }} aria-label="问题">
-      <div className="row">
-        <StateGlyph kind="decide" size={14} />
-        <span className="t12 b6 c-dec">问题</span>
-        <span className="t12 f2 ell sp">{cardMeta(interaction, session, true)}</span>
-      </div>
-      <div className="b6" style={{ fontSize: 15 }}>{interaction.title}</div>
-      {interaction.message !== null && interaction.message !== '' && <p className="t13 f2">{interaction.message}</p>}
-      {confirmOnly ? (
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn pri sm" disabled={busy} onClick={() => void onRespond(interaction, true)}>是</button>
-          <button type="button" className="btn sm" disabled={busy} onClick={() => void onRespond(interaction, false)}>否</button>
-        </div>
-      ) : (
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {options.map((option, index) => (
-            <button
-              key={`${index}-${option}`}
-              type="button"
-              className={`opt${selected === index ? ' on' : ''}`}
-              style={{ width: 'auto', flex: '1 1 150px' }}
-              disabled={busy}
-              onClick={() => {
-                setSelected(index);
-                setCustom('');
-                setCustomOpen(false);
-              }}
-            >
-              <span className="kbd">{index + 1}</span>
-              <span className="t13 b5 ell">{option}</span>
-            </button>
-          ))}
-          {options.length === 0 || customOpen ? (
-            <div className={`opt${custom.trim() !== '' ? ' on' : ''}`} style={{ width: 'auto', flex: '1 1 200px' }}>
-              <span className="kbd">{options.length + 1}</span>
-              <input
-                autoFocus
-                value={custom}
-                placeholder="自行输入…"
-                onChange={(event) => setCustom(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    void confirm();
-                  }
-                }}
-                style={{ border: 0, background: 'transparent', flex: 1, minWidth: 0 }}
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="opt dashed"
-              style={{ width: 'auto', flex: '0 0 auto' }}
-              disabled={busy}
-              onClick={() => {
-                setCustomOpen(true);
-                setSelected(null);
-              }}
-            >
-              <span className="kbd">{options.length + 1}</span>
-              <span className="t13 b5">自行输入…</span>
-            </button>
-          )}
-          <button type="button" className="btn pri sm" disabled={!canConfirm} onClick={() => void confirm()}>
-            确认
           </button>
         </div>
       )}
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <EnterSessionLink sessionId={interaction.sourceSessionId} onOpen={onOpenSession} />
-      </div>
-    </article>
+
+      <span className="v6p-inbox-foot">
+        答复直接回到提问的成员；答复已收到和执行结果会分开显示。处理完这里，工作会自己继续。
+      </span>
+    </main>
   );
 }
 
-function DeleteCard({
-  interaction,
-  session,
-  onRespond,
-  onOpenSession,
-}: {
-  interaction: InteractionRow;
-  session: SessionRow | null;
-  onRespond: (interaction: InteractionRow, response: string | boolean) => Promise<void>;
-  onOpenSession: (sessionId: string | null) => void;
-}): JSX.Element {
-  const options = interaction.options ?? [];
-  const [busy, setBusy] = useState(false);
-
-  const respond = async (response: string): Promise<void> => {
-    setBusy(true);
-    try {
-      await onRespond(interaction, response);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <article className="col card" style={{ padding: '16px 18px', gap: 10, borderColor: 'var(--bad)' }} aria-label="删除确认">
-      <div className="row">
-        <StateGlyph kind="decide" size={14} />
-        <span className="t12 b6 c-dec">删除确认</span>
-        <span className="t12 f2 ell sp">{cardMeta(interaction, session, false)}</span>
-      </div>
-      <div className="b6" style={{ fontSize: 15 }}>{interaction.title}</div>
-      {interaction.message !== null && interaction.message !== '' && <pre className="pre">{interaction.message}</pre>}
-      <p className="t12 f2">沙箱生效时普通删除不再询问；删除未跟踪文件这类不可恢复的操作仍会先确认。</p>
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        {options.map((option, index) => {
-          const label = deleteOptionLabel(option);
-          return (
-            <button
-              key={`${index}-${option}`}
-              type="button"
-              className={`btn sm${label === '允许这一次' ? ' pri' : ''}`}
-              disabled={busy}
-              onClick={() => void respond(option)}
-            >
-              {label}
-            </button>
-          );
-        })}
-        <span className="sp" />
-        <EnterSessionLink sessionId={interaction.sourceSessionId} onOpen={onOpenSession} />
-      </div>
-    </article>
-  );
-}
-
-function EnterSessionLink({ sessionId, onOpen }: { sessionId: string | null; onOpen: (sessionId: string | null) => void }): JSX.Element {
-  return (
-    <a
-      className="t12"
-      href="/v6"
-      style={{ textDecoration: 'underline', textUnderlineOffset: 2 }}
-      onClick={(event) => {
-        event.preventDefault();
-        onOpen(sessionId);
-      }}
-    >
-      进入会话
-    </a>
-  );
-}
-
-/** Canonical deletion-confirmation labels; unmapped options keep the server's wording. */
-function deleteOptionLabel(option: string): string {
-  if (/信任|trust/i.test(option)) return '本会话完全信任';
-  if (/拒绝|reject|deny/i.test(option)) return '拒绝';
-  if (/允许|allow|approve|permit/i.test(option)) return '允许这一次';
-  return option;
-}
-
-function cardMeta(interaction: InteractionRow, session: SessionRow | null, withWait: boolean): string {
-  const parts: string[] = [];
-  if (session?.title) parts.push(session.title);
-  if (interaction.taskId !== null) parts.push(interaction.taskId);
-  if (session !== null) parts.push(ROLE_NAMES[session.roleId] ?? session.roleId);
-  if (withWait) {
-    const wait = waitLabel(interaction.createdAt);
-    if (wait !== '') parts.push(wait);
-  }
-  return parts.join(' · ');
-}
-
-function waitLabel(createdAt: string): string {
-  const startedAt = new Date(createdAt).getTime();
-  if (Number.isNaN(startedAt)) return '';
-  const minutes = Math.max(1, Math.floor((Date.now() - startedAt) / 60000));
-  if (minutes < 60) return `等了 ${minutes} 分钟`;
-  return `等了 ${Math.floor(minutes / 60)} 小时`;
-}
-
-function othersNotice(rows: { name: string; count: number }[]): string {
-  if (rows.length === 1) {
-    const first = rows[0];
-    return first === undefined ? '' : `${first.name} 还有 ${first.count} 件`;
-  }
-  const total = rows.reduce((sum, row) => sum + row.count, 0);
-  return `${rows.length} 个项目还有 ${total} 件`;
-}
-
-function projectNameOf(project: ProjectRow): string {
-  const segments = project.realPath.split('/').filter(Boolean);
-  return segments[segments.length - 1] ?? project.realPath;
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
+function chatHrefFor(projectId: string, sessionId: string): string {
+  const params = new URLSearchParams();
+  if (projectId !== '') params.set('project', projectId);
+  if (sessionId !== '') params.set('session', sessionId);
+  return `/v6${params.toString() === '' ? '' : `?${params.toString()}`}`;
 }

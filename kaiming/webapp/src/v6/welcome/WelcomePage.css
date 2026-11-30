@@ -1,0 +1,335 @@
+/* First-run page. Every rule is scoped under .v6 and uses the prototype tokens. */
+
+.v6 .onb-main {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  align-items: center;
+  padding: 48px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.v6 .onb-stack {
+  width: 760px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.v6 .onb-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v6 .onb-main .onb-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.v6 .onb-glyph {
+  flex: none;
+  padding-top: 3px;
+}
+
+.v6 .onb-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+
+.v6 .onb-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v6 .onb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 16px;
+}
+
+.v6 .onb-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.v6 .onb-field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 180px;
+  min-width: 0;
+  gap: 4px;
+}
+
+.v6 .onb-field-full {
+  flex-basis: 100%;
+}
+
+.v6 .onb-fld {
+  position: relative;
+  min-width: 0;
+}
+
+.v6 .onb-fld:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.v6 .onb-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+}
+
+.v6 .onb-input::placeholder {
+  color: var(--f3);
+}
+
+.v6 .onb-input:disabled {
+  color: var(--f3);
+  cursor: not-allowed;
+}
+
+.v6 .onb-select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.v6 .onb-note {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.v6 .onb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v6 .onb-main .onb-status {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.v6 .onb-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v6 .onb-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--badbg);
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.v6 .onb-error-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.v6 .onb-model-hint {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.v6 .onb-done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 12px 14px;
+}
+
+.v6 .onb-done-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+.v6 .onb-existing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 12px 14px;
+}
+
+.v6 .onb-project-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.v6 .onb-path {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.v6 .onb-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ln2);
+  border-radius: 8px;
+  background: var(--sf);
+}
+
+.v6 .onb-picker:focus-within {
+  border-color: var(--ln2);
+}
+
+.v6 .onb-picker-path {
+  color: var(--f2);
+}
+
+.v6 .onb-dirs {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow: auto;
+  border-top: 1px solid var(--ln);
+  border-bottom: 1px solid var(--ln);
+}
+
+.v6 .onb-dir {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-bottom: 1px solid var(--ln);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+}
+
+.v6 .onb-dir:last-child {
+  border-bottom: 0;
+}
+
+.v6 .onb-dir:hover,
+.v6 .onb-dir:focus-visible {
+  background: var(--sel);
+}
+
+.v6 .onb-dir:focus-visible {
+  outline: 1px solid var(--ln2);
+  outline-offset: -1px;
+}
+
+.v6 .onb-dir:disabled {
+  color: var(--f3);
+  cursor: not-allowed;
+}
+
+.v6 .onb-dir .ell {
+  flex: 1;
+}
+
+.v6 .onb-dir-empty {
+  padding: 8px 6px;
+}
+
+.v6 .onb-main .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.v6 .onb-main button:focus-visible,
+.v6 .onb-main input:focus-visible,
+.v6 .onb-main select:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+
+.v6 .onb-main input:focus-visible,
+.v6 .onb-main select:focus-visible {
+  outline: none;
+}
+
+@media (max-width: 720px) {
+  .v6 .onb-main {
+    padding: 24px 16px 32px;
+  }
+
+  .v6 .onb-stack {
+    gap: 20px;
+  }
+
+  .v6 .onb-main .onb-step {
+    gap: 10px;
+  }
+
+  .v6 .onb-field {
+    flex-basis: 100%;
+  }
+
+  .v6 .onb-project-row {
+    align-items: stretch;
+  }
+
+  .v6 .onb-project-row .onb-path {
+    flex-basis: 100%;
+  }
+
+  .v6 .onb-project-row .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .v6 .onb-main {
+    padding: 20px 12px 28px;
+  }
+
+  .v6 .onb-actions .btn.pri {
+    width: 100%;
+  }
+}

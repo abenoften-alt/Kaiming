@@ -1,40 +1,66 @@
-import type { JSX } from 'react';
-import { useMemo, useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import MarkdownIt from 'markdown-it';
-import { hasLanguage, highlightToHtml } from './highlight';
+import { hasLanguage, highlightToHtml, registerLanguages } from '../design/highlight';
+import { takeHighlightBudget, waitForHighlight } from '../design/highlight-queue';
 
-const markdownIt = new MarkdownIt({ breaks: true, linkify: true });
+// Grammars register once, in one list shared with the file viewer: a `.ts` file and a `.ts` fence
+// must be coloured by the same grammar or the two screens disagree about the same code.
+registerLanguages();
 
-export function renderMarkdown(text: string): string {
-  return markdownIt.render(text);
-}
+const markdownIt = new MarkdownIt({
+  breaks: true,
+  linkify: true,
+  highlight(code, language) {
+    if (typeof language !== 'string' || !hasLanguage(language)) return '';
+    // Budgeted: long or numerous fences render plain first and gain colors in idle slices.
+    return takeHighlightBudget(code.length) ? highlightToHtml(code, language) : '';
+  },
+});
 
 interface CodeBlockProps {
   code: string;
   language: string;
 }
 
-function CodeBlock({ code, language }: CodeBlockProps): JSX.Element {
-  const [html, setHtml] = useState<string | null>(() => highlightToHtml(code, language) || null);
+function CodeBlock({ code, language }: CodeBlockProps) {
+  // Lazy init consumes the budget once per mount; a changed fence remounts via key in Markdown.
+  const [html, setHtml] = useState(() =>
+    hasLanguage(language) && takeHighlightBudget(code.length)
+      ? highlightToHtml(code, language)
+      : null,
+  );
   useEffect(() => {
     if (html !== null) return;
-    const handle = window.setTimeout(() => {
-      if (hasLanguage(language)) setHtml(highlightToHtml(code, language));
-    }, 0);
-    return () => window.clearTimeout(handle);
-  }, [code, html, language]);
+    let cancelled = false;
+    const cancel = waitForHighlight(() => {
+      if (!cancelled) {
+        // Fences without a language stay plain: hljs would throw for an empty language.
+        if (hasLanguage(language)) setHtml(highlightToHtml(code, language));
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return html === null
-    ? <pre className="pre markdown-code"><code>{code}</code></pre>
-    : <pre className="pre markdown-code"><code dangerouslySetInnerHTML={{ __html: html }} /></pre>;
+    ? <pre><code className={`language-${language}`}>{code}</code></pre>
+    : <pre><code className={`language-${language}`} dangerouslySetInnerHTML={{ __html: html }} /></pre>;
 }
 
-export function Markdown({ text }: { text: string }): JSX.Element {
+// (The previous useMemoState helper double-consumed the highlight budget and fought the
+// queue: lazy useState + keyed remount replaces it.)
+
+export function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => splitTopLevelFences(text), [text]);
   return (
     <>
-      {blocks.map((block, index) => block.kind === 'fence'
-        ? <CodeBlock key={`${index}:${block.code.length}:${block.code.slice(-24)}`} code={block.code} language={block.language} />
-        : <div key={index} className="markdown-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(block.text) }} />)}
+      {blocks.map((block, index) =>
+        block.kind === 'fence'
+          ? <CodeBlock key={`${index}:${block.code.length}:${block.code.slice(-24)}`} code={block.code} language={block.language} />
+          : <div key={index} dangerouslySetInnerHTML={{ __html: markdownIt.render(block.text) }} />,
+      )}
     </>
   );
 }
@@ -42,7 +68,10 @@ export function Markdown({ text }: { text: string }): JSX.Element {
 interface TextBlock { kind: 'text'; text: string }
 interface FenceBlock { kind: 'fence'; code: string; language: string }
 
-/** Split into top-level text runs and fenced code so streaming keeps an unclosed fence growing. */
+/**
+ * Split into top-level text runs and fenced code so streaming can keep an unclosed fence
+ * rendering as a growing code block (never flashes a mis-parsed paragraph).
+ */
 export function splitTopLevelFences(text: string): ReadonlyArray<TextBlock | FenceBlock> {
   const blocks: Array<TextBlock | FenceBlock> = [];
   let rest = text;
@@ -57,6 +86,7 @@ export function splitTopLevelFences(text: string): ReadonlyArray<TextBlock | Fen
     const afterOpen = rest.slice(open.index + open[0].length);
     const close = afterOpen.indexOf('\n```');
     if (close === -1) {
+      // Unclosed fence: render as a growing code block.
       blocks.push({ kind: 'fence', code: afterOpen.replace(/\n$/, ''), language: open[2] ?? '' });
       break;
     }

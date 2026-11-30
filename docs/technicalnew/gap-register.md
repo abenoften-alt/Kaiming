@@ -503,9 +503,8 @@
 | **D11～D16** | Provider 协议必选、显示名与编辑弹框、主管会话自定义改名（`session.rename`）、项目内按角色配置模型与 `config.clear`、Task 成员行内联与刷新可见 | **已关闭（2026-10-23 ～ 2026-10-24）** — 见 [验证记录](validation.md#2026-10-23-provider-命名协议与会话命名) |
 
 
-### V6 双壳（2026-11-29 重写，2026-11-30 完善波次）
-- `/v6` 已按 `workbench-v6/` 原型从零重建为独立 UI：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；classic 页面与既有测试不变。v6 专用 RPC/SSE 客户端、浅色令牌、布局几何与浏览器门禁见 `.dev/work/v6-rebuild-20261129/`。
-- 已实现：顶栏/左栏/对话/账本、等你决定、项目看板与任务、文件查看、Git 工作区与清理、Providers/Models/Usage/Appearance、首用引导；`project.list` 聚合、`project.worktrees`、`runtime.status`、SSE 快照与事件、历史反向翻页均已接入。
-- 2026-11-30 完善波次：左栏会话行接入改名/分支/归档/恢复/清理，清理二次确认；`session.recovery.inspect` 有对话页消费者；多问题卡只允许活动卡响应键盘；Pi 流式增量合并覆盖文本/思考/工具/图片/文档/错误；附件支持选择、粘贴、拖入、上限、移除与消息卡片渲染。证据见 `.dev/work/v6-completion-20261129/{review,test}.md`。
-- 未关闭（登记，暂缓）：Worktree 文件的原始字节路由扩展；待办“实施/讨论”预填 composer；v6 文案接 `i18n/catalog.ts`（用户要求功能完备后统一更换）；v6 深色逐页设计（放最后）。
-- 验证：typecheck/build 通过；webapp 157/157；`browser/v6.spec.ts` + `v6-completion.spec.ts` + `smoke.spec.ts` 16/16；320/390/1440 无横向溢出。
+### V6 HTML 1:1 重建（2026-12-01）
+- 旧 `webapp/src/v6/**` 已删除；新 v6 按 `workbench-v6/*.html` + `prototype.css` + `HANDOFF.md` 重建，样式全部 scope 在 `.v6`，不 import classic/old-v6。18 个原型页面/状态均有组件与路由：对话 01–04、Inbox 05、项目 06–08、文件 09、工作区 10–11、项目切换 12、设置 13–17、引导 18。
+- 已实现：真实 RPC/SSE、三栏全高外壳、用户气泡、聚合工具活动、Task/dispatch 事件、问题卡、Task 账本（Plan/报告/完成条件/范围）、项目看板/任务/待办抽屉、文件查看与 main/Worktree 范围、Git 工作区与清理门、Providers/Models/Usage/Appearance、首用引导、`?project=`/`?session=` 与深链参数保留。`session.recovery.inspect` 消费中断/未停稳/Task 关联并支持“让主管核对”预填。
+- 已知边界（登记，暂缓）：v6 v1 文案按原型保留中文，`i18n/catalog.ts` 统一迁移与语言/密度切换后续；Worktree 文件的原始字节路由仍无 `taskId`，Worktree 媒体/下载明确不可用；`project.worktrees` 的残留行仍由服务端报告 `dirtyFiles: 0`，清理门无法预先识别残留目录里的真实脏文件；`session.recovery.inspect` 仍在 idle 时读取，非 idle 的未停稳输入要等停稳后才显示；浏览器自动化未覆盖待办抽屉保存/冲突、清理对话框、项目切换浮层、排队/停止。
+- 验证：typecheck/build 通过；webapp 23 文件 / 152 用例；`browser/v6-html.spec.ts` + classic `smoke.spec.ts` 19/19；`test/backlog-store.test.ts` 25/25；独立 Review 通过两轮，独立 Test 见 `.dev/work/v6-html-rebuild-20261130/`。计划、决策与截图见同目录。

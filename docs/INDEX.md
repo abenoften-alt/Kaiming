@@ -20,6 +20,7 @@
 ## 当前状态与下一步路线
 
 - **已交付基线**：已完成首轮真实项目全周期实战验证。服务端（SQLite WAL、Pi 1.0 SDK、五核心工具 + 外部检索/浏览器 + developer/tester `codemode`、待办与设计流水线 `workKind`、步骤停稳唤醒、空闲按需扫描、报告重试结构账本、Git 交付绑定）共 **66 文件 / 632 用例**通过；前端（React 19 单壳：聊天终端流、项目五列看板、统一文件/报告查看画布 `FileViewer`、分层模型与思考等级、用量统计、会话归档与提醒）共 **20 文件 / 133 用例**及 Playwright 浏览器套件通过；MCP 双传输（stdio + `/mcp`）已落地。详见 [验证记录](technicalnew/validation.md)。
+- **v6 HTML 1:1 重建（2026-12-01）**：旧 `webapp/src/v6` 已删除并按 `workbench-v6/*.html` 重建；18 个页面/状态、真实 RPC、独立 Review 与 Test。前端 23 文件 / 152 用例、v6 + classic smoke 浏览器 19/19；i18n catalog、部分设置/清理浏览器状态和 Worktree 字节路由列为后续已知边界。详见 [验证记录](technicalnew/validation.md)。
 - **下一轮开发计划（P0 → P1 → P2 → P3）**：详见 [下一轮计划与缺口登记](technicalnew/gap-register.md#一-下一轮开发计划-p0--p1--p2--p3)：
   1. **P0（运行期减摩与提速，已实施）**：**P0-1** 专业成员派发信封 + `REPORT_MISSING` 同回合自愈；**P0-2** 结算报告单写对齐；**P0-3** 等待窗口调优 + 步骤停稳唤醒闭环。
   2. **P1（脏工作区交付隔离，已实施）**：**P1-1** Task 级 dirty 基线隔离（schema v20）。

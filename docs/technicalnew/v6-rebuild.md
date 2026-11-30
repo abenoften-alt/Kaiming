@@ -1,7 +1,7 @@
 # v6 全面重构契约
 
-日期：2026-11-30  
-状态：设计契约，未实现  
+日期：2026-11-30（2026-12-01 实现并验证）  
+状态：已实现并验证；视觉结构以 `workbench-v6/*.html` 为基准，业务事实优先  
 验证档：`broad`
 
 本页定义 v6 前端的**整层重做**契约。产品行为依据仍是 [产品总览](../productnew/README.md) 与各模块文档；技术边界依据 [架构](architecture.md) 与 [前端层](architecture.md#a7-前端层)。本页不改变业务语义，只定义前端如何完整、诚实地呈现它们。实现完成后，结算回写 [UI 设计契约](ui-design.md) 的 v6 章节。
@@ -116,7 +116,7 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 | 项 | 值 |
 |---|---|
 | 顶栏 | 高 48px，浅色底，下边 1px |
-| 左栏 | 宽 264px，`--bg` 底，右边 1px |
+| 左栏 | 项目左栏宽 248px（`prototype.css` 的实际几何）；设置页设置栏 264px；`--bg` 底，右边 1px |
 | 对话区 | 转录内容最大宽 720px，左右 48px 内边距；会话标题栏高 52px |
 | Task 账本 | 宽 364px；`<1280px` 收成抽屉 |
 | 圆角 | 控件 6px、卡片 8px、输入区 10px |
@@ -470,7 +470,7 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 - `npm --prefix webapp run typecheck`
 - `npm --prefix webapp run build`
 - `v6` 目录不得 import classic。
-- i18n 键集合一致。
+- v6 v1 文案按 `workbench-v6/*.html` 保留中文；`i18n/catalog.ts` 统一迁移列入后续，不冒充已完成（设置页语言/密度为只读事实）。
 - 320 / 390 / 1100 / 1440 无横向溢出。
 
 ### 10.2 页面门禁
