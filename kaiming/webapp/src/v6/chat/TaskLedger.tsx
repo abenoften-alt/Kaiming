@@ -164,11 +164,20 @@ function completionConditions(task: TaskDetail): CompletionCondition[] {
   const reviews = results.filter((result) => result.kind === 'review');
   const tests = results.filter((result) => result.kind === 'test');
   const settlements = results.filter((result) => result.kind === 'settlement');
+  const investigations = results.filter((result) => result.kind === 'investigation');
   const reviewPassed = reviews.some((result) => result.verdict === 'passed');
   const reviewFailed = reviews.some((result) => result.verdict === 'failed');
   const testPassed = tests.some((result) => result.verdict === 'passed');
   const testFailed = tests.some((result) => result.verdict === 'failed');
   const settled = settlements.length > 0;
+  const investigated = investigations.length > 0;
+  if (task.task.type === 'read') {
+    return [
+      { label: 'Plan 有目标与范围', state: task.plan !== null },
+      { label: '调查报告已提交', state: investigated ? true : undefined, detail: investigated ? '已保存' : '待执行' },
+      { label: '结算报告已保存', state: settled ? true : undefined, detail: settled ? '已保存' : '待执行' },
+    ];
+  }
   return [
     { label: 'Plan 有验收与范围', state: task.plan !== null },
     {
