@@ -673,6 +673,7 @@
 .v6 .markdown-body {
   max-width: var(--transcript-max);
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .v6 .markdown-body p {
