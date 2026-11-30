@@ -380,3 +380,23 @@
 - 独立视觉 Review 通过；遗留的非阻塞项是连续 call/result 尚未合并成一条汇总行，属后续结构优化。
 
 **边界**：仅改 chat 展示层；未改事件语义、后端接口或 classic 页面；连续工具行合并未做。
+
+### 2026-11-30 · v6 chat 页整页重构波次
+
+**问题**：用户指出 chat 页仍是骨架，不是完整产品：转录节奏碎、工具行堆 JSON、错误横幅过大、输入区缺少状态、Task 账本没有完成条件与报告语义。
+
+**实现**：
+- 工具 call/result 按 `toolCallId` 合并成一行；内联 `tool_use` 也按语义摘要，不直接铺 JSON；失败态与运行态可分辨。
+- 助手正文与报告正文改走 v6 Markdown 渲染；标题、列表、表格、引用、代码块有样式；`<script>` 被转义。
+- 转录流跟随尾部；离开底部出现“回到最新”胶囊，点击回底。
+- 输入区支持运行中排队发送；排队消息可撤回；上传中禁用发送。
+- 模型错误横幅分类为不可用 / 限流 / 一般失败 / 参数 / Task 忙；服务商原文折叠为单行摘要，可展开、可复制。
+- Task 账本抽成独立组件；补齐完成条件（程序核对）、范围检查、下一步、阻断原因和报告类型。
+
+**验证**：
+- `npm --prefix webapp run typecheck` / `build` 通过。
+- `npm --prefix webapp test`：27 文件 / 164 用例通过；新增 `v6-chat-tool-group.test.ts`、`v6-chat-tool-summary.test.ts`、`v6-chat-markdown.test.ts`。
+- `npx playwright test browser/v6.spec.ts browser/v6-completion.spec.ts browser/smoke.spec.ts`：16/16 通过。
+- 1440 截图见 `.dev/work/v6-full-rebuild-20261130/chat-after-20261130.png`；真实项目转录覆盖 markdown、工具行、错误横幅、Task 账本与 composer。
+
+**边界**：v6 Markdown 不做语法高亮；图片/文档外链不拦截项目外路径；Worktree 字节路由、i18n catalog、深色逐页设计仍按用户决定暂缓。
