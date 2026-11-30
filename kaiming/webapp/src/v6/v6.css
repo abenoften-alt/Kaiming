@@ -1,30 +1,8 @@
 /* v6 owns all layout and component styling. Scoped by .v6; classic pages never load these selectors. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import './design/tokens.css';
 
 .v6 {
-  --bg: #f5f6f7;
-  --sf: #ffffff;
-  --in: #eceef1;
-  --ln: #e0e3e8;
-  --ln2: #c6cbd3;
-  --fg: #15181c;
-  --f2: #49525e;
-  --f3: #5f6978;
-  --ink: #15181c;
-  --inkfg: #ffffff;
-  --sel: #e8ebef;
-  --run: #1f5fd1;
-  --runbg: #eaf1fd;
-  --dec: #a04e08;
-  --decbg: #fbf0e1;
-  --ok: #17794a;
-  --okbg: #e6f4ec;
-  --bad: #bf352e;
-  --badbg: #fbeae9;
-  --unk: #6d45b8;
-  --unkbg: #f0eafa;
-  --sans: Inter, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
   width: 100vw;
   height: 100vh;
   min-width: 320px;
@@ -149,7 +127,7 @@
 .v6 .card {
   background: var(--sf);
   border: 1px solid var(--ln);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .v6 .hr {
@@ -165,7 +143,7 @@
   gap: 6px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--ln2);
   background: var(--sf);
   font-size: 13px;
@@ -217,7 +195,7 @@
   gap: 6px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--ln);
   background: var(--sf);
   font-size: 12px;
@@ -288,7 +266,7 @@
 .v6 .fld {
   height: 34px;
   border: 1px solid var(--ln2);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--sf);
   padding: 0 10px;
   display: flex;
@@ -361,7 +339,7 @@
 
 /* Shell */
 .v6 .topbar {
-  height: 48px;
+  height: var(--topbar-h);
   flex: none;
   display: flex;
   align-items: center;
@@ -398,7 +376,7 @@
 }
 
 .v6 .rail {
-  width: 264px;
+  width: var(--rail-w);
   flex: none;
   background: var(--bg);
   border-right: 1px solid var(--ln);
@@ -506,7 +484,7 @@
 }
 
 .v6 .hd {
-  height: 52px;
+  height: var(--hd-h);
   flex: none;
   display: flex;
   align-items: center;
@@ -535,18 +513,18 @@
 .v6 .transcript {
   flex: 1;
   overflow: auto;
-  padding: 20px 48px 16px;
+  padding: 20px var(--transcript-pad-x) 16px;
 }
 
 .v6 .transcript-inner {
-  max-width: 720px;
+  max-width: var(--transcript-max);
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .v6 .message {
-  max-width: 720px;
+  max-width: var(--transcript-max);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
@@ -771,12 +749,12 @@
 
 .v6 .composer-area {
   flex: none;
-  padding: 12px 48px 16px;
+  padding: 12px var(--transcript-pad-x) 16px;
   background: var(--bg);
 }
 
 .v6 .ledger {
-  width: 364px;
+  width: var(--ledger-w);
   flex: none;
   background: var(--sf);
   border-left: 1px solid var(--ln);
@@ -963,7 +941,7 @@
 }
 
 .v6 .settings-rail {
-  width: 264px;
+  width: var(--rail-w);
   flex: none;
   background: var(--bg);
   border-right: 1px solid var(--ln);
@@ -1015,7 +993,7 @@
   .v6 .ledger,
   .v6 .ledger-drawer {
     position: fixed;
-    top: 48px;
+    top: var(--topbar-h);
     right: 0;
     bottom: 0;
     width: min(420px, 94vw);
