@@ -6,6 +6,7 @@ import type { PendingInteraction, PreparedSnapshot, ProjectRow, SessionView, Str
 import { applyStreamFrame, dropStreaming } from '../stream-model';
 import { compactText, contentBlocks, type ContentBlock } from '../transcript-content';
 import { groupToolMessages, isToolGroup, type ToolGroup } from './tool-group';
+import { describeToolCall } from './tool-summary';
 
 type Attachment = UploadedAttachment;
 
@@ -813,8 +814,9 @@ function toolSummary(content: unknown, isCall: boolean): string {
   const blocks = contentBlocks(content);
   if (isCall) {
     const call = blocks.find((block) => block.type === 'toolCall' || block.type === 'tool_use');
-    const raw = JSON.stringify(call?.arguments ?? call?.input ?? {}, null, 2);
-    return singleLine(raw);
+    const name = typeof call?.name === 'string' && call.name !== '' ? call.name : 'tool';
+    const args = call?.arguments ?? call?.input ?? {};
+    return singleLine(describeToolCall(name, args));
   }
   const text = blocks.filter((block) => block.type === 'text').map((block) => typeof block.text === 'string' ? block.text : '').join(' ');
   const imageCount = blocks.filter((block) => block.type === 'image').length;
