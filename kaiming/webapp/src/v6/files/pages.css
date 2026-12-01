@@ -8,6 +8,9 @@
 
 .v6 .fv-page {
   min-width: 0;
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
   min-height: 0;
   background: var(--sf);
   overflow: hidden;
@@ -577,6 +580,9 @@
 
 .v6 .ws-page {
   min-width: 0;
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
   min-height: 0;
   padding: 24px 28px;
   gap: 18px;

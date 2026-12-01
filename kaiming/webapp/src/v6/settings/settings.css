@@ -597,3 +597,9 @@
     width: 100%;
   }
 }
+
+/* Wide screens centre the settings pane in the main area; the rail stays where it is. */
+@media (min-width: 1600px) {
+  .v6 .stg-pane { margin-inline: auto; }
+  .v6 .stg-pane.usage { max-width: 1280px; }
+}

@@ -508,3 +508,15 @@
 **验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1440 外观页按钮 `border=0`、组高 28px/按钮 26px；用量两卡 `x=304/864`、`w=544`、`y=262.375`，间距 16px；390 用量页两卡纵向堆叠为 `w=358`，`body.scrollWidth=390`；两个环境变量名完整显示（`scrollWidth=clientWidth`）。截图见 `.dev/work/v6-settings-polish-20261201/`。
 
 **边界**：普通 `.btn`（Providers 表单等）的边框不变；未改用量统计口径、路由、RPC 或设置读写。独立 `V6PolishReview` 两轮均 `passed`，第二轮确认 26px/8px 按钮指标与环境变量说明；报告见 `.dev/work/v6-settings-polish-20261201/review.md`。
+
+### 2026-12-01 · v6 进展自动跟随与大屏宽度
+
+**问题**：右侧 Task 账本的进展列表只有 390px 可视高度，而内容 521px；当前阶段推进到测试/结算时不会自动滚入视野。宽屏下各页面宽度策略不一致：对话固定 816px 外层、项目/工作区/文件占满剩余宽度、设置栏左对齐。
+
+**实现**：进展页签以 `currentStepIndex` 的当前阶段/轮次为锚点，在打开账本、切换 Task、阶段变化、从 Plan/报告切回时滚动自身容器到中间；成员耗时/工具/流更新不触发；手动滚动暂停跟随并显示“回到当前”，点击恢复；完成条件保持展开。`≥1600px` 对话外框 920px、正文 824px、composer 800px；项目/待办/任务/工作区最大 1440px 居中；文件 1600px 居中；设置 pane 居中、Usage 1280px；左栏与账本不变。
+
+**验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过；webapp 24 文件 / 161 用例通过。1568 账本打开/切回进展定位到 `scrollTop=192`；手动滚到 0 出现“回到当前”，点击回到 192；1920 与 2560 的项目/工作区 1440、文件 1600、Usage 1280，对话 920/824/800，所有实测 `body.scrollWidth == viewport`。截图见 `.dev/work/v6-ledger-follow-widths-20261201/`。
+
+**独立复核**：`FollowWidthReview` `passed`，无阻塞项；唯一 non-blocking 是 dev StrictMode 下首次 effect 的 rAF 被取消导致首次打开不滚动，生产构建不受影响。`FollowWidthTest` `passed`：1568/1599/1600/1920/2560 宽度、初始/手动/切回/重开/Task 切换均实测；负向控制以 1568 期望 920 正确失败。报告见 `.dev/work/v6-ledger-follow-widths-20261201/{review,test}.md`。
+
+**边界**：真实 Task 在实现前已结束，阶段变化瞬间未能现场观察；初始打开、Tab 切回、手动暂停/恢复已实测，阶段变化由 `activeKey`/effect 依赖与代码审查确认。未跑服务端全量套件，无 RPC/字段/权限变化。

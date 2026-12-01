@@ -1,8 +1,8 @@
-import { useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type { TaskDetail } from '../data/slot';
 import { StateGlyph, Icon } from '../design/Icon';
 import { Markdown } from './Markdown';
-import { flowOf } from './task-flow';
+import { currentStepIndex, flowOf } from './task-flow';
 import { rosterGroupsOf } from './roster';
 import { phaseLabel, taskStatusLabel } from './labels';
 import { Elapsed } from './Elapsed';
@@ -33,6 +33,66 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
   );
   const flow = flowOf({ task, members: flowMembersOf(detail), pendingQuestions });
   const groups = rosterGroupsOf(detail.members, task.phase);
+
+  // The progress tab follows the Task's own current phase, never individual member updates.
+  // A manual scroll pauses following; the explicit button resumes it.
+  const [followCurrent, setFollowCurrent] = useState(true);
+  const progressRef = useRef<HTMLDivElement | null>(null);
+  const stepRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const followRef = useRef(true);
+  const lastActiveKey = useRef<string | null>(null);
+  const lastTaskId = useRef<string | null>(null);
+  const suppressScrollUntil = useRef(0);
+  const activeIndex = currentStepIndex(task, groups, flow);
+  const activeStep = activeIndex >= 0 ? flow[activeIndex] : undefined;
+  const activeKey = `${task.taskId}:${task.phase}:${activeStep?.phase ?? ''}:${String(activeStep?.round ?? 0)}`;
+
+  const centerActive = (behavior: ScrollBehavior): void => {
+    const scroller = progressRef.current;
+    const target = stepRefs.current[activeIndex] ?? null;
+    if (scroller === null || target === null) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = scroller.scrollTop + (targetRect.top - scrollerRect.top) - (scroller.clientHeight - targetRect.height) / 2;
+    suppressScrollUntil.current = Date.now() + 900;
+    scroller.scrollTo({ top: Math.max(0, top), behavior });
+  };
+
+  useEffect(() => {
+    if (tab !== 'progress') {
+      lastActiveKey.current = null;
+      return undefined;
+    }
+    if (lastTaskId.current !== task.taskId) {
+      lastTaskId.current = task.taskId;
+      followRef.current = true;
+      setFollowCurrent(true);
+      lastActiveKey.current = null;
+    }
+    if (lastActiveKey.current === null) {
+      followRef.current = true;
+      setFollowCurrent(true);
+    }
+    if (activeIndex < 0 || activeKey === lastActiveKey.current || progressRef.current === null) return undefined;
+    lastActiveKey.current = activeKey;
+    if (!followRef.current) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      centerActive(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab, activeKey, task.taskId]);
+
+  const handleProgressScroll = (): void => {
+    if (Date.now() < suppressScrollUntil.current || !followRef.current) return;
+    followRef.current = false;
+    setFollowCurrent(false);
+  };
+
+  const resumeFollow = (): void => {
+    followRef.current = true;
+    setFollowCurrent(true);
+    centerActive(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  };
   const settled = detail.members.filter((member) => member.lastInputStatus === 'completed' || member.lastInputStatus === 'failed' || member.lastInputStatus === 'stopped' || member.lastInputStatus === 'interrupted').length;
   const statusKind = statusKindOf(task.status);
   const terminal = isTerminalStatus(task.status);
@@ -108,12 +168,13 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
         <button type="button" className={`tab${tab === 'report' ? ' on' : ''}`} onClick={() => setTab('report')}>报告{detail.results.length > 0 ? ` · ${detail.results.length}` : ''}</button>
       </div>
       {tab === 'progress' && (
-        <div className="col" style={{ overflow: 'auto', minHeight: 0, flex: 1 }}>
+        <div className="ledger-progress">
+          <div className="col ledger-progress-scroll" ref={progressRef} onScroll={handleProgressScroll}>
           <div className="col" style={{ padding: '14px 16px', gap: 2 }}>
             {flow.map((step, index) => {
               const group = step.kind === 'plan' ? undefined : groups[index];
               return (
-                <div key={`${step.phase}-${step.round}-${index}`} className={`ph ${step.kind}${step.done ? ' done' : ''}`} data-phase={step.phase}>
+                <div key={`${step.phase}-${step.round}-${index}`} className={`ph ${step.kind}${step.done ? ' done' : ''}`} data-phase={step.phase} ref={(node) => { stepRefs.current[index] = node; }}>
                   <div className="ph-node">
                     <span className={step.kind === 'run' && !step.done ? 'state-live' : undefined}><StateGlyph kind={step.done ? 'done' : step.kind === 'plan' ? 'plan' : step.kind === 'run' ? 'run' : step.kind === 'block' ? 'block' : step.kind === 'decide' ? 'decide' : 'idle'} /></span>
                     {index < flow.length - 1 && <span className={`ln${step.kind === 'plan' ? ' dash' : step.kind === 'run' ? ' run' : ''}`} />}
@@ -152,7 +213,14 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
                 </div>
               );
             })}
+            </div>
           </div>
+          {!followCurrent && activeIndex >= 0 && (
+            <button type="button" className="btn sm ledger-current-jump" onClick={resumeFollow} data-testid="v6-ledger-current">
+              <Icon name="chevronDown" size={12} />
+              回到当前
+            </button>
+          )}
         </div>
       )}
       {tab === 'plan' && (

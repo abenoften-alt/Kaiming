@@ -12,7 +12,7 @@ export function MessageView({ role, content, streaming }: { role: string; conten
     );
   }
   return (
-    <div className="msg-body" style={{ maxWidth: 720 }}>
+    <div className="msg-body">
       {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1))}
       {streaming && <span className="caret" />}
     </div>

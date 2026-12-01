@@ -144,6 +144,9 @@
 .v6 .composer-area { flex: none; padding: 10px 48px 14px; }
 .v6 .composer-inner { max-width: 720px; margin: 0 auto; width: 100%; }
 .v6 .ledger { width: 364px; flex: none; border-left: 1px solid var(--ln); background: var(--sf); display: flex; flex-direction: column; min-height: 0; }
+.v6 .ledger-progress { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.v6 .ledger-progress-scroll { overflow: auto; min-height: 0; flex: 1; }
+.v6 .ledger-current-jump { position: absolute; right: 14px; bottom: 12px; z-index: 1; background: var(--sf); box-shadow: 0 4px 14px rgba(21, 24, 28, 0.16); }
 .v6 .rail-footer { margin-top: auto; border-top: 1px solid var(--ln); padding-top: 8px; }
 .v6 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 50; display: flex; flex-direction: column; gap: 8px; }
 .v6 .toast { background: var(--ink); color: var(--inkfg); border-radius: 8px; padding: 9px 12px; font-size: 12px; max-width: 420px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
@@ -370,3 +373,11 @@
 .v6 .member-body .transcript-inner { max-width: 100%; padding: 16px 20px 20px; }
 .v6 .member-empty { padding: 24px 2px; color: var(--f3); font-size: 13px; }
 .v6 .member-foot { flex: none; padding: 8px 14px; background: var(--sf); border-top: 1px solid var(--ln); color: var(--f3); font-size: 12px; }
+
+/* On very wide screens a conversation grows only enough to keep its reading measure useful;
+   the ledger and rails stay fixed so the task controls do not drift away from the transcript. */
+@media (min-width: 1600px) {
+  .v6 .transcript-inner { max-width: 920px; }
+  .v6 .composer-inner { max-width: 800px; }
+  .v6 .msg-body { max-width: 100%; }
+}
