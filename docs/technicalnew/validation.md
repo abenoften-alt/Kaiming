@@ -544,3 +544,13 @@
 **实现**：`ProjectSwitcher` 项目行改用 App `openProject` 并关闭弹框；`openProject` 先设 `opening.current`、先推 URL，再打开目录，失败恢复旧 URL。添加表单加“浏览…”，复用 `fs.browse` 的当前路径/上一级/子目录/使用此目录；添加仍走 `project.open`。ChatScreen 恢复“压缩”按钮，`context.live=false`、processing/stopping 或压缩中禁用并显示原因；点击调用既有 `session.compact`，`compactOutcome` 统一六种结果文案；`tokenShort` 抽到 `chat/compact.ts`。
 
 **验证**：typecheck、build 通过；`v6-compact.test.ts`、`v6-chat-live.test.tsx`、`v6-transcript.test.ts`、`v6-isolation.test.ts` 共 17 用例通过。4173 实测切换 aijuese 后当前标签页 URL 为 `?project=p-bf1ebe130ae4`、rail 为 aijuese，targetId 未变、未新增 tab；切回 prepdex 正常。浏览从 `/Users/huyaohua` 进入 `.agents`、上一级返回、使用此目录回填 `/Users/huyaohua`，取消后项目仍为 4 条，没有创建项目；无效路径显示“读取目录失败：…”。prepdex 运行中会话 chip 为 `172k / 1.0M · 17%`，压缩按钮 disabled，title 为“会话正在运行，停止后才能压缩”；无实例时为“本进程没有这个会话实例，不能压缩”。未点击压缩以避免真实摘要模型调用。独立 `ShellRegressTest` `passed`，负向控制（临时副本改坏 `nothing` 文案）真实失败；最终树再次验证正常切换/浏览仍通过；报告见 `.dev/work/v6-shell-regressions-20261201/test.md`，截图 `test-browse.png`、`test-compact.png`。独立 `ShellRegressReview` `passed`；F1（失败切换恢复完整旧 URL 并使用 replace）和 F3（浏览错误文案前缀）已修，F2（独立 Test 负向控制）已由 test.md 覆盖；报告见同目录 `review.md`。
+
+**后续**：2026-12-02 起，上述独立“压缩”按钮改为旧页面的上下文档位面板，见下一条。
+
+### 2026-12-02 · v6 手动压缩面板对齐旧页面
+
+**问题**：v6 把压缩做成 chip 旁独立按钮；旧页面 `app/ContextMeter.tsx` 是上下文读数本身可点开面板，运行中仍能看占用，但“立即压缩”禁用并说明原因。v6 的独立按钮无法在运行中打开面板，且结果状态/自动压缩展示不完整。
+
+**实现**：新增 `src/v6/chat/ContextMeter.tsx`：读数 chip（模型、占用条、已用/窗口/百分比、`▾`）打开面板，显示已用/窗口/占比/自动压缩、估算说明和“立即压缩”；禁用集合为 `!context.live || processing/stopping || compacting || busy`，六种结果沿用 `compactOutcome`。面板使用 `v6-ctx-pop` 命名空间避免 classic `.ctx-pop` 的全局 `bottom` 规则把高度拉满。ChatScreen 删除独立按钮/局部 busy/旧 TokenChip，改传 `activity`、`compacting`、`session.compact`；`key={sessionId}` 清空切换会话后的旧面板和结果。服务端 `session.compact` 未改。
+
+**验证**：typecheck、build 通过；4 个定向文件 / 17 用例通过。4173 live idle prepdex 会话（`257k / 1.0M · 25.7%`）点击读数打开面板（340×209，非全高），显示已用/窗口/占比/自动压缩/立即压缩；用 fetch 拦截 `session.compact` 返回 `compacted 257k→100k`，点击后显示“已压缩：257k → 100k”，请求未走真实服务端，未触发摘要。切到无实例会话：面板可打开，按钮 disabled，原因“本进程没有这个会话实例，不能压缩”；切回 prepdex 后旧结果/面板消失。运行中条件沿用旧页面；当前浏览器没有可制造的运行中会话，条件由代码核对。独立 `CompactionTest` `passed`（负向控制真实失败）；独立 `CompactionReview` `passed`，无阻塞。未阻塞问题：面板/禁用/切会话尚无自动化组件覆盖，`aria-label` 未包含可见读数，面板 top 与 header 基准略有偏差；记录为后续细节。报告见 `.dev/work/v6-compaction-parity-20261202/`，截图 `test-panel.png`。

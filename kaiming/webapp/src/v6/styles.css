@@ -91,6 +91,14 @@
 .v6 .btn.ic { width: 32px; padding: 0; }
 .v6 .btn.ic.sm { width: 26px; }
 .v6 .chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--ln); background: var(--sf); font-size: 12px; color: var(--f2); white-space: nowrap; }
+.v6 .ctx-btn { cursor: pointer; }
+.v6 .ctx-btn:focus-visible { outline: 1px solid var(--run); outline-offset: 2px; }
+.v6 .ctx-caret { color: var(--f3); font-size: 9px; line-height: 1; }
+.v6 .ctx-btn:hover .ctx-caret { color: var(--f2); }
+.v6 .v6-ctx-pop { position: fixed; top: 56px; right: 16px; z-index: 60; width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ln2); border-radius: 8px; background: var(--sf); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22); }
+.v6 .v6-ctx-pop-h { font-weight: 600; }
+.v6 .v6-ctx-pop-rows { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 12px; color: var(--f2); }
+.v6 .v6-ctx-pop-rows > span:nth-child(odd) { color: var(--f3); }
 .v6 .kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--ln2); background: var(--sf); font-family: 'JetBrains Mono', Menlo, monospace; font-size: 11px; color: var(--f2); }
 .v6 .st { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 11px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .v6 .st.run { color: var(--run); background: var(--runbg); }

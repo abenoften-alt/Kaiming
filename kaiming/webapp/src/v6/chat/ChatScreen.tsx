@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type { ChiefSessionApi } from '../data/useSession';
-import { compactOutcome, tokenShort } from './compact';
+import { ContextMeter } from './ContextMeter';
 import type { WorkspaceApi } from '../data/useWorkspace';
 import type { RpcClient } from '../data/rpc';
 import type { PendingInteraction } from '../data/stream';
@@ -54,7 +54,6 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const [plan, setPlan] = useState<{ markdown: string; current: boolean } | null>(null);
   const [report, setReport] = useState<{ title: string; text: string } | null>(null);
   const [controlBusy, setControlBusy] = useState<'pause' | 'resume' | 'cancel' | null>(null);
-  const [compactBusy, setCompactBusy] = useState(false);
   const [memberChat, setMemberChat] = useState<{
     readonly sessionId: string;
     readonly label: string;
@@ -279,32 +278,8 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
     }
   };
 
-  const compactNow = async (): Promise<void> => {
-    if (compactBusy) return;
-    setCompactBusy(true);
-    try {
-      const result = await session.compact();
-      session.notify(compactOutcome(result), result.status === 'failed' ? 'error' : result.status === 'compacted' || result.status === 'nothing' ? 'success' : 'info');
-    } catch (error) {
-      session.notify(error instanceof Error ? error.message : String(error), 'error');
-    } finally {
-      setCompactBusy(false);
-    }
-  };
-
   const empty = rows.length === 0 && session.slot.items.length === 0 && session.slot.pendingEcho === null && session.status === 'connected';
   const context = session.slot.context;
-  const contextLive = context !== null && context.live;
-  const compactRunning = session.slot.busy === 'processing' || session.slot.busy === 'stopping';
-  const compactPending = compactBusy || session.slot.compacting;
-  const compactDisabled = !contextLive || compactRunning || compactPending;
-  const compactReason = !contextLive
-    ? '本进程没有这个会话实例，不能压缩'
-    : compactRunning
-      ? '会话正在运行，停止后才能压缩'
-      : compactPending
-        ? '正在压缩'
-        : '立即压缩上下文';
   const model = session.config?.modelId ?? '未知模型';
   const terminal = task !== null && isTerminalStatus(task.task.status);
   const memberChatMember = memberChat === null
@@ -344,17 +319,14 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           <Icon name="branch" size={13} />
         </button>
         <span className="sp" />
-        <TokenChip model={model} context={context} />
-        <button
-          type="button"
-          className="btn gh sm"
-          disabled={compactDisabled}
-          title={compactReason}
-          onClick={() => void compactNow()}
-          data-testid="v6-compact"
-        >
-          {compactPending ? '压缩中…' : '压缩'}
-        </button>
+        <ContextMeter
+          key={sessionId}
+          model={model}
+          context={context}
+          activity={session.slot.busy}
+          compacting={session.slot.compacting}
+          onCompact={session.compact}
+        />
         <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)} data-testid="v6-ledger-button">
           <Icon name="ledger" size={14} />
           账本
@@ -557,25 +529,6 @@ function titleOf(session: ChiefSessionApi): string {
     if (text !== '') return text.length > 60 ? `${text.slice(0, 59)}…` : text;
   }
   return '新会话';
-}
-
-function TokenChip({ model, context }: { model: string; context: ChiefSessionApi['slot']['context'] }): JSX.Element {
-  if (context === null) {
-    return <span className="chip" title="占用未知"><span className="mono t11">{model}</span><span className="mono t11">占用未知</span></span>;
-  }
-  const window = tokenShort(context.contextWindow);
-  const used = context.tokens === null ? '—' : tokenShort(context.tokens);
-  const percent = context.percent;
-  const color = percent === null ? 'var(--f3)' : percent >= 90 ? 'var(--bad)' : percent >= 70 ? 'var(--dec)' : 'var(--run)';
-  const percentLabel = percent === null ? '' : ` · ${Math.round(percent)}%`;
-  const bar = percent === null ? 0 : Math.min(100, Math.max(0, Math.round(percent)));
-  return (
-    <span className="chip" title={context.live ? '占用是对下一次请求的估算' : '本进程没有该会话实例'}>
-      <span className="mono t11">{model}</span>
-      {percent !== null && <span style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--in)', overflow: 'hidden', display: 'inline-block' }}><span style={{ display: 'block', width: `${String(bar)}%`, height: '100%', background: color }} /></span>}
-      <span className="mono t11">{used} / {window}{percentLabel}</span>
-    </span>
-  );
 }
 
 function InputErrorBanner({ error, onSettings, onRetry }: { error: NonNullable<ChiefSessionApi['slot']['inputError']>; onSettings: () => void; onRetry: () => void }): JSX.Element {
