@@ -187,13 +187,13 @@ export function SettingsPage({ rpc, projectId, theme, setTheme, onNavigate }: Se
         </div>
         <span className="sp" />
         <div className="col stg-rail-note">
-          <span className="b6" style={{ color: 'var(--fg)' }}>启动时设定，界面只读</span>
-          <span>沙箱：{sandbox}</span>
-          <span className="stg-mono stg-env">KAIMING_SANDBOX</span>
-          <span>专业名额：{quota}</span>
-          <span className="stg-mono stg-env">KAIMING_MAX_CONCURRENT_SPECIALISTS</span>
+          <span className="b6" style={{ color: 'var(--fg)' }}>启动时的环境变量，界面只读</span>
+          <span>沙箱模式：{sandbox}</span>
+          <span className="stg-mono stg-env" title="控制 bash 是否在操作系统沙箱内执行：auto / strict / off">KAIMING_SANDBOX</span>
+          <span>专业并发上限：{quota}</span>
+          <span className="stg-mono stg-env" title="同时运行的专业会话上限；主管与调查恢复不占名额">KAIMING_MAX_CONCURRENT_SPECIALISTS</span>
           {runtime === null && <span className="c-dec">运行参数读取失败</span>}
-          <span className="f3">修改后重启工作台生效；当前状态见顶栏。</span>
+          <span className="f3">沙箱限制命令执行边界；专业并发上限控制同时运行的专业会话数。修改后重启工作台生效；当前状态见顶栏。</span>
         </div>
         <a
           className="ri f2"
@@ -1010,7 +1010,7 @@ function ModelsPane({
         <span className="stg-seg" role="group" aria-label="作用域">
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={scope === 'global'}
             onClick={() => setScope('global')}
             disabled={saving !== null}
@@ -1020,7 +1020,7 @@ function ModelsPane({
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={scope === 'project'}
             onClick={() => setScope('project')}
             disabled={projectId === '' || saving !== null}
@@ -1221,7 +1221,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
         <span className="stg-seg" role="group" aria-label="用量作用域">
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={scope === 'project'}
             onClick={() => setScope('project')}
             disabled={projectId === ''}
@@ -1231,7 +1231,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={scope === 'all'}
             onClick={() => setScope('all')}
             data-testid="usage-scope-all"
@@ -1278,7 +1278,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
             </span>
           </div>
 
-          <div className="row stg-usage-panels">
+          <div className="stg-usage-panels">
             <UsagePanel
               title="按角色"
               testId="usage-by-role"
@@ -1422,7 +1422,7 @@ function AppearancePane({
         <span className="stg-seg" role="group" aria-label="主题">
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={theme === 'dark'}
             onClick={() => setTheme('dark')}
             data-testid="theme-dark"
@@ -1431,7 +1431,7 @@ function AppearancePane({
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={theme === 'light'}
             onClick={() => setTheme('light')}
             data-testid="theme-light"
@@ -1440,7 +1440,7 @@ function AppearancePane({
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={theme === 'system'}
             onClick={() => setTheme('system')}
             data-testid="theme-system"
@@ -1454,7 +1454,7 @@ function AppearancePane({
         <span className="stg-seg" role="group" aria-label="语言">
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed
             disabled
             data-testid="language-zh"
@@ -1463,7 +1463,7 @@ function AppearancePane({
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={false}
             disabled
             data-testid="language-en"
@@ -1478,7 +1478,7 @@ function AppearancePane({
         <span className="stg-seg" role="group" aria-label="密度">
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed
             disabled
             data-testid="density-comfortable"
@@ -1487,7 +1487,7 @@ function AppearancePane({
           </button>
           <button
             type="button"
-            className="btn sm stg-seg-btn"
+            className="stg-seg-btn"
             aria-pressed={false}
             disabled
             data-testid="density-compact"

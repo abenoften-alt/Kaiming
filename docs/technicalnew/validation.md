@@ -498,3 +498,13 @@
 **验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1440 设置页 rail 264px、shell 从 y=48 铺满 852px；390 设置页 rail 高约 51px、tabs 横排、无横向溢出；会话元数据保持一行，task id 显示为 `t-b7341f…`。独立 `V6VisualReview` 结论 `passed`，无阻塞项。
 
 **边界**：390px 顶栏品牌/运行状态换行与设置页“回到项目”只剩箭头是既有问题，不在本次范围；未改路由、请求、状态或设置读写。
+
+### 2026-12-01 · v6 设置页分段控件与用量双栏
+
+**问题**：分段选择器的按钮同时带 `btn sm` 与 `stg-seg-btn`，后加载的全局 `.btn` 覆盖了无边框规则，每个选项都有独立边框和圆角；用量页容器带 `row`，全局 `align-items:center` 覆盖 `flex-start`，按角色卡片比按模型卡片低约 99px，间距也只有 8px；设置左栏直接显示两个环境变量名，没有说明含义。
+
+**实现**：11 个分段按钮去掉 `btn sm`，`.stg-seg-btn` 补齐 26px 高、无边框/圆角、8px 横向内边距（与原型 `.btn.sm` 一致）；用量容器去掉 `row`，自身声明 `display:flex; gap:16px; align-items:flex-start`，面板用 `flex:1 1 0` + `width:0` 等宽；左栏标题改为“启动时的环境变量，界面只读”，把“沙箱/专业名额”改为“沙箱模式/专业并发上限”，环境变量名单独成行并补作用说明与重启提示。
+
+**验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1440 外观页按钮 `border=0`、组高 28px/按钮 26px；用量两卡 `x=304/864`、`w=544`、`y=262.375`，间距 16px；390 用量页两卡纵向堆叠为 `w=358`，`body.scrollWidth=390`；两个环境变量名完整显示（`scrollWidth=clientWidth`）。截图见 `.dev/work/v6-settings-polish-20261201/`。
+
+**边界**：普通 `.btn`（Providers 表单等）的边框不变；未改用量统计口径、路由、RPC 或设置读写。独立 `V6PolishReview` 两轮均 `passed`，第二轮确认 26px/8px 按钮指标与环境变量说明；报告见 `.dev/work/v6-settings-polish-20261201/review.md`。

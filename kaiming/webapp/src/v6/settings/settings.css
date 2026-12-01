@@ -39,10 +39,12 @@
   color: var(--f2);
 }
 
-.v6 .stg-env {
-  font-size: 11px;
+.v6 .stg-rail-note .stg-env {
+  font-size: 10.5px;
   color: var(--f3);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .v6 .stg-main {
@@ -344,11 +346,18 @@
 }
 
 .v6 .stg-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
   border: 0;
   border-radius: 0;
-  height: 30px;
   background: transparent;
   color: var(--f2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .v6 .stg-seg-btn[aria-pressed='true'] {
@@ -414,6 +423,7 @@
 }
 
 .v6 .stg-usage-panels {
+  display: flex;
   gap: 16px;
   align-items: flex-start;
   min-width: 0;
@@ -421,6 +431,7 @@
 
 .v6 .stg-usage-panel {
   flex: 1 1 0;
+  width: 0;
   min-width: 0;
   overflow: hidden;
 }
