@@ -520,3 +520,11 @@
 **独立复核**：`FollowWidthReview` `passed`，无阻塞项；唯一 non-blocking 是 dev StrictMode 下首次 effect 的 rAF 被取消导致首次打开不滚动，生产构建不受影响。`FollowWidthTest` `passed`：1568/1599/1600/1920/2560 宽度、初始/手动/切回/重开/Task 切换均实测；负向控制以 1568 期望 920 正确失败。报告见 `.dev/work/v6-ledger-follow-widths-20261201/{review,test}.md`。
 
 **边界**：真实 Task 在实现前已结束，阶段变化瞬间未能现场观察；初始打开、Tab 切回、手动暂停/恢复已实测，阶段变化由 `activeKey`/effect 依赖与代码审查确认。未跑服务端全量套件，无 RPC/字段/权限变化。
+
+### 2026-12-01 · v6 Git 工作区入口视觉修正
+
+**问题**：左栏底部 Git 工作区入口是普通 `<a>`，只有 `.row` 类，浏览器默认下划线；也没有原型中的独立卡片底与外框。
+
+**实现**：`.rail-footer a` 加 `text-decoration:none`、`margin:0 2px`、`padding:8px 10px`、6px 圆角、`--sf` 底和 1px `--ln` 外框；顶部间距 8→10px；分支符号 13px→12px、使用 `--fg`。点击、路由、宽度不变。
+
+**验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1568 实测入口 `x=10 y=813 w=227 h≈56`，`textDecoration=none`，padding `8px 10px`，背景白、外框 1px；390 `body.scrollWidth=390`。截图 `.dev/work/v6-workspace-entry-20261201/rail-footer-1568.png`。独立 `FooterReview` `passed`，无阻塞项；报告见 `.dev/work/v6-workspace-entry-20261201/review.md`。

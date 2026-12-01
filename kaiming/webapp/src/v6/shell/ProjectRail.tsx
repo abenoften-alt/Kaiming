@@ -131,7 +131,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
       {currentProject !== null && (
         <div className="rail-footer">
           <a className={`row${active === 'workspace' ? ' on' : ''}`} href={`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'workspace' ? 'page' : undefined}>
-            <span className="mono" style={{ fontSize: 13 }}>⎇</span>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--fg)' }}>⎇</span>
             <span className="col sp" style={{ gap: 0 }}>
               <span className="t13 b5">Git 工作区</span>
               <span className="t12 f2 ell">main + {currentProject.worktreeCount ?? 0} 个 Worktree</span>

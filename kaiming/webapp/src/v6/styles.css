@@ -147,7 +147,8 @@
 .v6 .ledger-progress { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .v6 .ledger-progress-scroll { overflow: auto; min-height: 0; flex: 1; }
 .v6 .ledger-current-jump { position: absolute; right: 14px; bottom: 12px; z-index: 1; background: var(--sf); box-shadow: 0 4px 14px rgba(21, 24, 28, 0.16); }
-.v6 .rail-footer { margin-top: auto; border-top: 1px solid var(--ln); padding-top: 8px; }
+.v6 .rail-footer { margin-top: auto; border-top: 1px solid var(--ln); padding-top: 10px; }
+.v6 .rail-footer a { margin: 0 2px; padding: 8px 10px; border-radius: 6px; background: var(--sf); box-shadow: 0 0 0 1px var(--ln); text-decoration: none; }
 .v6 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 50; display: flex; flex-direction: column; gap: 8px; }
 .v6 .toast { background: var(--ink); color: var(--inkfg); border-radius: 8px; padding: 9px 12px; font-size: 12px; max-width: 420px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
 .v6 .toast.err { background: var(--badbg); color: var(--bad); }
