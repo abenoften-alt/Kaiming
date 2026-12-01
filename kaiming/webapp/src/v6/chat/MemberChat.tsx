@@ -18,6 +18,7 @@ export interface MemberChatProps {
   readonly expectedKind: string;
   readonly member: TaskDetail['members'][number] | undefined;
   readonly onClose: () => void;
+  readonly onLink?: (href: string) => boolean;
 }
 
 /**
@@ -25,7 +26,7 @@ export interface MemberChatProps {
  * member never starts a write path or disturbs the chief transcript. The old workbench had the
  * same affordance; v6 kept the Task state but had no way to inspect the member that produced it.
  */
-export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKind, member, onClose }: MemberChatProps): JSX.Element {
+export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKind, member, onClose, onLink }: MemberChatProps): JSX.Element {
   const [slot, dispatch] = useReducer(slotReducer, undefined, emptySlot);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting');
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -98,6 +99,7 @@ export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKi
                 pendingEcho={null}
                 onCancelQueued={() => undefined}
                 onOpenTask={() => undefined}
+                onLink={onLink}
               />
             )}
             <WorkingLine busy={slot.busy} subject="member" />

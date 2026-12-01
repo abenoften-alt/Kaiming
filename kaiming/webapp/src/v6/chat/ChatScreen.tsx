@@ -16,6 +16,7 @@ import { MemberChat } from './MemberChat';
 import { isTerminalStatus } from './task-view';
 import { StateGlyph, Icon } from '../design/Icon';
 import { echoOf } from './interaction-model';
+import { useMarkdownFileLinks } from '../files/file-links';
 
 
 export interface ChatScreenProps {
@@ -103,6 +104,9 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   }, [rpc, projectId]);
 
   const task = session.slot.taskDetail;
+  const projectRoot = workspace.project?.realPath ?? '';
+  const openChatLink = useMarkdownFileLinks(projectId, projectRoot, null, onNavigate);
+  const openTaskLink = useMarkdownFileLinks(projectId, projectRoot, task?.task.taskId ?? null, onNavigate);
   const openMember = (memberSessionId: string): void => {
     const member = task?.members.find((entry) => entry.sessionId === memberSessionId);
     if (member === undefined) return;
@@ -397,7 +401,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             {session.slot.hasEarlier && (
               <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
             )}
-            {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} />}
+            {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} onLink={openChatLink} />}
             {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
             <WorkingLine busy={session.slot.busy} />
             {!atBottom && (
@@ -474,13 +478,13 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         narrow ? (
           <div className="ledger-overlay" onClick={() => setLedgerOpen(false)}>
             <div onClick={(event) => event.stopPropagation()} style={{ width: 'min(364px, calc(100vw - 24px))', height: '100%', marginLeft: 'auto' }}>
-              {task === null ? <EmptyLedger onClose={() => setLedgerOpen(false)} /> : <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onClose={() => setLedgerOpen(false)} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />}
+              {task === null ? <EmptyLedger onClose={() => setLedgerOpen(false)} /> : <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onClose={() => setLedgerOpen(false)} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} onLink={openTaskLink} />}
             </div>
           </div>
         ) : task === null ? (
           <EmptyLedger />
         ) : (
-          <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />
+          <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} onLink={openTaskLink} />
         )
       )}
       {memberChat !== null && (
@@ -493,6 +497,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           expectedKind={memberChatMember?.expectedKind ?? memberChat.expectedKind}
           member={memberChatMember}
           onClose={() => setMemberChat(null)}
+          onLink={openTaskLink}
         />
       )}
     </>

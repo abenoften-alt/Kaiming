@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import MarkdownIt from 'markdown-it';
+import { hrefOfEvent } from '../files/link-target';
 import { hasLanguage, highlightToHtml, registerLanguages } from '../design/highlight';
 import { takeHighlightBudget, waitForHighlight } from '../design/highlight-queue';
 
@@ -52,14 +53,33 @@ function CodeBlock({ code, language }: CodeBlockProps) {
 // (The previous useMemoState helper double-consumed the highlight budget and fought the
 // queue: lazy useState + keyed remount replaces it.)
 
-export function Markdown({ text }: { text: string }) {
+export interface MarkdownProps {
+  readonly text: string;
+  /**
+   * A click on a link. Return true when handled (project file, outside path or real URL), false
+   * for a fragment the current page should scroll to itself.
+   */
+  readonly onLink?: (href: string) => boolean;
+}
+
+export function Markdown({ text, onLink }: MarkdownProps) {
   const blocks = useMemo(() => splitTopLevelFences(text), [text]);
   return (
     <>
       {blocks.map((block, index) =>
         block.kind === 'fence'
           ? <CodeBlock key={`${index}:${block.code.length}:${block.code.slice(-24)}`} code={block.code} language={block.language} />
-          : <div key={index} dangerouslySetInnerHTML={{ __html: markdownIt.render(block.text) }} />,
+          : (
+            <div
+              key={index}
+              onClick={onLink === undefined ? undefined : (event) => {
+                const href = hrefOfEvent(event.target);
+                if (href === undefined) return;
+                if (onLink(href)) event.preventDefault();
+              }}
+              dangerouslySetInnerHTML={{ __html: markdownIt.render(block.text) }}
+            />
+          ),
       )}
     </>
   );

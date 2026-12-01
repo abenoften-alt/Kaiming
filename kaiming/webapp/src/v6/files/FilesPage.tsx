@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'rea
 import { RpcClient, RpcError } from '../data/rpc';
 import { Icon, StateGlyph } from '../design/Icon';
 import { Markdown } from '../chat/Markdown';
+import { hrefOfEvent, resolveLink } from './link-target';
 import { hasLanguage, highlightToHtml } from '../design/highlight';
 import './pages.css';
 
@@ -85,12 +86,6 @@ interface LoadedLocation {
 
 type FileKind = 'text' | 'image' | 'video' | 'audio' | 'binary';
 
-type LinkTarget =
-  | { readonly kind: 'external'; readonly href: string }
-  | { readonly kind: 'anchor' }
-  | { readonly kind: 'project'; readonly path: string }
-  | { readonly kind: 'outside'; readonly path: string };
-
 const IMAGE_EXTENSIONS: Readonly<Record<string, true>> = {
   png: true, jpg: true, jpeg: true, gif: true, webp: true, avif: true, bmp: true, ico: true, svg: true,
 };
@@ -120,8 +115,6 @@ const LANGUAGE_OF_EXTENSION: Readonly<Record<string, string>> = {
   md: 'markdown', markdown: 'markdown', diff: 'diff', patch: 'diff',
   dockerfile: 'dockerfile', makefile: 'makefile',
 };
-
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 export function FilesPage({
   rpc,
@@ -716,7 +709,7 @@ export function FilesPage({
               text={body.text}
               path={body.path}
               root={currentRoot}
-              onOpenProject={(path) => void openTarget(path, null)}
+              onOpenProject={(path, line) => void openTarget(path, line)}
               onOutside={(path) => setOutside(path)}
             />
           )}
@@ -969,7 +962,7 @@ function MarkdownDocument({
   text: string;
   path: string;
   root: string;
-  onOpenProject: (path: string) => void;
+  onOpenProject: (path: string, line: number | null) => void;
   onOutside: (path: string) => void;
 }): JSX.Element {
   const baseDir = baseDirOf(path);
@@ -986,7 +979,7 @@ function MarkdownDocument({
           // A report's links are references, never routes: the viewer resolves every other anchor
           // against the document that wrote it.
           event.preventDefault();
-          if (target.kind === 'project') onOpenProject(target.path);
+          if (target.kind === 'project') onOpenProject(target.path, target.line);
           else if (target.kind === 'outside') onOutside(target.path);
           else window.open(target.href, '_blank', 'noopener,noreferrer');
         }}
@@ -1140,68 +1133,4 @@ function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** The `href` of the anchor a click landed on, if it landed on one. */
-function hrefOfEvent(target: EventTarget | null): string | undefined {
-  if (!(target instanceof Element)) return undefined;
-  const anchor = target.closest('a[href]');
-  if (anchor === null) return undefined;
-  return anchor.getAttribute('href') ?? undefined;
-}
-
-function resolveLink(href: string, projectRoot: string, baseDir: string): LinkTarget {
-  const trimmed = href.trim();
-  if (trimmed === '' || trimmed.startsWith('#')) return { kind: 'anchor' };
-  if (trimmed.startsWith('file://')) {
-    return classifyAbsolute(decodePath(trimmed.slice('file://'.length).replace(/[?#].*$/, '')), projectRoot);
-  }
-  if (SCHEME.test(trimmed)) return { kind: 'external', href: trimmed };
-  const pathOnly = decodePath(trimmed.replace(/[?#].*$/, ''));
-  if (pathOnly === '') return { kind: 'anchor' };
-  if (pathOnly.startsWith('/')) return classifyAbsolute(pathOnly, projectRoot);
-  return classifyRelative(pathOnly, baseDir);
-}
-
-function classifyAbsolute(path: string, projectRoot: string): LinkTarget {
-  const root = normalizeAbsolute(projectRoot);
-  const full = normalizeAbsolute(path);
-  if (root !== '' && full !== root && full.startsWith(`${root}/`)) {
-    return { kind: 'project', path: full.slice(root.length + 1) };
-  }
-  if (root !== '' && full === root) return { kind: 'project', path: '.' };
-  return { kind: 'outside', path: full };
-}
-
-function classifyRelative(path: string, baseDir: string): LinkTarget {
-  const parts = baseDir.split('/').filter((part) => part !== '' && part !== '.');
-  for (const segment of path.split('/')) {
-    if (segment === '' || segment === '.') continue;
-    if (segment === '..') {
-      // Above the project root the viewer cannot read the target; say so instead of guessing.
-      if (parts.length === 0) return { kind: 'outside', path };
-      parts.pop();
-      continue;
-    }
-    parts.push(segment);
-  }
-  return { kind: 'project', path: parts.length === 0 ? '.' : parts.join('/') };
-}
-
-function normalizeAbsolute(path: string): string {
-  const parts: string[] = [];
-  for (const segment of path.replace(/\\/g, '/').split('/')) {
-    if (segment === '' || segment === '.') continue;
-    if (segment === '..') parts.pop();
-    else parts.push(segment);
-  }
-  return `/${parts.join('/')}`;
-}
-
-function decodePath(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }

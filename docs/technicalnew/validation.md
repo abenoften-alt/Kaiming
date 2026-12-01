@@ -528,3 +528,11 @@
 **实现**：`.rail-footer a` 加 `text-decoration:none`、`margin:0 2px`、`padding:8px 10px`、6px 圆角、`--sf` 底和 1px `--ln` 外框；顶部间距 8→10px；分支符号 13px→12px、使用 `--fg`。点击、路由、宽度不变。
 
 **验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1568 实测入口 `x=10 y=813 w=227 h≈56`，`textDecoration=none`，padding `8px 10px`，背景白、外框 1px；390 `body.scrollWidth=390`。截图 `.dev/work/v6-workspace-entry-20261201/rail-footer-1568.png`。独立 `FooterReview` `passed`，无阻塞项；报告见 `.dev/work/v6-workspace-entry-20261201/review.md`。
+
+### 2026-12-01 · v6 聊天文件链接打开文件页
+
+**问题**：聊天、Plan、报告正文里的宿主绝对路径（例如 `/Users/.../AGENTS.md:24`）没有在点击时解析，浏览器把它当当前站点路由，得到 `http://127.0.0.1:4173/Users/...` 404；`FilesPage` 只在自身 Markdown 里解析，且不识别末尾行号。
+
+**实现**：新增 v6 `files/link-target.ts`（宿主绝对路径、`file://`、相对路径、外链、锚点、项目外路径；末尾 `:24` → `line:24`，`:0` 不伪造行号；项目根回退保留 `.`，`file://localhost/...` 走 URL pathname）与 `files/file-links.ts`（项目路径导航 `/v6/files?path=…&line=…`，项目外 toast，外链新标签）。`Markdown` 增加可选 `onLink`，接入聊天正文、成员会话、Task Plan/报告、项目页报告；`FilesPage` 改用同一解析器并把行号交给源码定位。
+
+**验证**：`npm --prefix kaiming/webapp test -- v6-link-target.test.ts v6-transcript.test.ts v6-chat-live.test.tsx v6-isolation.test.ts`：4 文件 / 22 用例通过；typecheck、build 通过。4173 现有 prepdex 会话点击「一级规则」后地址为 `/v6/files?project=p-58ad582e022a&path=AGENTS.md&line=24`，源码第 24 行为 `## 一级约束：指定原型必须沿用`，浏览器未请求 `/Users/...`。独立 `LinksTest` `passed`，负向控制（临时副本移除 `splitLine`）按预期失败；报告见 `.dev/work/v6-chat-file-links-20261201/test.md`，截图 `test-click.png`。独立 `LinksReview` `passed`，无阻塞；F1（项目根 `''`）与 F2（`file://localhost` 误判相对）已在最终代码修复并覆盖，报告见同目录 `review.md`。

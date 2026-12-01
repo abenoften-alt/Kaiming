@@ -11,16 +11,17 @@ export interface TranscriptViewProps {
   readonly pendingEcho: { readonly inputId: string; readonly content: readonly ContentBlock[] } | null;
   readonly onCancelQueued: (inputId: string) => void;
   readonly onOpenTask: (taskId: string) => void;
+  readonly onLink?: (href: string) => boolean;
 }
 
-export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOpenTask }: TranscriptViewProps): JSX.Element {
+export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOpenTask, onLink }: TranscriptViewProps): JSX.Element {
   return (
     <>
       {rows.map((row) => {
         if (row.kind === 'message') {
           return (
             <div key={row.key} className={row.message.role === 'user' ? 'message user' : 'message'}>
-              <MessageView role={row.message.role} content={row.content} streaming={row.message.streaming === true} />
+              <MessageView role={row.message.role} content={row.content} streaming={row.message.streaming === true} onLink={onLink} />
             </div>
           );
         }
@@ -31,7 +32,7 @@ export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOp
       })}
       {pendingEcho !== null && (
         <div className="message user">
-          <MessageView role="user" content={pendingEcho.content} streaming={false} />
+          <MessageView role="user" content={pendingEcho.content} streaming={false} onLink={onLink} />
         </div>
       )}
       {queued.map((input) => (

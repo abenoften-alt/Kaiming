@@ -7,6 +7,7 @@ import { Markdown } from '../chat/Markdown';
 import { formatDuration } from '../chat/transcript';
 import { BacklogDrawer, type BacklogItemView, type BacklogIssueView, type BacklogTaskRefView } from './BacklogDrawer';
 import './project-pages.css';
+import { useMarkdownFileLinks } from '../files/file-links';
 
 export interface ProjectPageProps {
   readonly rpc: RpcClient;
@@ -757,6 +758,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
   const projectFile = useProjectFile(rpc, projectId);
   const taskIdSelected = tab === 'tasks' ? selected : null;
   const taskDetail = useTaskDetail(rpc, projectId, taskIdSelected);
+  const openReportLink = useMarkdownFileLinks(projectId, aggregate.row?.realPath ?? '', taskIdSelected, onNavigate);
 
   const [addTitle, setAddTitle] = useState('');
   const [addBusy, setAddBusy] = useState(false);
@@ -1387,7 +1389,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                             </button>
                           </div>
                           {report.truncated && <span className="t12 c-dec">报告被截断，完整内容请到文件里查看。</span>}
-                          <div className="v6p-report-body"><Markdown text={report.text} /></div>
+                          <div className="v6p-report-body"><Markdown text={report.text} onLink={openReportLink} /></div>
                           {report.relativePath !== null && (
                             <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>在文件里看报告</button>
                           )}

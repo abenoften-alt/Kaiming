@@ -3,26 +3,26 @@ import type { ContentBlock } from '../data/slot';
 import { Markdown } from './Markdown';
 import { ThinkingBlock } from './ThinkingBlock';
 
-export function MessageView({ role, content, streaming }: { role: string; content: readonly ContentBlock[]; streaming: boolean }): JSX.Element {
+export function MessageView({ role, content, streaming, onLink }: { role: string; content: readonly ContentBlock[]; streaming: boolean; onLink?: (href: string) => boolean }): JSX.Element {
   if (role === 'user') {
     return (
       <div className="u">
-        {content.map((block, index) => renderBlock(block, `u-${index}`, true))}
+        {content.map((block, index) => renderBlock(block, `u-${index}`, true, false, onLink))}
       </div>
     );
   }
   return (
     <div className="msg-body">
-      {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1))}
+      {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1, onLink))}
       {streaming && <span className="caret" />}
     </div>
   );
 }
 
-function renderBlock(block: ContentBlock, key: string, user: boolean, live = false): JSX.Element | null {
+function renderBlock(block: ContentBlock, key: string, user: boolean, live = false, onLink?: (href: string) => boolean): JSX.Element | null {
   if (block.type === 'text') {
     if (block.text.trim() === '') return null;
-    return <Markdown key={key} text={block.text} />;
+    return <Markdown key={key} text={block.text} onLink={onLink} />;
   }
   if (block.type === 'thinking') {
     return <ThinkingBlock key={key} text={block.thinking} live={live} />;

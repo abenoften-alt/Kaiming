@@ -13,6 +13,7 @@ export interface TaskLedgerProps {
   readonly pendingQuestions: number;
   readonly plan: { readonly markdown: string; readonly current: boolean } | null;
   readonly report: { readonly title: string; readonly text: string } | null;
+  readonly onLink?: (href: string) => boolean;
   readonly onClose?: (() => void) | undefined;
   readonly onOpenMember: (sessionId: string) => void;
   readonly onLoadPlan: () => void;
@@ -23,7 +24,7 @@ export interface TaskLedgerProps {
 
 type Tab = 'progress' | 'plan' | 'report';
 
-export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onOpenMember, onLoadPlan, onLoadReport, onControl, controlBusy }: TaskLedgerProps): JSX.Element {
+export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onOpenMember, onLoadPlan, onLoadReport, onControl, controlBusy, onLink }: TaskLedgerProps): JSX.Element {
   const [tab, setTab] = useState<Tab>('progress');
   const { task } = detail;
 
@@ -225,7 +226,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
       )}
       {tab === 'plan' && (
         <div className="col" style={{ overflow: 'auto', minHeight: 0, flex: 1, padding: '14px 16px' }}>
-          {plan === null ? <div className="t13 f3">正在读取 Plan…</div> : <Markdown text={plan.markdown} />}
+          {plan === null ? <div className="t13 f3">正在读取 Plan…</div> : <Markdown text={plan.markdown} onLink={onLink} />}
         </div>
       )}
       {tab === 'report' && (
@@ -242,7 +243,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
           ) : (
             <>
               <div className="row"><span className="b6">{report.title}</span></div>
-              <Markdown text={report.text} />
+              <Markdown text={report.text} onLink={onLink} />
             </>
           )}
         </div>
