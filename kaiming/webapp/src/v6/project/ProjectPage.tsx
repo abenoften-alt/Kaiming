@@ -926,7 +926,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           待办 <span className="t12 f3">{backlog.loaded ? String(openBacklogCount) : ''}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'tasks'} className={`tab${tab === 'tasks' ? ' on' : ''}`} onClick={() => navigateTab('tasks')}>
-          任务 <span className="t12 f3">{tasksState.loaded ? `${String(openTaskCount)}${tasksState.hasMore ? '+' : ''} 进行中 · ${String(totalTaskCount)}` : ''}</span>
+          任务 <span className="t12 f3">{tasksState.loaded ? `${String(openTaskCount)}${tasksState.hasMore ? '+' : ''} 进行中 · 共 ${String(totalTaskCount)}` : ''}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'modules'} className={`tab${tab === 'modules' ? ' on' : ''}`} onClick={() => navigateTab('modules')}>
           模块 <span className="t12 f3">{projectFile.loading ? '…' : modules === null ? '' : String(modules.rows.length)}</span>
@@ -957,11 +957,11 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           )}
 
           <div className="row v6p-flow">
-            <span className="row v6p-stat"><b>{board.ideas.length}</b><span className="t13 f2">想法</span></span>
-            <span className="row v6p-stat"><b>{board.designing.length}</b><span className="t13 f2">设计中</span></span>
-            <span className="row v6p-stat"><b>{board.ready.length}</b><span className="t13 f2">就绪</span></span>
-            <span className="row v6p-stat"><b className={board.implementing.length > 0 ? 'c-run' : ''}>{board.implementing.length}</b><span className="t13 f2">实施中</span></span>
-            <span className="row v6p-stat"><b>{doneBacklogCount}</b><span className="t13 f2">已完成</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ideas.length) : '…'}</b><span className="t13 f2">想法</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.designing.length) : '…'}</b><span className="t13 f2">设计中</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ready.length) : '…'}</b><span className="t13 f2">就绪</span></span>
+            <span className="row v6p-stat"><b className={backlog.loaded && board.implementing.length > 0 ? 'c-run' : ''}>{backlog.loaded ? String(board.implementing.length) : '…'}</b><span className="t13 f2">实施中</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(doneBacklogCount) : '…'}</b><span className="t13 f2">已完成</span></span>
             {pendingCount > 0 && (
               <button type="button" className="row v6p-decide" onClick={() => onNavigate(inboxHref(projectId))}>
                 <StateGlyph kind="decide" size={12} />
@@ -988,32 +988,34 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
             </label>
           </div>
 
-          <div className="col v6p-direct">
-            <span className="cap">直接工作 · 没有关联待办</span>
-            {direct.length === 0 && <span className="t12 f3">没有正在直接工作的 Task。</span>}
-            {direct.map((task) => {
-              const pendingQuestion = pending.byTask.get(task.taskId);
-              return (
-                <button
-                  key={task.taskId}
-                  type="button"
-                  className="row card v6p-direct-row"
-                  onClick={() => openSession(pendingQuestion?.sourceSessionId ?? task.chiefSessionId)}
-                >
-                  <StateGlyph kind={statusView(task.status).glyph} size={13} />
-                  <span className="mono t11">{task.taskId}</span>
-                  <span className="sp ell">{task.goal}</span>
-                  {pendingQuestion !== undefined && <span className="tag new">等你回答</span>}
-                  <span className="chip">{kindLabel(task.workKind, task.type)}</span>
-                  <span className="t12 f2">{taskStatusLabel(task.status)}{task.phase === undefined ? '' : ` · ${phaseLabel(task.phase)}`}</span>
-                </button>
-              );
-            })}
-          </div>
+          {(direct.length > 0 || tasksState.loading) && (
+            <div className="col v6p-direct">
+              <span className="cap">直接工作 · 没有关联待办</span>
+              {tasksState.loading && <span className="t12 f3">正在读取 Task…</span>}
+              {direct.map((task) => {
+                const pendingQuestion = pending.byTask.get(task.taskId);
+                return (
+                  <button
+                    key={task.taskId}
+                    type="button"
+                    className="row card v6p-direct-row"
+                    onClick={() => openSession(pendingQuestion?.sourceSessionId ?? task.chiefSessionId)}
+                  >
+                    <StateGlyph kind={statusView(task.status).glyph} size={13} />
+                    <span className="mono t11">{task.taskId}</span>
+                    <span className="sp ell">{task.goal}</span>
+                    {pendingQuestion !== undefined && <span className="tag new">等你回答</span>}
+                    <span className="chip">{kindLabel(task.workKind, task.type)}</span>
+                    <span className="t12 f2">{taskStatusLabel(task.status)}{task.phase === undefined ? '' : ` · ${phaseLabel(task.phase)}`}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {backlog.loading && backlog.data.items.length === 0 && <div className="v6p-empty">正在读取待办…</div>}
 
-          {!backlog.loading && (
+          {backlog.loaded && (
             <div className="v6p-lanes">
               {([
                 ['ideas', '想法', board.ideas, '无规格引用', '暂无想法'],
@@ -1085,7 +1087,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
             </details>
           )}
 
-          {!backlog.loading && backlog.data.items.length === 0 && direct.length === 0 && (
+          {backlog.loaded && backlog.data.items.length === 0 && direct.length === 0 && (
             <div className="v6p-empty">还没有待办。记一条想法，或在对话里让主管记下来。</div>
           )}
 

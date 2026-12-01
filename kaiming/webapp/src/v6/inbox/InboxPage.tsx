@@ -382,7 +382,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
 
       {loading && visible.length === 0 && <div className="v6p-empty">正在读取这个项目的待答问题…</div>}
       {!loading && visible.length === 0 && error === null && (
-        <div className="v6p-empty">这个项目没有待答问题。处理完这里，工作会自己继续。</div>
+        <div className="v6p-empty">这个项目目前没有待答问题。</div>
       )}
 
       <div className="v6p-inbox-list">

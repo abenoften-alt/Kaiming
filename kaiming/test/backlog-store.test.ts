@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -170,6 +170,32 @@ describe('parsing', () => {
     writeFileSync(join(cwd, 'docs', 'spec.md'), '# spec\n', 'utf8');
     const after = readBacklog(cwd);
     expect(after.warnings.some((warning) => warning.reason.includes('规格引用不存在：docs/spec.md'))).toBe(false);
+  });
+
+  it('checks spec existence without starting Git for every reference', () => {
+    const { cwd, path } = projectWith();
+    const bin = mkdtempSync(join(tmpdir(), 'kaiming-fake-git-'));
+    dirs.push(bin);
+    const marker = join(bin, 'called');
+    const fakeGit = join(bin, 'git');
+    writeFileSync(fakeGit, `#!/bin/sh\nprintf 'called\\n' >> '${marker}'\nexit 1\n`, 'utf8');
+    chmodSync(fakeGit, 0o755);
+    mkdirSync(join(cwd, 'docs'), { recursive: true });
+    const lines = ['# 待办', '', '## 未完成', ''];
+    for (let index = 1; index <= 20; index += 1) {
+      writeFileSync(join(cwd, 'docs', `spec-${String(index)}.md`), '# spec\n', 'utf8');
+      lines.push(`### B-${String(index)} 规格 ${String(index)}`, '- 状态: open', `- 规格: docs/spec-${String(index)}.md`, '');
+    }
+    writeFileSync(path, lines.join('\n'), 'utf8');
+    const previous = process.env.PATH;
+    process.env.PATH = `${bin}:${previous ?? ''}`;
+    try {
+      const read = readBacklog(cwd);
+      expect(read.warnings).toEqual([]);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      process.env.PATH = previous;
+    }
   });
 });
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseRef, resolveRef } from '../src/runtime/refs.ts';
+import { parseRef, refExists, resolveRef } from '../src/runtime/refs.ts';
 
 const dirs: string[] = [];
 
@@ -11,6 +11,18 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe('refExists', () => {
+  it('answers file existence without reading the body or asking Git', () => {
+    const cwd = project();
+    writeFileSync(join(cwd, 'spec.md'), '# 规格\n', 'utf8');
+    expect(refExists(cwd, 'spec.md')).toBe(true);
+    expect(refExists(cwd, 'spec.md#不存在的标题')).toBe(true);
+    expect(refExists(cwd, 'missing.md')).toBe(false);
+    expect(refExists(cwd, '../outside.md')).toBe(false);
+    expect(refExists(cwd, 'jira:PROJ-12')).toBe(false);
+  });
 });
 
 function project(): string {

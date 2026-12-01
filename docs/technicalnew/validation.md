@@ -466,3 +466,25 @@
 - 独立 Review：`NavMemberReview` 最终 `passed`（P2 实时成员耗时、P3 chat→chat 断言与 archived aria-current 已修复并复核）。独立 Test：`NavMemberTest` 最终四命令全通过、`passed`；负向控制覆盖文件/工作区页会话跳转、键盘焦点、只读成员抽屉与报告按钮命中。
 
 **边界**：成员抽屉只读；390 仍只验证无横向溢出；未改服务端 session/stream/Task 协议。独立 Review/Test 证据见 `.dev/work/v6-nav-member-chat-20261201/`。
+
+### 2026-12-01 · v6 其他页面与 backlog 读路径
+
+**问题**：真实项目 `prepdex` 的 `backlog.list` 从 5.7s 才返回；`freshSpecWarnings` 与 `parseBacklog` 对每条 `规格` 调用 `resolveRef`，后者为计算 Git blob 版本对每个引用同步启动 3 次 `git`。同步子进程阻塞 Node 事件循环，连带同批 `project.list`/`session.stream.prepare`/静态资源延迟或中断，页面刷新出现 6–24s 空档。项目页加载期间把未读取的统计显示为 0，并在无直接 Task 时重复空句；等你决定页空态与页脚重复说明。
+
+**实现**：
+- `refs.refExists`：只做引用解析、项目内路径、普通文件与可读性判断，不读全文、不启动 Git。
+- `backlog-store` 的解析期与缓存期规格警告都改用 `refExists`；缺失文案与写路径语义不变。
+- 项目页统计在 backlog 加载完成前显示 `…`；直接工作区无直接 Task 时隐藏；任务页签改为“N 进行中 · 共 M”。
+- 等你决定页空态只保留“这个项目目前没有待答问题。”，页脚说明保留一次。
+
+**验证**：
+- 隔离端口 4183 + 复制数据目录运行新代码：`backlog.list` 冷读 **18ms**、热读 **5ms**（旧代码同数据 **5678ms**）；`project.list` 109ms。
+- 同一隔离实例页面实测：项目/文件/等你决定/工作区页 `goto+700ms` 均在 0.79–0.92s；API 最大 165ms。旧实例刷新时 `backlog.list` 同批约 6160ms，文件页一次刷新 24.6s。
+- 独立 Test 复核（`PagesPerfTest`）：同一真实 backlog 在新进程冷读旧代码 **6087.3ms**、新代码 **7.9ms**；最大事件循环间隔旧 **12996.7ms**、新 **11.3ms**。用 1200ms RPC 延迟捕获项目页加载态时，五个统计均显示 `…`，从未显示 0。
+- `npx vitest run test/backlog-store.test.ts test/refs.test.ts test/backlog-rpc.test.ts test/server-read.test.ts`：4 文件 / 74 用例通过；新增“假 git”负向控制。旧提交 `864d88a` 上运行同一测试得到 2 failed：`existsSync(marker)` 为 true（逐引用启动了 git），且 `refExists` 不存在；新代码上 marker 不存在、`refExists` 测试通过。
+- `npm --prefix webapp test -- --run`：24 / 161 通过；`npx tsc --noEmit` 通过；`npm --prefix webapp run build` 通过。
+- 浏览器复核：项目页加载显示 `… 想法 … 设计中…`，完成后 `36 就绪`；“任务 1 进行中 · 共 9”；无直接 Task 时不再出现“直接工作”空块；等你决定页只出现一次完整空态句。
+
+**独立复核**：`PagesPerfReview` 两轮均 `passed`；第二轮确认任务读取失败时不再残留“正在读取 Task…”，backlog 读取失败时不再显示“还没有待办”空句。`PagesPerfTest` 最终 `passed`：类型检查/24 文件 161 用例/构建通过；实际阻断 `task.list` 与 `backlog.list` 的错误态均有错误横幅、无假加载/假空态。报告见 `.dev/work/v6-pages-perf-20261201/{review,test}.md`。
+
+**边界**：未重启用户正在使用的 4173 进程；上述后端数字来自隔离 4183 + 数据副本。4173 采用新代码需要重启工作台。

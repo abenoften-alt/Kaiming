@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export interface ParsedRef {
@@ -69,6 +69,29 @@ export function parseRef(ref: string): ParsedRef {
 function insideProject(cwd: string, target: string): boolean {
   const rel = relative(resolve(cwd), target);
   return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+}
+
+/**
+ * Whether a reference names a readable file inside the project. This is the cheap question the
+ * backlog asks on every read: it must not read the whole target or ask Git for a blob version,
+ * because a backlog with many `规格` lines would otherwise start a Git process per reference.
+ */
+export function refExists(projectCwd: string, ref: string): boolean {
+  let parsed: ParsedRef;
+  try {
+    parsed = parseRef(ref);
+  } catch {
+    return false;
+  }
+  const target = resolve(projectCwd, parsed.path);
+  if (!insideProject(projectCwd, target)) return false;
+  try {
+    if (!existsSync(target) || !statSync(target).isFile()) return false;
+    accessSync(target, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function sha256(text: string): string {

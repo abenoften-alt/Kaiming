@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { parseRef, resolveRef } from './refs.ts';
+import { parseRef, refExists } from './refs.ts';
 
 export const BACKLOG_FILE = join('.dev', 'backlog.md');
 
@@ -497,8 +497,7 @@ export function parseBacklog(
     const specRefs = allValues('spec');
     if (cwd !== '') {
       for (const ref of specRefs) {
-        const resolved = resolveRef(cwd, ref);
-        if (!resolved.exists) {
+        if (!refExists(cwd, ref)) {
           warnings.push({
             line: rawStart + 1,
             excerpt: excerptOf(line),
@@ -621,7 +620,7 @@ function freshSpecWarnings(cwd: string, result: BacklogReadResult): BacklogReadR
   const warnings = result.warnings.filter((warning) => !warning.reason.startsWith('规格引用不存在：'));
   for (const item of result.items) {
     for (const ref of item.specRefs) {
-      if (!resolveRef(cwd, ref).exists) {
+      if (!refExists(cwd, ref)) {
         warnings.push({ line: item.line, excerpt: item.title, reason: `规格引用不存在：${ref}`, id: item.id });
       }
     }
