@@ -536,3 +536,11 @@
 **实现**：新增 v6 `files/link-target.ts`（宿主绝对路径、`file://`、相对路径、外链、锚点、项目外路径；末尾 `:24` → `line:24`，`:0` 不伪造行号；项目根回退保留 `.`，`file://localhost/...` 走 URL pathname）与 `files/file-links.ts`（项目路径导航 `/v6/files?path=…&line=…`，项目外 toast，外链新标签）。`Markdown` 增加可选 `onLink`，接入聊天正文、成员会话、Task Plan/报告、项目页报告；`FilesPage` 改用同一解析器并把行号交给源码定位。
 
 **验证**：`npm --prefix kaiming/webapp test -- v6-link-target.test.ts v6-transcript.test.ts v6-chat-live.test.tsx v6-isolation.test.ts`：4 文件 / 22 用例通过；typecheck、build 通过。4173 现有 prepdex 会话点击「一级规则」后地址为 `/v6/files?project=p-58ad582e022a&path=AGENTS.md&line=24`，源码第 24 行为 `## 一级约束：指定原型必须沿用`，浏览器未请求 `/Users/...`。独立 `LinksTest` `passed`，负向控制（临时副本移除 `splitLine`）按预期失败；报告见 `.dev/work/v6-chat-file-links-20261201/test.md`，截图 `test-click.png`。独立 `LinksReview` `passed`，无阻塞；F1（项目根 `''`）与 F2（`file://localhost` 误判相对）已在最终代码修复并覆盖，报告见同目录 `review.md`。
+
+### 2026-12-01 · v6 项目切换、添加目录浏览与手动压缩
+
+**问题**：切换项目弹框用 `window.open` 新标签页；添加项目只有路径输入、没有 `fs.browse` 浏览；ChatScreen 的上下文 chip 只显示占用，手动压缩入口丢失。把切换改到当前页后又暴露 App 的 URL/状态竞态：`workspace.openProject` 先写入新项目、`navigate` 后完成，query effect 在中间看到旧 URL 而反向打开旧项目。
+
+**实现**：`ProjectSwitcher` 项目行改用 App `openProject` 并关闭弹框；`openProject` 先设 `opening.current`、先推 URL，再打开目录，失败恢复旧 URL。添加表单加“浏览…”，复用 `fs.browse` 的当前路径/上一级/子目录/使用此目录；添加仍走 `project.open`。ChatScreen 恢复“压缩”按钮，`context.live=false`、processing/stopping 或压缩中禁用并显示原因；点击调用既有 `session.compact`，`compactOutcome` 统一六种结果文案；`tokenShort` 抽到 `chat/compact.ts`。
+
+**验证**：typecheck、build 通过；`v6-compact.test.ts`、`v6-chat-live.test.tsx`、`v6-transcript.test.ts`、`v6-isolation.test.ts` 共 17 用例通过。4173 实测切换 aijuese 后当前标签页 URL 为 `?project=p-bf1ebe130ae4`、rail 为 aijuese，targetId 未变、未新增 tab；切回 prepdex 正常。浏览从 `/Users/huyaohua` 进入 `.agents`、上一级返回、使用此目录回填 `/Users/huyaohua`，取消后项目仍为 4 条，没有创建项目；无效路径显示“读取目录失败：…”。prepdex 运行中会话 chip 为 `172k / 1.0M · 17%`，压缩按钮 disabled，title 为“会话正在运行，停止后才能压缩”；无实例时为“本进程没有这个会话实例，不能压缩”。未点击压缩以避免真实摘要模型调用。独立 `ShellRegressTest` `passed`，负向控制（临时副本改坏 `nothing` 文案）真实失败；最终树再次验证正常切换/浏览仍通过；报告见 `.dev/work/v6-shell-regressions-20261201/test.md`，截图 `test-browse.png`、`test-compact.png`。独立 `ShellRegressReview` `passed`；F1（失败切换恢复完整旧 URL 并使用 replace）和 F3（浏览错误文案前缀）已修，F2（独立 Test 负向控制）已由 test.md 覆盖；报告见同目录 `review.md`。

@@ -332,6 +332,13 @@
 .v6 .switcher-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
 .v6 .switcher-row:hover,
 .v6 .switcher-row.on { background: var(--sel); border-color: var(--ln); }
+.v6 .switcher-picker { padding: 8px 10px; gap: 6px; background: var(--bg); }
+.v6 .switcher-dirs { max-height: 150px; overflow: auto; border-top: 1px solid var(--ln); border-bottom: 1px solid var(--ln); }
+.v6 .switcher-dir { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--ln); background: transparent; color: var(--fg); font-size: 12px; text-align: left; }
+.v6 .switcher-dir:last-child { border-bottom: 0; }
+.v6 .switcher-dir:hover,
+.v6 .switcher-dir:focus-visible { background: var(--sel); outline: none; }
+.v6 .switcher-dir:disabled { color: var(--f3); cursor: not-allowed; }
 
 @keyframes v6-caret {
   50% { opacity: 0; }

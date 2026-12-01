@@ -1,24 +1,76 @@
-import { useState, type JSX } from 'react';
+import { useRef, useState, type JSX } from 'react';
+import type { RpcClient } from '../data/rpc';
 import type { ProjectRow } from '../data/useWorkspace';
 import { StateGlyph, Icon } from '../design/Icon';
 
+interface BrowseEntry {
+  readonly path: string;
+  readonly parent: string | null;
+  readonly directories: readonly string[];
+}
+
 export interface ProjectSwitcherProps {
+  readonly rpc: RpcClient;
   readonly projects: readonly ProjectRow[];
   readonly activeProjectId: string | null;
+  readonly onOpenProject: (project: ProjectRow) => void;
   readonly onAdd: (path: string) => Promise<void>;
   readonly onClose: () => void;
 }
 
-export function ProjectSwitcher({ projects, activeProjectId, onAdd, onClose }: ProjectSwitcherProps): JSX.Element {
+export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject, onAdd, onClose }: ProjectSwitcherProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browse, setBrowse] = useState<BrowseEntry | null>(null);
+  const [browseBusy, setBrowseBusy] = useState(false);
+  const [browseError, setBrowseError] = useState<string | null>(null);
+  const browseSeq = useRef(0);
   const q = query.trim().toLowerCase();
   const visible = projects.filter((project) => q === '' || project.realPath.toLowerCase().includes(q));
   const running = visible.filter((project) => (project.runningSessions ?? 0) > 0 || (project.pendingDecisions ?? 0) > 0);
   const others = visible.filter((project) => !running.some((entry) => entry.projectId === project.projectId));
+
+  const openBrowser = async (target?: string): Promise<void> => {
+    if (browseBusy) return;
+    const sequence = browseSeq.current + 1;
+    browseSeq.current = sequence;
+    setBrowseBusy(true);
+    setBrowseError(null);
+    try {
+      const read = await rpc.call<BrowseEntry>(
+        'fs.browse',
+        target === undefined || target.trim() === '' ? {} : { path: target.trim() },
+      );
+      if (browseSeq.current !== sequence) return;
+      setBrowse(read);
+    } catch (cause) {
+      if (browseSeq.current !== sequence) return;
+      setBrowseError(`读取目录失败：${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      if (browseSeq.current === sequence) setBrowseBusy(false);
+    }
+  };
+
+  const enterDirectory = (entry: BrowseEntry, child: string): void => {
+    const next = entry.path === '/' ? `/${child}` : `${entry.path.replace(/\/+$/, '')}/${child}`;
+    void openBrowser(next);
+  };
+
+  const closeBrowser = (): void => {
+    browseSeq.current += 1;
+    setBrowse(null);
+    setBrowseBusy(false);
+    setBrowseError(null);
+  };
+
+  const stopAdding = (): void => {
+    closeBrowser();
+    setAdding(false);
+    setError(null);
+  };
 
   const row = (project: ProjectRow): JSX.Element => {
     const waiting = project.pendingDecisions ?? 0;
@@ -29,7 +81,7 @@ export function ProjectSwitcher({ projects, activeProjectId, onAdd, onClose }: P
         type="button"
         className={`switcher-row${project.projectId === activeProjectId ? ' on' : ''}`}
         onClick={() => {
-          window.open(`/v6?project=${encodeURIComponent(project.projectId)}`, '_blank');
+          onOpenProject(project);
           onClose();
         }}
       >
@@ -75,8 +127,11 @@ export function ProjectSwitcher({ projects, activeProjectId, onAdd, onClose }: P
         <div className="col" style={{ borderTop: '1px solid var(--ln)', padding: 12, gap: 8 }}>
           {adding ? (
             <div className="col" style={{ gap: 6 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <input className="inp sp" placeholder="/path/to/project" value={path} onChange={(event) => setPath(event.target.value)} />
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <input className="inp sp" style={{ minWidth: 180 }} placeholder="/path/to/project" value={path} onChange={(event) => setPath(event.target.value)} />
+                <button type="button" className="btn gh sm" disabled={browseBusy} onClick={() => void openBrowser(path.trim() === '' ? undefined : path.trim())}>
+                  {browseBusy ? '读取中…' : '浏览…'}
+                </button>
                 <button
                   type="button"
                   className="btn pri sm"
@@ -85,20 +140,43 @@ export function ProjectSwitcher({ projects, activeProjectId, onAdd, onClose }: P
                     setBusy(true);
                     setError(null);
                     void onAdd(path.trim())
-                      .then(() => { setPath(''); setAdding(false); onClose(); })
+                      .then(() => { setPath(''); stopAdding(); onClose(); })
                       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
                       .finally(() => setBusy(false));
                   }}
                 >
                   {busy ? '添加中…' : '添加'}
                 </button>
-                <button type="button" className="btn gh sm" onClick={() => setAdding(false)}>取消</button>
+                <button type="button" className="btn gh sm" onClick={stopAdding}>取消</button>
               </div>
+              {browseError !== null && <span className="err t12">{browseError}</span>}
+              {browse !== null && (
+                <div className="card col switcher-picker" role="group" aria-label="选择项目目录">
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="mono t12 f2 ell sp" title={browse.path}>{browse.path}</span>
+                    <button type="button" className="btn sm" disabled={browseBusy || browse.parent === null} onClick={() => void openBrowser(browse.parent ?? undefined)}>上一级</button>
+                  </div>
+                  <div className="col switcher-dirs">
+                    {browse.directories.length === 0 && <span className="t12 f3">这个目录下没有子目录。</span>}
+                    {browse.directories.map((child) => (
+                      <button key={child} type="button" className="switcher-dir" disabled={browseBusy} onClick={() => enterDirectory(browse, child)}>
+                        <Icon name="folder" size={13} />
+                        <span className="mono ell">{child}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="row">
+                    <button type="button" className="btn gh sm" onClick={closeBrowser}>返回</button>
+                    <span className="sp" />
+                    <button type="button" className="btn pri sm" disabled={browseBusy} onClick={() => { setPath(browse.path); closeBrowser(); }}>使用此目录</button>
+                  </div>
+                </div>
+              )}
               {error !== null && <span className="err t12">{error}</span>}
             </div>
           ) : (
             <div className="row">
-              <span className="t12 f3 sp">点击在新标签页打开。</span>
+              <span className="t12 f3 sp">选中项目后在当前页切换；添加目录不会复制文件。</span>
               <button type="button" className="btn sm" onClick={() => setAdding(true)}>
                 <Icon name="plus" size={13} />添加项目
               </button>

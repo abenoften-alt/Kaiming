@@ -95,9 +95,18 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
   }, [workspace.projectId]);
 
   const openProject = (project: ProjectRow): void => {
+    // Move the URL before opening the directory: the query effect must not see the old project
+    // while the new state is already applied, or it opens the old one and the two race forever.
+    const previousHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    opening.current = project.projectId;
+    navigate(hrefOf({ view: 'chat' }, project.projectId));
     void workspace.openProject(project.realPath)
-      .then(() => navigate(hrefOf({ view: 'chat' }, project.projectId)))
-      .catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), 'error'));
+      .catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : String(error), 'error');
+        opening.current = null;
+        navigate(previousHref, { replace: true });
+      })
+      .finally(() => { opening.current = null; });
   };
 
   const page = route.view === 'welcome' || workspace.project === null
@@ -142,9 +151,10 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
         <ToastHost lift={80} />
         {switcherOpen && (
           <ProjectSwitcher
+            rpc={rpc}
             projects={workspace.projects}
             activeProjectId={workspace.projectId === '' ? null : workspace.projectId}
-
+            onOpenProject={openProject}
             onAdd={async (path) => { await workspace.openProject(path); }}
             onClose={() => setSwitcherOpen(false)}
           />
