@@ -115,7 +115,7 @@ describe('v6 chat live surfaces', () => {
     expect(pending).toContain('data-phase="review" data-state="decide"');
     expect(pending).not.toContain('data-phase="develop" data-state="decide"');
 
-    const live = render(<TaskLive detail={reviewFixture} pendingQuestions={1} onOpen={() => undefined} />);
+    const live = render(<TaskLive detail={reviewFixture} pendingQuestions={1} onOpen={() => undefined} onOpenMember={() => undefined} />);
     expect(live).toContain('审核 Chat 流');
     expect(live).toContain('未通过');
     expect(live).toContain('1 个问题等你回答');
@@ -143,12 +143,12 @@ describe('v6 chat live surfaces', () => {
     expect(cancelPending).not.toContain('data-testid="v6-task-pause"');
     expect(cancelPending).not.toContain('主管正在推进');
 
-    const live = render(<TaskLive detail={detail({ status: 'cancelling' })} pendingQuestions={0} onOpen={() => undefined} />);
+    const live = render(<TaskLive detail={detail({ status: 'cancelling' })} pendingQuestions={0} onOpen={() => undefined} onOpenMember={() => undefined} />);
     expect(live).toContain('取消中');
   });
 
   it('puts the running member in the conversation and keeps a terminal summary after the Task ends', () => {
-    const active = render(<TaskLive detail={detail()} pendingQuestions={0} onOpen={() => undefined} />);
+    const active = render(<TaskLive detail={detail()} pendingQuestions={0} onOpen={() => undefined} onOpenMember={() => undefined} />);
     expect(active).toContain('data-testid="v6-task-live"');
     expect(active).toContain('class="task-live running"');
     expect(active).toContain('data-testid="v6-task-live-members"');
@@ -187,6 +187,7 @@ describe('v6 chat live surfaces', () => {
         })}
         pendingQuestions={0}
         onOpen={() => undefined}
+        onOpenMember={() => undefined}
       />,
     );
     expect(terminal).toContain('class="task-live ended"');
@@ -205,6 +206,7 @@ describe('v6 chat live surfaces', () => {
         pendingQuestions={0}
         plan={null}
         report={null}
+        onOpenMember={() => undefined}
         onLoadPlan={() => undefined}
         onLoadReport={() => undefined}
         onControl={() => undefined}

@@ -107,7 +107,7 @@
 .v6 .g { flex: none; display: block; }
 .v6 .rail { width: 248px; flex: none; background: var(--bg); border-right: 1px solid var(--ln); display: flex; flex-direction: column; padding: 12px 8px 8px; gap: 2px; }
 .v6 .ri { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 6px; font-size: 13.5px; color: var(--f2); border: 0; background: transparent; width: 100%; text-align: left; text-decoration: none; }
-.v6 .ri.on { background: var(--sel); color: var(--fg); font-weight: 600; }
+.v6 .ri.on { background: var(--sel); color: var(--fg); font-weight: 600; box-shadow: inset 2px 0 0 var(--run); }
 .v6 .ss { display: flex; align-items: flex-start; gap: 9px; padding: 7px 10px; border-radius: 6px; text-decoration: none; }
 .v6 .ss.on { background: var(--sf); box-shadow: 0 0 0 1px var(--ln); }
 .v6 .hd { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--ln); background: var(--sf); }
@@ -348,3 +348,25 @@
   .v6 .task-strip .v6-phase.cur .v6-phase-dot { animation: none; }
   .v6 .working .dots i { opacity: 0.6; }
 }
+
+/* Navigation focus and active project rail. Mouse users still get the quiet hover; keyboard
+   users get the same run-colour ring everywhere. */
+.v6 a:focus-visible,
+.v6 button:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+.v6 .project-tab.on { box-shadow: inset 0 -2px 0 var(--run); }
+.v6 .rail-footer a.on { background: var(--sel); }
+
+.v6 .task-live-member { border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.v6 .task-live-member:hover { background: var(--in); }
+.v6 .task-live-member.run:hover { background: var(--runbg); }
+.v6 .ledger-member .member-open { text-align: left; cursor: pointer; }
+.v6 .ledger-member .member-open:hover .mono,
+.v6 .ledger-member .member-open:hover .ell { color: var(--fg); }
+
+.v6 .member-backdrop { position: fixed; inset: 48px 0 0; z-index: 45; display: flex; justify-content: flex-end; background: rgba(0, 0, 0, 0.25); }
+.v6 .member-drawer { width: min(620px, calc(100vw - 24px)); height: 100%; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--ln2); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.14); }
+.v6 .member-head { flex: none; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--sf); border-bottom: 1px solid var(--ln); }
+.v6 .member-body { flex: 1; min-height: 0; overflow: auto; }
+.v6 .member-body .transcript-inner { max-width: 100%; padding: 16px 20px 20px; }
+.v6 .member-empty { padding: 24px 2px; color: var(--f3); font-size: 13px; }
+.v6 .member-foot { flex: none; padding: 8px 14px; background: var(--sf); border-top: 1px solid var(--ln); color: var(--f3); font-size: 12px; }

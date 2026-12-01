@@ -277,11 +277,24 @@ test('v6 keeps the running Task in the strip and the conversation', async ({ pag
     await expect(member).toContainText('开发');
     await expect(member).toContainText('运行中');
     await expect(member.locator('.state-live')).toHaveCSS('animation-name', 'v6-breathe');
+    await member.click();
+    const memberChat = page.locator('[data-testid="v6-member-chat"]');
+    await expect(memberChat).toBeVisible({ timeout: 15_000 });
+    await expect(memberChat).toContainText('只读');
+    await expect(memberChat).toContainText('实现 Chat 流体验', { timeout: 20_000 });
+    await page.screenshot({ path: test.info().outputPath('v6-member-chat.png') });
+    await expect(memberChat).toContainText('开发');
+    await page.locator('[data-testid="v6-member-chat-close"]').click();
+    await expect(memberChat).toHaveCount(0);
 
     await page.locator('[data-testid="v6-task-open"]').first().click();
     await expect(page.locator('[data-testid="v6-task-ledger"]')).toBeVisible();
     await expect(page.locator('[data-testid="v6-task-status"]')).toContainText('进行中');
     await expect(page.locator('[data-testid="v6-task-ended"]')).toHaveCount(0);
+    await page.locator('[data-testid="v6-task-ledger"] .member-open').first().click();
+    await expect(memberChat).toBeVisible({ timeout: 15_000 });
+    await page.locator('[data-testid="v6-member-chat-close"]').click();
+    await expect(memberChat).toHaveCount(0);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.screenshot({ path: test.info().outputPath('v6-chat-live.png') });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -378,6 +391,47 @@ test('v6 keeps a finished Task as a terminal card and ledger record', async ({ p
     await expect(page.locator('[data-testid="v6-task-status"]')).toContainText('已完成');
     await expect(page.locator('[data-testid="v6-task-ledger"] [data-testid="v6-task-ended"]')).toContainText('账本保留为记录');
     await page.screenshot({ path: test.info().outputPath('v6-chat-terminal.png') });
+  } finally {
+    await harness.close();
+  }
+});
+
+test('v6 session rows return to chat and mark the active project/menu', async ({ page }) => {
+  const harness = await startHarness();
+  try {
+    await boot(page, harness);
+    const rail = page.locator('[data-testid="v6-rail"]');
+    const projectLink = rail.getByRole('link', { name: '项目', exact: true });
+    await projectLink.click();
+    await expect(page.locator('[data-testid="v6-project-page"]')).toBeVisible({ timeout: 15_000 });
+    await expect(projectLink).toHaveClass(/on/);
+    await expect(projectLink).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(projectLink).toHaveCSS('outline-style', 'solid');
+    await page.screenshot({ path: test.info().outputPath('v6-navigation-active.png') });
+
+    const session = page.locator('[data-testid="session-row"]').first();
+    await expect(session).toBeVisible();
+    await session.click();
+    await expect(page.locator('[data-testid="v6-chat"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/v6\?project=/);
+
+    const chatLink = rail.getByRole('link', { name: '对话', exact: true });
+    await expect(chatLink).toHaveClass(/on/);
+    await expect(chatLink).toHaveAttribute('aria-current', 'page');
+    await expect(session).toHaveClass(/on/);
+    await expect(session).toHaveAttribute('aria-current', 'true');
+    await expect(page.locator('.project-tab.on')).toHaveAttribute('aria-current', 'page');
+    await page.locator('[data-testid="v6-new-session"]').click();
+    const rows = page.locator('[data-testid="session-row"]');
+    await expect(rows).toHaveCount(2, { timeout: 15_000 });
+    const targetIndex = await rows.evaluateAll((nodes) => nodes.findIndex((node) => !node.classList.contains('on')));
+    const target = rows.nth(targetIndex < 0 ? 0 : targetIndex);
+    await target.click();
+    await expect(target).toHaveClass(/on/);
+    await expect(target).toHaveAttribute('aria-current', 'true');
+    await expect(page.locator('[data-testid="v6-chat"]')).toBeVisible();
   } finally {
     await harness.close();
   }

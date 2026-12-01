@@ -48,6 +48,11 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
     });
   };
 
+  const openSession = (sessionId: string): void => {
+    workspace.selectSession(sessionId);
+    onNavigate(`/v6?project=${encodeURIComponent(workspace.projectId)}`);
+  };
+
   if (workspace.project === null) {
     return (
       <nav className="rail" data-testid="v6-rail">
@@ -70,35 +75,35 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
         <span className="t12 f3 ell" title={workspace.project.realPath}>{workspace.project.realPath}</span>
         {workspace.project.problem !== undefined && <span className="t11 c-bad">{workspace.project.problem}</span>}
       </div>
-      <a className="ri" href={`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'inbox' ? 'page' : undefined}>
+      <a className={`ri${active === 'inbox' ? ' on' : ''}`} href={`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'inbox' ? 'page' : undefined}>
         <Icon name="inbox" size={16} />
         <span className="sp">等你决定</span>
         {pending > 0 && <span className="st dec">{pending}</span>}
       </a>
-      <a className={`ri${active === 'chat' ? ' on' : ''}`} href={`/v6?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6?project=${encodeURIComponent(workspace.projectId)}`); }}>
+      <a className={`ri${active === 'chat' ? ' on' : ''}`} href={`/v6?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'chat' ? 'page' : undefined}>
         <Icon name="chat" size={16} />
         <span className="sp">对话</span>
       </a>
-      <a className="ri" href={`/v6/project?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/project?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'project' ? 'page' : undefined}>
+      <a className={`ri${active === 'project' ? ' on' : ''}`} href={`/v6/project?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/project?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'project' ? 'page' : undefined}>
         <Icon name="project" size={16} />
         <span className="sp">项目</span>
       </a>
-      <a className="ri" href={`/v6/files?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/files?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'files' ? 'page' : undefined}>
+      <a className={`ri${active === 'files' ? ' on' : ''}`} href={`/v6/files?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/files?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'files' ? 'page' : undefined}>
         <Icon name="files" size={16} />
         <span className="sp">文件</span>
       </a>
 
       <div className="row" style={{ padding: '12px 10px 4px' }}>
         <span className="cap sp">运行中 · {live.length}</span>
-        <button type="button" className="btn gh ic sm" aria-label="新建会话" title="新建会话" onClick={() => void run(async () => { const id = await workspace.createSession(); if (id !== null) workspace.selectSession(id); })} data-testid="v6-new-session">
+        <button type="button" className="btn gh ic sm" aria-label="新建会话" title="新建会话" onClick={() => void run(async () => { const id = await workspace.createSession(); if (id !== null) openSession(id); })} data-testid="v6-new-session">
           <Icon name="plus" size={14} />
         </button>
       </div>
-      {live.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc))}
+      {live.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
       {live.length === 0 && <div className="t12 f3" style={{ padding: '4px 10px 8px' }}>没有运行中的会话</div>}
 
       {others.length > 0 && <div className="row" style={{ padding: '12px 10px 4px' }}><span className="cap sp">其他会话 · {others.length}</span></div>}
-      {others.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc))}
+      {others.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
 
       {archived.length > 0 && (
         <button type="button" className="ri f3" style={{ marginTop: 4 }} onClick={() => setArchivedOpen((open) => !open)}>
@@ -108,7 +113,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
       )}
       {archivedOpen && archived.map((row) => (
         <div key={row.sessionId} className="ss-wrap">
-          <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => workspace.selectSession(row.sessionId)}>
+          <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => openSession(row.sessionId)} aria-current={row.sessionId === workspace.sessionId ? 'true' : undefined}>
             <StateGlyph kind="idle" />
             <span className="col sp">
               <span className="t13 ell">{row.title ?? '未命名会话'}</span>
@@ -125,7 +130,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
       <div className="sp" />
       {currentProject !== null && (
         <div className="rail-footer">
-          <a className="row" href={`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`); }}>
+          <a className={`row${active === 'workspace' ? ' on' : ''}`} href={`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'workspace' ? 'page' : undefined}>
             <span className="mono" style={{ fontSize: 13 }}>⎇</span>
             <span className="col sp" style={{ gap: 0 }}>
               <span className="t13 b5">Git 工作区</span>
@@ -163,6 +168,7 @@ function renderRow(
   commitRename: () => Promise<void>,
   run: (action: () => Promise<void>) => Promise<void>,
   rpc: RpcClient,
+  openSession: (sessionId: string) => void,
 ): JSX.Element {
   const task = row.task ?? null;
   const status = sessionStatusLine(task, row.channel);
@@ -189,7 +195,7 @@ function renderRow(
   }
   return (
     <div key={row.sessionId} className="ss-wrap">
-      <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => workspace.selectSession(row.sessionId)} data-testid="session-row">
+      <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => openSession(row.sessionId)} data-testid="session-row" aria-current={row.sessionId === workspace.sessionId ? 'true' : undefined}>
         <StateGlyph kind={glyphFor(row)} />
         <span className="col sp" style={{ gap: 1 }}>
           <span className={`t13${row.sessionId === workspace.sessionId ? ' b6' : ''} ell`}>{row.title ?? '未命名会话'}</span>
@@ -203,7 +209,7 @@ function renderRow(
       </button>
       <span className="ss-actions">
         <button type="button" className="sx" aria-label="改名" title="改名" data-testid="session-rename" onClick={() => setRenaming({ sessionId: row.sessionId, revision: row.revision, draft: row.title ?? '' })}><Icon name="edit" size={12} /></button>
-        <button type="button" className="sx" aria-label="分支" title="分支" data-testid="session-fork" onClick={() => void run(async () => { const forked = await rpc.call<{ sessionId: string }>('session.fork', { projectId: workspace.projectId, sessionId: row.sessionId }); await workspace.refreshSessions(); workspace.selectSession(forked.sessionId); })}><Icon name="branch" size={12} /></button>
+        <button type="button" className="sx" aria-label="分支" title="分支" data-testid="session-fork" onClick={() => void run(async () => { const forked = await rpc.call<{ sessionId: string }>('session.fork', { projectId: workspace.projectId, sessionId: row.sessionId }); await workspace.refreshSessions(); openSession(forked.sessionId); })}><Icon name="branch" size={12} /></button>
         <button type="button" className="sx" aria-label={row.archivedAt === null ? '归档' : '恢复'} title={row.archivedAt === null ? '归档' : '恢复'} data-testid="session-archive" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: row.archivedAt === null }); await workspace.refreshSessions(); })}><Icon name={row.archivedAt === null ? 'archive' : 'restore'} size={12} /></button>
         {row.sessionId !== workspace.sessionId && (
           <button

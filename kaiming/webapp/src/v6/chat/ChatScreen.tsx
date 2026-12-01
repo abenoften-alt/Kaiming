@@ -12,6 +12,7 @@ import { TaskLedger } from './TaskLedger';
 import { TaskStrip } from './TaskStrip';
 import { TaskLive } from './TaskLive';
 import { WorkingLine } from './WorkingLine';
+import { MemberChat } from './MemberChat';
 import { isTerminalStatus } from './task-view';
 import { StateGlyph, Icon } from '../design/Icon';
 import { echoOf } from './interaction-model';
@@ -51,6 +52,13 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const [plan, setPlan] = useState<{ markdown: string; current: boolean } | null>(null);
   const [report, setReport] = useState<{ title: string; text: string } | null>(null);
   const [controlBusy, setControlBusy] = useState<'pause' | 'resume' | 'cancel' | null>(null);
+  const [memberChat, setMemberChat] = useState<{
+    readonly sessionId: string;
+    readonly label: string;
+    readonly phase: string;
+    readonly expectedKind: string;
+    readonly member: TaskDetail['members'][number];
+  } | null>(null);
   const [questionsHidden, setQuestionsHidden] = useState(false);
   const [answers, setAnswers] = useState<Readonly<Record<string, AnswerState>>>({});
   const [atBottom, setAtBottom] = useState(true);
@@ -95,6 +103,21 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   }, [rpc, projectId]);
 
   const task = session.slot.taskDetail;
+  const openMember = (memberSessionId: string): void => {
+    const member = task?.members.find((entry) => entry.sessionId === memberSessionId);
+    if (member === undefined) return;
+    setMemberChat({
+      sessionId: member.sessionId,
+      label: member.label,
+      phase: member.phase,
+      expectedKind: member.expectedKind,
+      member,
+    });
+  };
+
+  useEffect(() => {
+    setMemberChat(null);
+  }, [projectId, sessionId]);
   useEffect(() => {
     setPlan(null);
     setReport(null);
@@ -254,6 +277,9 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const context = session.slot.context;
   const model = session.config?.modelId ?? '未知模型';
   const terminal = task !== null && isTerminalStatus(task.task.status);
+  const memberChatMember = memberChat === null
+    ? undefined
+    : task?.members.find((entry) => entry.sessionId === memberChat.sessionId) ?? memberChat.member;
 
   return (
     <>
@@ -372,7 +398,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
               <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
             )}
             {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} />}
-            {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} />}
+            {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
             <WorkingLine busy={session.slot.busy} />
             {!atBottom && (
               <button type="button" className="scroll-latest" onClick={() => {
@@ -448,14 +474,26 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         narrow ? (
           <div className="ledger-overlay" onClick={() => setLedgerOpen(false)}>
             <div onClick={(event) => event.stopPropagation()} style={{ width: 'min(364px, calc(100vw - 24px))', height: '100%', marginLeft: 'auto' }}>
-              {task === null ? <EmptyLedger onClose={() => setLedgerOpen(false)} /> : <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onClose={() => setLedgerOpen(false)} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />}
+              {task === null ? <EmptyLedger onClose={() => setLedgerOpen(false)} /> : <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onClose={() => setLedgerOpen(false)} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />}
             </div>
           </div>
         ) : task === null ? (
           <EmptyLedger />
         ) : (
-          <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />
+          <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} />
         )
+      )}
+      {memberChat !== null && (
+        <MemberChat
+          rpc={rpc}
+          projectId={projectId}
+          sessionId={memberChat.sessionId}
+          label={memberChatMember?.label ?? memberChat.label}
+          phase={memberChatMember?.phase ?? memberChat.phase}
+          expectedKind={memberChatMember?.expectedKind ?? memberChat.expectedKind}
+          member={memberChatMember}
+          onClose={() => setMemberChat(null)}
+        />
       )}
     </>
   );

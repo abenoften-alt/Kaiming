@@ -200,8 +200,10 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 
 - 每行 = 状态符号 + 标题 + Task 摘要 + 工作区。
 - 标题优先用户自定义名，否则首条用户消息。
+- 点击行同时选中 session 并导航到 `/v6` 对话页；从项目/文件/工作区页点击也回到对话。当前行 `.on` + `aria-current=true`，当前左栏菜单 `.ri.on` + `aria-current=page`。
 - 悬停动作：改名、分支、归档/恢复、清理。
 - 动作浮层不挤压标题；触屏设备动作可用。
+- 键盘 `:focus-visible` 统一 2px run 外框；顶栏项目 tab 当前项 `.project-tab.on` + 2px run 底边。
 
 **Git 工作区摘要**
 
@@ -232,6 +234,7 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 - 转录流。
 - 输入区。
 - 右侧 Task 账本。
+- 成员只读会话抽屉：由 TaskLive/账本成员行打开，独立订阅成员 session；无 composer。
 
 **转录流**
 
@@ -241,7 +244,7 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 - 运行指示：整轮非 idle 时在转录末尾保留 `v6-chief-working`（三圆点呼吸 / 停止时静止；排队时静态等待），消息 streaming 期间也不消失。
 - 工具行：默认安静单行，只有运行行加 run tint；call 与 result 合并；展开显示参数与输出。
 - 派发行：单行显示成员与耗时；详情在 Task 账本。
-- TaskLive：转录末尾 `v6-task-live`；active 显示当前步骤成员（当前步骤由 `task.phase` 决定，`flowOf` 接收 latest verdict），terminal 变 `v6-task-ended` 摘要并保留「右侧账本为记录」。它是 Chat 里成员实时状态的唯一来源。
+- TaskLive：转录末尾 `v6-task-live`；active 显示当前步骤成员（当前步骤由 `task.phase` 决定，`flowOf` 接收 latest verdict），成员行可点击打开只读成员会话；terminal 变 `v6-task-ended` 摘要并保留「右侧账本为记录」。它是 Chat 里成员实时状态的唯一来源。
 - 业务事件：Task 建立、阶段切换、审核结果、恢复检查等用统一业务事件行；`task(op=create|dispatch|update|continue|control|end|adopt|recover)` 属业务事件，`get` 不是。
 - 附件：图片缩略图、文档卡片。
 - 长文本与代码块：内部滚动，不撑宽页面。
@@ -291,6 +294,8 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 - 运行中的 Task 同时显示 Task 条、TaskLive 当前成员和运行指示；刷新后仍在。
 - Task 完成后 Task 条消失，TaskLive 与右侧账本保留终态；历史失败审核/测试不覆盖最终通过结论。
 - 320/390px 不横向溢出。
+- 从项目/文件页点击左侧会话进入对话页；左栏菜单/项目 tab 有明确 active 与键盘 focus 环。
+- 点击 TaskLive/账本成员行打开成员只读会话，显示该成员历史/实时流；关闭不影响主管会话。
 
 ### 8.3 等你决定
 

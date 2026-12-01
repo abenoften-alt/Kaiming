@@ -14,6 +14,7 @@ export interface TaskLedgerProps {
   readonly plan: { readonly markdown: string; readonly current: boolean } | null;
   readonly report: { readonly title: string; readonly text: string } | null;
   readonly onClose?: (() => void) | undefined;
+  readonly onOpenMember: (sessionId: string) => void;
   readonly onLoadPlan: () => void;
   readonly onLoadReport: (resultId: string) => void;
   readonly onControl: (command: 'pause' | 'resume' | 'cancel') => void;
@@ -22,7 +23,7 @@ export interface TaskLedgerProps {
 
 type Tab = 'progress' | 'plan' | 'report';
 
-export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onLoadPlan, onLoadReport, onControl, controlBusy }: TaskLedgerProps): JSX.Element {
+export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onOpenMember, onLoadPlan, onLoadReport, onControl, controlBusy }: TaskLedgerProps): JSX.Element {
   const [tab, setTab] = useState<Tab>('progress');
   const { task } = detail;
 
@@ -128,9 +129,17 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
                       const glyph = memberGlyph(member, result?.verdict ?? null);
                       return (
                         <div key={member.sessionId} className={`row t12 ledger-member ${glyph}`} style={{ gap: 6, minWidth: 0 }}>
-                          <span className={glyph === 'run' ? 'state-live' : undefined}><StateGlyph kind={glyph} size={12} /></span>
-                          <span className="mono f3" style={{ width: 62 }}>{roleLabel(member.roleId)}</span>
-                          <span className="ell sp">{member.label}</span>
+                          <button
+                            type="button"
+                            className="row member-open"
+                            onClick={() => onOpenMember(member.sessionId)}
+                            title="打开成员会话"
+                            style={{ gap: 6, minWidth: 0, flex: 1, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', padding: 0 }}
+                          >
+                            <span className={glyph === 'run' ? 'state-live' : undefined}><StateGlyph kind={glyph} size={12} /></span>
+                            <span className="mono f3" style={{ width: 62 }}>{roleLabel(member.roleId)}</span>
+                            <span className="ell sp">{member.label}</span>
+                          </button>
                           <Elapsed className="mono t11 f3" testId="v6-member-elapsed" startedAt={member.executionStartedAt} endedAt={member.executionEndedAt} />
                           {result !== undefined && result !== null && (
                             <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { setTab('report'); onLoadReport(result.resultId); }}>报告</button>

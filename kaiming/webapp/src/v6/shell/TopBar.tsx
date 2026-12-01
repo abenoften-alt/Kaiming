@@ -38,7 +38,7 @@ export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOp
           <button
             key={project.projectId}
             type="button"
-            className="row"
+            className={`row project-tab${project.projectId === activeProjectId ? ' on' : ''}`}
             style={{
               height: 32,
               padding: '0 12px',
@@ -49,6 +49,7 @@ export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOp
               color: 'var(--fg)',
             }}
             onClick={() => onOpenProject(project)}
+            aria-current={project.projectId === activeProjectId ? 'page' : undefined}
             title={project.problem ?? project.realPath}
           >
             <StateGlyph kind={waiting ? 'decide' : (project.runningSessions ?? 0) > 0 ? 'run' : 'idle'} size={12} />

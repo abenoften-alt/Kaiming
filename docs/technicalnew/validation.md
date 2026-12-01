@@ -447,5 +447,22 @@
 - 负向控制：空闲 WorkingLine 不渲染；终态 TaskStrip 不渲染；历史失败 review/test + 最终通过时终态摘要必须显示通过；`task(op=get)` 不算 Task 事件且 `lastTaskId` 返回 null；pending question 的 current 仍由 `task.phase` 决定；pausing/cancelling 的状态词与控件一致；`Task 结束`/`Task 控制` 不是通用工具活动。
 - 独立 Review：`ChatUXReview` 首轮 `needs_fix`（5 个 blocker：verdict 未进 flow、current 取首未完成、pausing/cancelling 控件、reduced-motion specificity、classic CSS 泄漏）；修复后复审 `passed`，cancel-in-flight 增量复审 `passed`。独立 Test：`ChatUXTest` 首轮 `needs_fix`（cancel 在途仍可暂停），修复后四命令全通过并 `passed`。报告见 `.dev/work/chat-stream-ux-20261201/{review,test}.md`。
 - 视觉证据：`test-results/.../v6-chat-live.png`、`v6-chat-terminal.png`、`v6-chat-live-390.png`；真实项目 `prepdex` 的 `思考 · N 字` 单行列表与终态账本现场截图已核对。
-
 **边界**：v6 仍在 `/v6`；390px 只验证无横向滚动溢出，项目左栏仍固定 248px，移动端重排是后续独立工作；未改服务端 Task 生命周期、报告判定或 SSE 协议；独立 Review/Test 的结论与证据见 `.dev/work/chat-stream-ux-20261201/`。
+
+
+### 2026-12-01 · v6 导航与成员会话
+
+**问题**：会话行点击只改 state、不导航；左栏只有「对话」有 active 样式，项目 tab/其他菜单没有明显选中或键盘焦点；v6 没有老版 MemberDrawer 的成员会话查看入口。
+
+**实现**：
+- `ProjectRail.openSession` 同时 `selectSession` 并导航 `/v6`；运行中/其他/归档/新建/分支共用；当前会话 `.ss.on` + `aria-current=true`。
+- 左栏全部菜单 `.ri.on` + `aria-current=page`；项目 tab `.project-tab.on` + run 底边；Git 工作区 footer `.on`；全局 `:focus-visible` 2px run 外框。
+- 新 `MemberChat`：独立订阅成员 session，复用 `TranscriptView`，`WorkingLine subject=member`，只读、无 composer；TaskLive/账本成员行可点击，切换会话自动关闭。
+
+**验证**：
+- `npx tsc --noEmit -p webapp/tsconfig.json`、`npm --prefix webapp test -- --run`（24/161）、`npm --prefix webapp run build` 通过。
+- `npx playwright test browser/v6-html.spec.ts`：12/12 通过（新增项目页点击会话回对话、菜单 active/aria-current、键盘 focus-visible、成员抽屉打开/内容/关闭；原 11 项回归）。
+- 截图：`.dev/work/v6-nav-member-chat-20261201/navigation-active.png`、`member-chat.png`。
+- 独立 Review：`NavMemberReview` 最终 `passed`（P2 实时成员耗时、P3 chat→chat 断言与 archived aria-current 已修复并复核）。独立 Test：`NavMemberTest` 最终四命令全通过、`passed`；负向控制覆盖文件/工作区页会话跳转、键盘焦点、只读成员抽屉与报告按钮命中。
+
+**边界**：成员抽屉只读；390 仍只验证无横向溢出；未改服务端 session/stream/Task 协议。独立 Review/Test 证据见 `.dev/work/v6-nav-member-chat-20261201/`。
