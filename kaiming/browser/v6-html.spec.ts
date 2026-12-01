@@ -79,8 +79,12 @@ test('v6 streams a model reply into the transcript', async ({ page }) => {
     await expect(composer).toBeVisible({ timeout: 20_000 });
     await composer.fill('流式渲染测试');
     await page.keyboard.press('Enter');
+    const working = page.locator('[data-testid="v6-chief-working"]');
+    await expect(working).toBeVisible();
+    await expect(working.locator('.dots i')).toHaveCount(3);
     await expect(page.locator('.transcript')).toContainText('流式渲染', { timeout: 8000 });
     await expect(page.locator('.transcript')).toContainText('流式渲染测试通过：文本、标点和中文混排。', { timeout: 15_000 });
+    await expect(working).toHaveCount(0, { timeout: 20_000 });
   } finally {
     await harness.close();
   }
@@ -217,6 +221,163 @@ test('v6 shows a model failure banner', async ({ page }) => {
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-testid="v6-input-error"]')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-testid="v6-input-error"]')).toContainText('运行失败');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('v6 keeps the running Task in the strip and the conversation', async ({ page }) => {
+  test.setTimeout(45_000);
+  const create = JSON.stringify({
+    op: 'create',
+    type: 'write',
+    workKind: 'implement',
+    requiresTest: true,
+    goal: '实现 Chat 流体验',
+    scope: 'kaiming/webapp/src/v6/chat',
+    verificationProfile: 'focused',
+    planMarkdown: '# Chat 流\n\n## 验收\n- 运行中的阶段和成员可见\n',
+  });
+  const dispatch = JSON.stringify({
+    op: 'dispatch',
+    waitTimeoutMs: 8_000,
+    sessions: [{ roleId: 'developer', instructions: '实现 Chat 流体验', writeScope: ['kaiming/webapp/src/v6/chat/**'] }],
+  });
+  const harness = await startHarness({
+    model: [
+      { kind: 'tool_calls', calls: [{ name: 'task', arguments: create }] },
+      { kind: 'tool_calls', calls: [{ name: 'task', arguments: JSON.stringify({ op: 'update', phase: 'develop', summary: '进入开发' }) }] },
+      { kind: 'tool_calls', calls: [{ name: 'task', arguments: dispatch }] },
+      { kind: 'slow_text', text: 'member working', chunks: 20, delayMs: 300 },
+    ],
+  });
+  try {
+    await boot(page, harness);
+    await page.locator('[data-testid="composer"]').fill('开始实现 Chat 流');
+    await page.keyboard.press('Enter');
+
+    const strip = page.locator('[data-testid="v6-task-strip"]');
+    await expect(strip).toBeVisible({ timeout: 25_000 });
+    const phases = strip.locator('[data-testid="v6-task-phases"]');
+    await expect(phases).toContainText('开发', { timeout: 10_000 });
+    await expect(phases.locator('.v6-phase.cur')).toHaveAttribute('data-phase', 'develop');
+    await expect(phases.locator('.v6-phase.cur .v6-phase-dot')).toHaveCSS('animation-name', 'v6-breathe');
+    await expect(page.locator('[data-testid="v6-chief-working"]')).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(phases.locator('.v6-phase.cur .v6-phase-dot')).toHaveCSS('animation-name', 'none');
+    await expect(page.locator('[data-testid="v6-chief-working"] .dots i').first()).toHaveCSS('animation-name', 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    const live = page.locator('[data-testid="v6-task-live"]');
+    await expect(live).toBeVisible();
+    await expect(live).toContainText('开发');
+    await expect(live).toContainText('已结束');
+    await expect(live.locator('[data-testid="v6-task-live-members"]')).toBeVisible({ timeout: 15_000 });
+    const member = live.locator('[data-testid="v6-task-member-row"]').first();
+    await expect(member).toContainText('开发');
+    await expect(member).toContainText('运行中');
+    await expect(member.locator('.state-live')).toHaveCSS('animation-name', 'v6-breathe');
+
+    await page.locator('[data-testid="v6-task-open"]').first().click();
+    await expect(page.locator('[data-testid="v6-task-ledger"]')).toBeVisible();
+    await expect(page.locator('[data-testid="v6-task-status"]')).toContainText('进行中');
+    await expect(page.locator('[data-testid="v6-task-ended"]')).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: test.info().outputPath('v6-chat-live.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    await page.screenshot({ path: test.info().outputPath('v6-chat-live-390.png') });
+  } finally {
+    await harness.close();
+  }
+});
+
+test('v6 keeps a finished Task as a terminal card and ledger record', async ({ page }) => {
+  const create = JSON.stringify({
+    op: 'create',
+    type: 'write',
+    workKind: 'implement',
+    verificationProfile: 'focused',
+    requiresTest: true,
+    goal: '实现 Chat 流体验并完成结算',
+    scope: 'kaiming/webapp/src/v6/chat',
+    planMarkdown: '# Chat 流\n\n## 验收\n- 终态仍可见\n',
+  });
+  const harness = await startHarness({
+    model: [
+      { kind: 'tool_calls', calls: [{ name: 'task', arguments: create }] },
+      { kind: 'text', text: 'Task 已建立。' },
+    ],
+  });
+  const terminal = {
+    task: {
+      taskId: 't-terminal',
+      type: 'write',
+      phase: 'settle',
+      status: 'completed',
+      revision: 2,
+      goal: '实现 Chat 流体验并完成结算，确保终态不会被隐藏',
+      scope: 'kaiming/webapp/src/v6/chat',
+      nextStep: null,
+      createdAt: new Date(Date.now() - 240_000).toISOString(),
+      updatedAt: new Date(Date.now() - 10_000).toISOString(),
+      requiresTest: true,
+    },
+    members: [
+      {
+        sessionId: 's-settle',
+        roleId: 'settler',
+        phase: 'settle',
+        label: '收口交付',
+        expectedKind: 'settlement',
+        currentInputId: null,
+        activity: 'idle',
+        lastInputStatus: 'completed',
+        executionStartedAt: new Date(Date.now() - 90_000).toISOString(),
+        executionEndedAt: new Date(Date.now() - 30_000).toISOString(),
+      },
+    ],
+    results: [
+      { resultId: 'r-review-old', sessionId: 's-settle', kind: 'review', verdict: 'failed', summary: '首轮审核未通过' },
+      { resultId: 'r-review', sessionId: 's-settle', kind: 'review', verdict: 'passed', summary: '复审通过' },
+      { resultId: 'r-test-old', sessionId: 's-settle', kind: 'test', verdict: 'failed', summary: '首轮测试未通过' },
+      { resultId: 'r-test', sessionId: 's-settle', kind: 'test', verdict: 'passed', summary: '测试通过' },
+      { resultId: 'r-settle', sessionId: 's-settle', kind: 'settlement', verdict: 'passed', summary: '已结算' },
+    ],
+  };
+  try {
+    await boot(page, harness);
+    await page.locator('[data-testid="composer"]').fill('建立 Task 后收口');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-testid="v6-task-live"]')).toBeVisible({ timeout: 25_000 });
+
+    await page.route('**/api/v1/rpc', async (route) => {
+      const body = route.request().postData() ?? '';
+      if (!body.includes('"task.get"')) {
+        await route.continue();
+        return;
+      }
+      const envelope = JSON.parse(body) as { requestId: string };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ requestId: envelope.requestId, result: terminal }),
+      });
+    });
+
+    const live = page.locator('[data-testid="v6-task-live"]');
+    await expect(live.locator('[data-testid="v6-task-ended"]')).toBeVisible({ timeout: 12_000 });
+    await expect(page.locator('[data-testid="v6-task-strip"]')).toHaveCount(0);
+    await expect(live).toContainText('Task 已完成');
+    await expect(live).toContainText('右侧账本保留为记录');
+    await expect(live).toContainText('审核通过');
+    if (!(await page.locator('[data-testid="v6-task-ledger"]').isVisible())) {
+      await page.locator('[data-testid="v6-ledger-button"]').click();
+    }
+    await expect(page.locator('[data-testid="v6-task-ledger"]')).toBeVisible();
+    await expect(page.locator('[data-testid="v6-task-status"]')).toContainText('已完成');
+    await expect(page.locator('[data-testid="v6-task-ledger"] [data-testid="v6-task-ended"]')).toContainText('账本保留为记录');
+    await page.screenshot({ path: test.info().outputPath('v6-chat-terminal.png') });
   } finally {
     await harness.close();
   }

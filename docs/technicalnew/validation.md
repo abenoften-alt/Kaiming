@@ -42,7 +42,6 @@
 ### 2026-10-24 任务在对话里的渲染
 
 - **顶部与转录分工**：顶部 `TaskStrip` 只保留流程链、耗时与暂停/继续，完成或取消后隐藏；实时成员状态唯一归口到转录末尾的任务清单 `TaskTodo`（按阶段-轮次分组，支持返工轮次 `×2` 与计划内未开始尾段展示），历史 `dispatch` 卡片折叠为单行。
-
 ### 2026-10-25 会话转录 TUI 化与工作流全量展示
 
 - **终端流与尾部跟随**：全站等宽字体栈，用户行 `❯` 内联引导，发送即显示 `pendingEcho` 回显，会话非空闲全程显示 `chief-working` 指示；自动跟随改为按用户意图钉住 + `useLayoutEffect` 绘制前定位（消除高速流式输出脱离底部）。
@@ -423,3 +422,30 @@
 - 独立 Review：两轮；第一轮 4 个 P1 + 8 个非阻断项，修复后第二轮 `passed`；清理文案小改动另获 `passed`。独立 Test 报告见 `.dev/work/v6-html-rebuild-20261130/test.md`。
 
 **边界**：v6 仍在 `/v6`，classic 留在 `/`，本轮不做默认切换/退役；v6 v1 文案按原型保留中文，`i18n/catalog.ts` 统一迁移与语言/密度切换后续；Worktree 媒体/下载受字节路由无 `taskId` 限制；`project.worktrees` 残留行仍报告 `dirtyFiles: 0`；恢复检查在 idle 时读取；自动化未覆盖待办抽屉保存/冲突、清理对话框、项目切换浮层和排队/停止。
+
+### 2026-12-01 · Chat 流体验修正
+
+**问题**：v6 对话流虽然按原型完成，但思考是整块卡片、间距随内容类型忽紧忽松；运行中没有整轮动态指示；右侧 Task 账本有内容，但转录里看不到当前 Task/阶段/成员；Task 结束后右侧没有明确终态；任务条、工具/事件行与账本副标题过长。
+
+**实现**：
+- 思考改为一行：live `思考中` + 末 50 字预览；完成 `思考 · N 字`；默认折叠、展开虚线正文；删除旧 `.thinking-row` 卡片。
+- 新增整轮 `v6-chief-working`：processing 三圆点、stopping 静止、queued 静态等待；`prefers-reduced-motion` 关闭动画。
+- 新增 `v6-task-strip`：header 下方常驻 active/waiting/pausing/paused/cancelling Task 的阶段轨、真实进度、耗时、状态、暂停/继续；pausing 显示暂停中，cancelling 或 `controlBusy='cancel'` 显示取消中且不提供暂停/继续；终态隐藏。
+- `flowMembersOf` 把 latest verdict 代入 `flowOf`；`currentStepIndex` 以 `task.phase` 为当前（pending question 时也是 review，不是第一个 develop）；状态词与控件在 pausing/cancelling/waiting 下一致。
+- Task 条/成员行 class 改为 `v6-phase`/`v6-prog`/`v6-member-*`，classic `.phases/.prog/.note` 不再命中；reduced-motion 选择器与正常规则同 specificity，浏览器实测 animation-name 为 none。
+- `task(op=control|end|adopt|recover|continue)` 进入 Task 业务事件行（`Task 结束 · 已完成`、`Task 控制 · 取消` 等），`task(op=get)` 仍不是事件。
+- 新增 `v6-task-live`：转录末尾显示 active 当前步骤成员；terminal 变 `v6-task-ended` 摘要卡并保留右侧账本记录；Task 完成后不再从 `currentTaskId` 清空 detail，刷新时用历史最后 Task 事件恢复。
+- 账本目标 2 行截断；header 增加耗时；终态显示 `Task 已结束 · 账本保留为记录`、隐藏暂停/取消；最终审核/测试条件取最后一个 verdict。
+- `SessionStream.onOpen` + `useSession.streamReady`：Composer 只在 SSE 真正打开后启用，避免首轮 Task invalidate 在订阅建立前丢失。
+- 转录节奏固定 10px / assistant 内块 8px；工具/Task 事件改安静单行；运行行才加 run tint。
+
+**验证**：
+- `npx tsc --noEmit -p webapp/tsconfig.json`：通过。
+- `npm --prefix webapp test -- --run`：24 文件 / 161 用例通过。
+- `npm --prefix webapp run build`：通过。
+- `npx playwright test browser/v6-html.spec.ts --reporter=line`：11/11 通过；新增 live Task、terminal Task、390 overflow 检查，原 9 项回归。
+- 负向控制：空闲 WorkingLine 不渲染；终态 TaskStrip 不渲染；历史失败 review/test + 最终通过时终态摘要必须显示通过；`task(op=get)` 不算 Task 事件且 `lastTaskId` 返回 null；pending question 的 current 仍由 `task.phase` 决定；pausing/cancelling 的状态词与控件一致；`Task 结束`/`Task 控制` 不是通用工具活动。
+- 独立 Review：`ChatUXReview` 首轮 `needs_fix`（5 个 blocker：verdict 未进 flow、current 取首未完成、pausing/cancelling 控件、reduced-motion specificity、classic CSS 泄漏）；修复后复审 `passed`，cancel-in-flight 增量复审 `passed`。独立 Test：`ChatUXTest` 首轮 `needs_fix`（cancel 在途仍可暂停），修复后四命令全通过并 `passed`。报告见 `.dev/work/chat-stream-ux-20261201/{review,test}.md`。
+- 视觉证据：`test-results/.../v6-chat-live.png`、`v6-chat-terminal.png`、`v6-chat-live-390.png`；真实项目 `prepdex` 的 `思考 · N 字` 单行列表与终态账本现场截图已核对。
+
+**边界**：v6 仍在 `/v6`；390px 只验证无横向滚动溢出，项目左栏仍固定 248px，移动端重排是后续独立工作；未改服务端 Task 生命周期、报告判定或 SSE 协议；独立 Review/Test 的结论与证据见 `.dev/work/chat-stream-ux-20261201/`。

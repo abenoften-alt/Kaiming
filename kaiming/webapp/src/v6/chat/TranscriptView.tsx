@@ -9,12 +9,11 @@ export interface TranscriptViewProps {
   readonly rows: readonly ChatRow[];
   readonly queued: readonly QueuedInput[];
   readonly pendingEcho: { readonly inputId: string; readonly content: readonly ContentBlock[] } | null;
-  readonly busy: 'idle' | 'queued' | 'processing' | 'stopping';
   readonly onCancelQueued: (inputId: string) => void;
   readonly onOpenTask: (taskId: string) => void;
 }
 
-export function TranscriptView({ rows, queued, pendingEcho, busy, onCancelQueued, onOpenTask }: TranscriptViewProps): JSX.Element {
+export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOpenTask }: TranscriptViewProps): JSX.Element {
   return (
     <>
       {rows.map((row) => {
@@ -45,20 +44,14 @@ export function TranscriptView({ rows, queued, pendingEcho, busy, onCancelQueued
           </button>
         </div>
       ))}
-      {busy === 'processing' || busy === 'stopping' ? (
-        <div className="row t13 f2" style={{ padding: '4px 0' }}>
-          <StateGlyph kind={busy === 'stopping' ? 'paused' : 'run'} />
-          <span>主管在等待模型或成员。关闭页面不会停止工作。</span>
-        </div>
-      ) : null}
     </>
   );
 }
 
 function TaskEventRow({ event, onOpenTask }: { event: Extract<ChatRow, { kind: 'task-event' }>; onOpenTask: (taskId: string) => void }): JSX.Element {
   return (
-    <div className="tl" data-testid="v6-task-event">
-      <StateGlyph kind={event.state} />
+    <div className={`tl${event.state === 'run' ? ' run' : ''}`} data-testid="v6-task-event">
+      <span className={event.state === 'run' ? 'state-live' : undefined}><StateGlyph kind={event.state} /></span>
       <span className="mono b5">{event.title}</span>
       <span className="mono f2 sp ell">{event.summary}</span>
       {event.taskId !== null && event.title === 'Task 已建立' && (
@@ -73,8 +66,8 @@ function TaskEventRow({ event, onOpenTask }: { event: Extract<ChatRow, { kind: '
 function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'tool-activity' }> }): JSX.Element {
   return (
     <details className="activity" data-testid="v6-tool-activity">
-      <summary className="tl">
-        <StateGlyph kind={activity.failed ? 'block' : activity.running ? 'run' : 'done'} />
+      <summary className={`tl${activity.running ? ' run' : ''}`}>
+        <span className={activity.running ? 'state-live' : undefined}><StateGlyph kind={activity.failed ? 'block' : activity.running ? 'run' : 'done'} /></span>
         <span className="mono b5">{activity.callCount} 次工具调用</span>
         <span className="mono f2 sp ell">{activity.summary}</span>
         <Icon name="chevron" size={12} />

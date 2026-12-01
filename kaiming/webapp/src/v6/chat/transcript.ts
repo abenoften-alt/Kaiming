@@ -1,5 +1,5 @@
 import type { ContentBlock, HistoryMessage } from '../data/slot';
-import { phaseLabel } from './labels';
+import { phaseLabel, taskStatusLabel } from './labels';
 
 export interface ToolGroup {
   readonly kind: 'tool-group';
@@ -186,7 +186,7 @@ export function buildChatRows(messages: readonly HistoryMessage[]): ChatRow[] {
     if (call === null) return false;
     const parsed = parsedCall(group.call ?? { entryId: group.key, role: 'assistant', content: [] }, call);
     const op = typeof parsed.args?.['op'] === 'string' ? parsed.args['op'] : '';
-    return op === 'create' || op === 'dispatch' || op === 'update' || op === 'continue';
+    return op === 'create' || op === 'dispatch' || op === 'update' || op === 'continue' || op === 'control' || op === 'end' || op === 'adopt' || op === 'recover';
   }
 
   for (const message of messages) {
@@ -307,6 +307,61 @@ function taskEventOf(group: ToolGroup): TaskEvent {
       taskId,
     };
   }
+  const eventState = group.result === null ? 'run' : group.result.isError === true ? 'block' : 'done';
+  if (op === 'continue') {
+    return {
+      kind: 'task-event', key: group.key, group,
+      title: 'Task 继续',
+      summary: firstLine !== '' ? firstLine : '继续 Task',
+      state: eventState,
+      duration,
+      taskId,
+    };
+  }
+  if (op === 'control') {
+    const command = typeof args['command'] === 'string' ? args['command'] : '';
+    const label = command === 'pause' ? '暂停' : command === 'resume' ? '继续' : command === 'cancel' ? '取消' : '控制';
+    return {
+      kind: 'task-event', key: group.key, group,
+      title: 'Task 控制',
+      summary: label,
+      state: eventState,
+      duration,
+      taskId,
+    };
+  }
+  if (op === 'end') {
+    const status = typeof json?.['status'] === 'string' ? taskStatusLabel(json['status']) : '结束';
+    return {
+      kind: 'task-event', key: group.key, group,
+      title: 'Task 结束',
+      summary: status,
+      state: eventState,
+      duration,
+      taskId,
+    };
+  }
+  if (op === 'adopt') {
+    return {
+      kind: 'task-event', key: group.key, group,
+      title: 'Task 接管',
+      summary: firstLine !== '' ? firstLine : '接管 Task',
+      state: eventState,
+      duration,
+      taskId,
+    };
+  }
+  if (op === 'recover') {
+    const resolution = typeof args['resolution'] === 'string' ? args['resolution'] : '';
+    return {
+      kind: 'task-event', key: group.key, group,
+      title: 'Task 恢复',
+      summary: resolution === '' ? (firstLine !== '' ? firstLine : '恢复 Task') : `结果：${resolution}`,
+      state: eventState,
+      duration,
+      taskId,
+    };
+  }
 
   return {
     kind: 'task-event', key: group.key, group,
@@ -316,4 +371,18 @@ function taskEventOf(group: ToolGroup): TaskEvent {
     duration,
     taskId,
   };
+}
+
+/**
+ * The newest Task id a real Task event names. A finished Task is no longer the session's
+ * `currentTaskId`, but the ledger and the terminal card still belong in the conversation: this is
+ * what a reload reads to restore that record instead of silently dropping it.
+ */
+export function lastTaskId(messages: readonly HistoryMessage[]): string | null {
+  const rows = buildChatRows(messages);
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (row?.kind === 'task-event' && row.taskId !== null) return row.taskId;
+  }
+  return null;
 }

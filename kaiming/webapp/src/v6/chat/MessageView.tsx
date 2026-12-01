@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import type { ContentBlock } from '../data/slot';
 import { Markdown } from './Markdown';
+import { ThinkingBlock } from './ThinkingBlock';
 
 export function MessageView({ role, content, streaming }: { role: string; content: readonly ContentBlock[]; streaming: boolean }): JSX.Element {
   if (role === 'user') {
@@ -12,28 +13,19 @@ export function MessageView({ role, content, streaming }: { role: string; conten
   }
   return (
     <div className="msg-body" style={{ maxWidth: 720 }}>
-      {content.map((block, index) => renderBlock(block, `a-${index}`, false))}
+      {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1))}
       {streaming && <span className="caret" />}
     </div>
   );
 }
 
-function renderBlock(block: ContentBlock, key: string, user: boolean): JSX.Element | null {
+function renderBlock(block: ContentBlock, key: string, user: boolean, live = false): JSX.Element | null {
   if (block.type === 'text') {
     if (block.text.trim() === '') return null;
     return <Markdown key={key} text={block.text} />;
   }
   if (block.type === 'thinking') {
-    return (
-      <details key={key} className="thinking-row">
-        <summary>
-          <span className="mono">思考</span>
-          <span className="sp" />
-          <span className="t12 f3">{block.thinking.length} 字</span>
-        </summary>
-        <div className="thinking-body">{block.thinking}</div>
-      </details>
-    );
+    return <ThinkingBlock key={key} text={block.thinking} live={live} />;
   }
   if (block.type === 'image') {
     return (

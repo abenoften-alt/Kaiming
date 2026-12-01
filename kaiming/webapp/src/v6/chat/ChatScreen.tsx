@@ -9,6 +9,10 @@ import { TranscriptView } from './TranscriptView';
 import { Composer } from './Composer';
 import { InteractionCard } from './InteractionCard';
 import { TaskLedger } from './TaskLedger';
+import { TaskStrip } from './TaskStrip';
+import { TaskLive } from './TaskLive';
+import { WorkingLine } from './WorkingLine';
+import { isTerminalStatus } from './task-view';
 import { StateGlyph, Icon } from '../design/Icon';
 import { echoOf } from './interaction-model';
 
@@ -249,6 +253,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const empty = rows.length === 0 && session.slot.items.length === 0 && session.slot.pendingEcho === null && session.status === 'connected';
   const context = session.slot.context;
   const model = session.config?.modelId ?? '未知模型';
+  const terminal = task !== null && isTerminalStatus(task.task.status);
 
   return (
     <>
@@ -344,6 +349,17 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           </div>
         </div>
       )}
+      {task !== null && !terminal && (
+        <TaskStrip
+          detail={task}
+          pendingQuestions={pending.length}
+          onOpen={() => setLedgerOpen(true)}
+          onPause={() => void control('pause')}
+          onResume={() => void control('resume')}
+          pending={controlBusy}
+        />
+      )}
+
 
       <div className="chat-main" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
         <div className="transcript" ref={transcriptRef} onScroll={() => {
@@ -355,7 +371,9 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             {session.slot.hasEarlier && (
               <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
             )}
-            {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} busy={session.slot.busy} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} />}
+            {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} />}
+            {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} />}
+            <WorkingLine busy={session.slot.busy} />
             {!atBottom && (
               <button type="button" className="scroll-latest" onClick={() => {
                 setAtBottom(true);
@@ -397,7 +415,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           <div className="composer-inner">
             <Composer
               busy={session.slot.busy}
-              disabled={false}
+              disabled={session.status !== 'connected' || !session.streamReady}
               seed={seed}
               onSeed={(inserted) => {
                 setSeed(null);
@@ -470,11 +488,13 @@ function TokenChip({ model, context }: { model: string; context: ChiefSessionApi
   const used = context.tokens === null ? '—' : tokenShort(context.tokens);
   const percent = context.percent;
   const color = percent === null ? 'var(--f3)' : percent >= 90 ? 'var(--bad)' : percent >= 70 ? 'var(--dec)' : 'var(--run)';
+  const percentLabel = percent === null ? '' : ` · ${Math.round(percent)}%`;
+  const bar = percent === null ? 0 : Math.min(100, Math.max(0, Math.round(percent)));
   return (
     <span className="chip" title={context.live ? '占用是对下一次请求的估算' : '本进程没有该会话实例'}>
       <span className="mono t11">{model}</span>
-      {percent !== null && <span style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--in)', overflow: 'hidden', display: 'inline-block' }}><span style={{ display: 'block', width: `${String(Math.min(100, Math.max(0, percent)))}%`, height: '100%', background: color }} /></span>}
-      <span className="mono t11">{used} / {window}{percent !== null ? ` · ${percent}%` : ''}</span>
+      {percent !== null && <span style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--in)', overflow: 'hidden', display: 'inline-block' }}><span style={{ display: 'block', width: `${String(bar)}%`, height: '100%', background: color }} /></span>}
+      <span className="mono t11">{used} / {window}{percentLabel}</span>
     </span>
   );
 }

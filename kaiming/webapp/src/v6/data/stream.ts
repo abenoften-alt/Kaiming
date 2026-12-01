@@ -128,6 +128,7 @@ export class SessionStream {
     private readonly handlers: {
       onFrame: (frame: StreamFrame) => void;
       onSnapshot: (snapshot: PreparedSnapshot, reason: 'initial' | 'resync') => void;
+      onOpen: () => void;
       onError: (error: unknown) => void;
     },
   ) {}
@@ -178,6 +179,7 @@ export class SessionStream {
       await this.resync(`http-${response.status}`);
       return;
     }
+    if (!this.closed) this.handlers.onOpen();
     const reader = response.body?.getReader();
     const decoder = new TextDecoder();
     let buffered = '';

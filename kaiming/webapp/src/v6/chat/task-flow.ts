@@ -141,3 +141,22 @@ export function flowOf({ task, members, pendingQuestions }: FlowInput): readonly
     ...planned.map((phase): FlowStep => ({ phase, round: 1, kind: 'plan', done: false, members: 0, running: 0 })),
   ];
 }
+
+/**
+ * The step the Task is actually on. `task.phase` is the authority (it carries the last round);
+ * "first unfinished" is wrong while a question makes every step `decide` or when an earlier group
+ * failed and the Task has already moved past it. Fallbacks only cover a snapshot with no matching
+ * group: the running member's step, then the first unfinished step.
+ */
+export function currentStepIndex(
+  task: { readonly phase: string },
+  groups: readonly { readonly phase: string }[],
+  flow: readonly FlowStep[],
+): number {
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    if (groups[index]?.phase === task.phase) return index;
+  }
+  const running = flow.findIndex((step) => step.kind !== 'plan' && step.running > 0);
+  if (running >= 0) return running;
+  return flow.findIndex((step) => step.kind !== 'plan' && !step.done);
+}

@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type JSX } from 'react';
-import type { TaskDetail, TaskMember } from '../data/slot';
+import { useMemo, useState, type JSX } from 'react';
+import type { TaskDetail } from '../data/slot';
 import { StateGlyph, Icon } from '../design/Icon';
 import { Markdown } from './Markdown';
 import { flowOf } from './task-flow';
 import { rosterGroupsOf } from './roster';
 import { phaseLabel, taskStatusLabel } from './labels';
-import { formatDuration } from './transcript';
+import { Elapsed } from './Elapsed';
+import { flowMembersOf, isTerminalStatus, memberGlyph, roleLabel, statusKindOf, taskEndedAt } from './task-view';
 
 export interface TaskLedgerProps {
   readonly detail: TaskDetail;
@@ -23,39 +24,27 @@ type Tab = 'progress' | 'plan' | 'report';
 
 export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onLoadPlan, onLoadReport, onControl, controlBusy }: TaskLedgerProps): JSX.Element {
   const [tab, setTab] = useState<Tab>('progress');
-  const [now, setNow] = useState(() => Date.now());
   const { task } = detail;
-  const running = detail.members.some((member) => member.activity === 'processing');
-  useEffect(() => {
-    if (!running && task.status !== 'active' && task.status !== 'waiting') return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, task.status]);
 
   const memberResults = useMemo(
     () => new Map(detail.members.map((member) => [member.sessionId, [...detail.results].reverse().find((result) => result.sessionId === member.sessionId) ?? null] as const)),
     [detail.members, detail.results],
   );
-  const flowMembers = detail.members.map((member) => ({
-    phase: member.phase,
-    activity: member.activity,
-    lastInputStatus: member.lastInputStatus,
-    reportMissing: member.reportMissing,
-    waitingUser: false,
-    latestVerdict: memberResults.get(member.sessionId)?.verdict ?? null,
-  }));
-  const flow = flowOf({ task, members: flowMembers, pendingQuestions });
+  const flow = flowOf({ task, members: flowMembersOf(detail), pendingQuestions });
   const groups = rosterGroupsOf(detail.members, task.phase);
   const settled = detail.members.filter((member) => member.lastInputStatus === 'completed' || member.lastInputStatus === 'failed' || member.lastInputStatus === 'stopped' || member.lastInputStatus === 'interrupted').length;
   const statusKind = statusKindOf(task.status);
+  const terminal = isTerminalStatus(task.status);
   const reviews = detail.results.filter((result) => result.kind === 'review');
   const tests = detail.results.filter((result) => result.kind === 'test');
   const settlements = detail.results.filter((result) => result.kind === 'settlement');
   const investigations = detail.results.filter((result) => result.kind === 'investigation');
-  const reviewPassed = reviews.some((result) => result.verdict === 'passed');
-  const reviewFailed = reviews.some((result) => result.verdict === 'failed');
-  const testPassed = tests.some((result) => result.verdict === 'passed');
-  const testFailed = tests.some((result) => result.verdict === 'failed');
+  const lastReview = reviews[reviews.length - 1];
+  const lastTest = tests[tests.length - 1];
+  const reviewPassed = lastReview?.verdict === 'passed';
+  const reviewFailed = lastReview?.verdict === 'failed';
+  const testPassed = lastTest?.verdict === 'passed';
+  const testFailed = lastTest?.verdict === 'failed';
 
   const conditions = task.type === 'read'
     ? [
@@ -71,13 +60,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
         { label: '交付文件已提交', state: task.status === 'completed' ? 'done' as const : 'plan' as const, note: task.status === 'completed' ? undefined : '收口时核对' },
       ];
 
-  const currentTime = (member: TaskMember): string | null => {
-    if (member.executionStartedAt === null || member.executionStartedAt === undefined) return null;
-    const start = new Date(member.executionStartedAt).getTime();
-    const end = member.executionEndedAt === null || member.executionEndedAt === undefined ? now : new Date(member.executionEndedAt).getTime();
-    if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-    return formatDuration(end - start);
-  };
+  const endedAt = taskEndedAt(task);
 
   return (
     <aside className="ledger" aria-label="Task 账本" data-testid="v6-task-ledger">
@@ -89,11 +72,12 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
       <div className="col" style={{ padding: '16px 16px 14px', gap: 8 }}>
         <div className="row">
           <span className="mono t13 b6">{task.taskId}</span>
-          <span className={`st ${statusKind}`}>{taskStatusLabel(task.status)}</span>
+          <span className={`st ${statusKind}`} data-testid="v6-task-status">{taskStatusLabel(task.status)}</span>
           <span className="sp" />
+          <Elapsed className="mono t11 f3" testId="v6-task-elapsed" startedAt={task.createdAt} endedAt={endedAt} />
           <span className="mono t11 f3">{timeOf(task.updatedAt ?? task.createdAt)}</span>
         </div>
-        <div className="b6">{task.goal}</div>
+        <div className="b6 ledger-goal" title={task.goal}>{task.goal}</div>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <span className="tag">{workKindLabel(task.workKind, task.type)}</span>
           {task.verificationProfile !== null && task.verificationProfile !== undefined && <span className="tag">验证档 {task.verificationProfile}</span>}
@@ -115,6 +99,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
             </button>
           </div>
         )}
+        {terminal && <div className="t12 f3" data-testid="v6-task-ended">Task 已结束 · 账本保留为记录</div>}
       </div>
       <div className="row" style={{ padding: '0 16px', borderBottom: '1px solid var(--ln)', flex: 'none' }}>
         <button type="button" className={`tab${tab === 'progress' ? ' on' : ''}`} onClick={() => setTab('progress')}>进展</button>
@@ -129,7 +114,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
               return (
                 <div key={`${step.phase}-${step.round}-${index}`} className={`ph ${step.kind}${step.done ? ' done' : ''}`} data-phase={step.phase}>
                   <div className="ph-node">
-                    <StateGlyph kind={step.done ? 'done' : step.kind === 'plan' ? 'plan' : step.kind === 'run' ? 'run' : step.kind === 'block' ? 'block' : step.kind === 'decide' ? 'decide' : 'idle'} />
+                    <span className={step.kind === 'run' && !step.done ? 'state-live' : undefined}><StateGlyph kind={step.done ? 'done' : step.kind === 'plan' ? 'plan' : step.kind === 'run' ? 'run' : step.kind === 'block' ? 'block' : step.kind === 'decide' ? 'decide' : 'idle'} /></span>
                     {index < flow.length - 1 && <span className={`ln${step.kind === 'plan' ? ' dash' : step.kind === 'run' ? ' run' : ''}`} />}
                   </div>
                   <div className="col sp" style={{ gap: 4, paddingBottom: 12 }}>
@@ -140,13 +125,13 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
                     </div>
                     {group?.rows.map((member) => {
                       const result = memberResults.get(member.sessionId);
-                      const duration = currentTime(member);
+                      const glyph = memberGlyph(member, result?.verdict ?? null);
                       return (
-                        <div key={member.sessionId} className="row t12" style={{ gap: 6, minWidth: 0 }}>
-                          <StateGlyph kind={memberGlyph(member, result?.verdict ?? null)} size={12} />
+                        <div key={member.sessionId} className={`row t12 ledger-member ${glyph}`} style={{ gap: 6, minWidth: 0 }}>
+                          <span className={glyph === 'run' ? 'state-live' : undefined}><StateGlyph kind={glyph} size={12} /></span>
                           <span className="mono f3" style={{ width: 62 }}>{roleLabel(member.roleId)}</span>
                           <span className="ell sp">{member.label}</span>
-                          {duration !== null && <span className="mono t11 f3">{duration}</span>}
+                          <Elapsed className="mono t11 f3" testId="v6-member-elapsed" startedAt={member.executionStartedAt} endedAt={member.executionEndedAt} />
                           {result !== undefined && result !== null && (
                             <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { setTab('report'); onLoadReport(result.resultId); }}>报告</button>
                           )}
@@ -207,14 +192,6 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
   );
 }
 
-function statusKindOf(status: string): 'run' | 'dec' | 'ok' | 'bad' | 'unk' | 'idle' {
-  if (status === 'active' || status === 'pausing') return 'run';
-  if (status === 'waiting' || status === 'paused' || status === 'cancelling') return 'dec';
-  if (status === 'completed') return 'ok';
-  if (status === 'failed') return 'bad';
-  if (status === 'cancelled') return 'idle';
-  return 'unk';
-}
 
 function workKindLabel(workKind: string | undefined, type: string): string {
   if (workKind === 'implement') return '实施';
@@ -236,24 +213,3 @@ function timeOf(value: string | undefined): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function memberGlyph(member: TaskMember, verdict: string | null): 'run' | 'decide' | 'block' | 'idle' | 'done' {
-  if (member.activity === 'processing') return 'run';
-  if (member.activity === 'queued') return 'idle';
-  if (member.reportMissing === true) return 'block';
-  if (member.lastInputStatus === 'failed' || verdict === 'failed' || verdict === 'blocked') return 'block';
-  if (member.lastInputStatus === 'completed' && verdict !== 'failed' && verdict !== 'blocked') return 'done';
-  return 'idle';
-}
-
-function roleLabel(roleId: string): string {
-  switch (roleId) {
-    case 'developer': return '开发';
-    case 'reviewer': return '审核';
-    case 'tester': return '测试';
-    case 'settler': return '结算';
-    case 'designer': return '设计';
-    case 'investigator': return '调查';
-    case 'chief': return '主管';
-    default: return roleId;
-  }
-}

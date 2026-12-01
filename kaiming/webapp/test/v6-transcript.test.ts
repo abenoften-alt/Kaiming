@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildChatRows, formatDuration } from '../src/v6/chat/transcript';
+import { buildChatRows, formatDuration, lastTaskId } from '../src/v6/chat/transcript';
 import type { HistoryMessage } from '../src/v6/data/slot';
 
 function text(value: string): HistoryMessage['content'][number] {
@@ -55,6 +55,7 @@ describe('v6 chat transcript rows', () => {
     expect(taskEvent.title).toBe('派发 开发');
     expect(taskEvent.taskId).toBe('t-1');
     expect(taskEvent.duration).toBe('32s');
+    expect(lastTaskId(messages)).toBe('t-1');
   });
 
   it('formats durations in the prototype vocabulary', () => {
@@ -65,11 +66,49 @@ describe('v6 chat transcript rows', () => {
   });
 
   it('does not turn a task query into a business event', () => {
-    const rows = buildChatRows([
+    const messages: HistoryMessage[] = [
       { entryId: 'a1', role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'task', arguments: '{"op":"get"}' }] },
       { entryId: 'r1', role: 'toolResult', toolCallId: 'c1', toolName: 'task', content: [text('{"taskId":"t-1"}')] },
-    ]);
+    ];
+    const rows = buildChatRows(messages);
     expect(rows.some((row) => row.kind === 'task-event')).toBe(false);
     expect(rows[0]?.kind).toBe('tool-activity');
+    expect(lastTaskId(messages)).toBeNull();
+  });
+
+  it('renders Task end and control as Task events', () => {
+    const messages: HistoryMessage[] = [
+      { entryId: 'a1', role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'task', arguments: '{"op":"end"}' }] },
+      { entryId: 'r1', role: 'toolResult', toolCallId: 'c1', toolName: 'task', content: [text('{"taskId":"t-9","status":"completed"}')] },
+      { entryId: 'a2', role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'task', arguments: '{"op":"control","command":"cancel"}' }] },
+      { entryId: 'r2', role: 'toolResult', toolCallId: 'c2', toolName: 'task', content: [text('{"taskId":"t-9"}')] },
+    ];
+    const events = buildChatRows(messages).filter((row) => row.kind === 'task-event');
+    expect(events).toHaveLength(2);
+    const end = events[0];
+    const control = events[1];
+    if (end?.kind !== 'task-event' || control?.kind !== 'task-event') throw new Error('expected two Task event rows');
+    expect(end.title).toBe('Task 结束');
+    expect(end.summary).toBe('已完成');
+    expect(control.title).toBe('Task 控制');
+    expect(control.summary).toBe('取消');
+    expect(lastTaskId(messages)).toBe('t-9');
+  });
+
+  it('renders adopt and recover as Task events', () => {
+    const messages: HistoryMessage[] = [
+      { entryId: 'a1', role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'task', arguments: '{"op":"adopt"}' }] },
+      { entryId: 'r1', role: 'toolResult', toolCallId: 'c1', toolName: 'task', content: [text('{"taskId":"t-9"}')] },
+      { entryId: 'a2', role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'task', arguments: '{"op":"recover","resolution":"resolved"}' }] },
+      { entryId: 'r2', role: 'toolResult', toolCallId: 'c2', toolName: 'task', content: [text('{"taskId":"t-9"}')] },
+    ];
+    const events = buildChatRows(messages).filter((row) => row.kind === 'task-event');
+    expect(events).toHaveLength(2);
+    const adopt = events[0];
+    const recover = events[1];
+    if (adopt?.kind !== 'task-event' || recover?.kind !== 'task-event') throw new Error('expected two Task event rows');
+    expect(adopt.title).toBe('Task 接管');
+    expect(recover.title).toBe('Task 恢复');
+    expect(recover.summary).toBe('结果：resolved');
   });
 });

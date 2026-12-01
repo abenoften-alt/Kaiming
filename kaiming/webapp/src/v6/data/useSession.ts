@@ -4,6 +4,7 @@ import { SessionStream, type PreparedSnapshot, type SandboxStatusView, type Stre
 import { emptySlot, slotReducer, type ContentBlock, type SessionSlot, type TaskDetail } from './slot';
 import type { SessionActivity } from './stream';
 import { taskForSession } from './task-scope';
+import { lastTaskId } from '../chat/transcript';
 import { toast } from './toast';
 
 export interface SessionRef {
@@ -31,6 +32,8 @@ export interface ChiefSessionApi {
   readonly rpc: RpcClient;
   readonly slot: SessionSlot;
   readonly status: ConnectionStatus;
+  /** The SSE reader is open; the composer must not submit into a stream that cannot carry the run. */
+  readonly streamReady: boolean;
   readonly historyProblems: readonly string[];
   readonly blocked: { readonly code: string; readonly detail: string } | null;
   readonly dismissBlocked: () => void;
@@ -71,6 +74,7 @@ export function useSession(
 ): ChiefSessionApi {
   const [slot, dispatch] = useReducer(slotReducer, undefined, emptySlot);
   const [status, setStatus] = useState<ConnectionStatus>('idle');
+  const [streamReady, setStreamReady] = useState(false);
   const [historyProblems, setHistoryProblems] = useState<readonly string[]>([]);
   const streamRef = useRef<SessionStream | null>(null);
   /** Which session the stream callbacks belong to; bumped whenever the shell opens or closes one. */
@@ -79,6 +83,8 @@ export function useSession(
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   /** The session the current Task detail belongs to; a new session must not inherit it. */
   const [taskSessionId, setTaskSessionId] = useState<string | null>(null);
+  /** The last Task detail read for this session; a completed Task stays after currentTaskId clears. */
+  const taskDetailRef = useRef<TaskDetail | null>(null);
   /** When the last pushed Task change arrived: the fallback poll skips a tick right after it. */
   const lastPushAt = useRef(0);
   /** Monotonic task announcements; a snapshot read that started earlier must not overwrite one. */
@@ -140,6 +146,7 @@ export function useSession(
         results: read.results,
         ...(read.scopeCheck === undefined || read.scopeCheck === null ? {} : { scopeCheck: read.scopeCheck }),
       };
+      taskDetailRef.current = detail;
       dispatch({ type: 'taskDetail', detail });
       return detail;
     },
@@ -185,6 +192,7 @@ export function useSession(
     setHistoryProblems([]);
     setActiveTaskId(null);
     setTaskSessionId(null);
+    taskDetailRef.current = null;
     lastPushAt.current = 0;
     const alive = (): boolean => generation.current === generationHere;
     const onFrame = (frame: StreamFrame): void => {
@@ -226,6 +234,7 @@ export function useSession(
     const onSnapshot = (snapshot: PreparedSnapshot): void => {
       if (!alive() || snapshot.sessionId !== sessionId) return;
       setStatus('connected');
+      setStreamReady(false);
       setHistoryProblems(snapshot.historyProblems ?? []);
       setConfig(snapshot.config ?? null);
       setSandbox(snapshot.sandbox ?? null);
@@ -245,6 +254,20 @@ export function useSession(
         .then((read) => {
           if (!alive() || taskPushSeq.current !== taskPushAtRead) return;
           if (read.session.currentTaskId === null) {
+            const retained = taskDetailRef.current;
+            if (retained !== null) {
+              setTaskSessionId(sessionId);
+              setActiveTaskId(retained.task.taskId);
+              void handlers.current.refreshTask(retained.task.taskId).catch(() => undefined);
+              return;
+            }
+            const remembered = lastTaskId(snapshot.messages);
+            if (remembered !== null) {
+              setTaskSessionId(sessionId);
+              setActiveTaskId(remembered);
+              void handlers.current.refreshTask(remembered).catch(() => undefined);
+              return;
+            }
             setTaskSessionId(null);
             setActiveTaskId(null);
             return;
@@ -263,18 +286,28 @@ export function useSession(
     const stream = new SessionStream(rpc, session.projectId, session.sessionId, {
       onFrame,
       onSnapshot,
+      onOpen: () => {
+        if (!alive()) return;
+        setStatus('connected');
+        setStreamReady(true);
+      },
       onError: () => {
-        if (alive()) setStatus('reconnecting');
+        if (alive()) {
+          setStatus('reconnecting');
+          setStreamReady(false);
+        }
       },
     });
     streamRef.current = stream;
     setStatus('connecting');
+    setStreamReady(false);
     void stream.start().catch((error: unknown) => {
       if (!alive()) return;
       if (error instanceof RpcError && error.code === 'UNAUTHORIZED') onUnauthorized();
       else setStatus('reconnecting');
     });
     return () => {
+      setStreamReady(false);
       stream.stop();
       streamRef.current = null;
     };
@@ -518,6 +551,7 @@ export function useSession(
     rpc,
     slot: visibleSlot,
     status,
+    streamReady,
     historyProblems,
     blocked,
     dismissBlocked: useCallback(() => setBlocked(null), []),
