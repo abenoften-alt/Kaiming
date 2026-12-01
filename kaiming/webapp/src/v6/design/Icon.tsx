@@ -58,7 +58,7 @@ export function Icon({ name, size = 14 }: { name: IconName; size?: number }): JS
     case 'files':
       return <svg {...common}><path d="M2.5 5A1.5 1.5 0 014 3.5h2.3l1.4 1.5H12A1.5 1.5 0 0113.5 6.5v4.5A1.5 1.5 0 0112 12.5H4A1.5 1.5 0 012.5 11z" /></svg>;
     case 'gear':
-      return <svg {...common}><circle cx="8" cy="8" r="2" /><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M3.8 12.2l1.1-1.1M11.1 4.9l1.1-1.1" /></svg>;
+      return <svg {...common}><path d="M12.9 6.9 14.5 7.1v1.8l-1.6.2-.7 1.5 1.1 1.4-1.3 1.3-1.4-1.1-1.5.7-.2 1.6h-1.8l-.2-1.6-1.5-.7-1.4 1.1-1.3-1.3 1.1-1.4-.7-1.5-1.6-.2V7.1l1.6-.2.7-1.5-1.1-1.4 1.3-1.3 1.4 1.1 1.5-.7.2-1.6h1.8l.2 1.6 1.5.7 1.4-1.1 1.3 1.3-1.1 1.4.7 1.5z" /><circle cx="8" cy="8" r="2.2" /></svg>;
     case 'plus':
       return <svg {...common}><path d="M8 3.5v9M3.5 8h9" /></svg>;
     case 'edit':

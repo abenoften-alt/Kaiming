@@ -488,3 +488,13 @@
 **独立复核**：`PagesPerfReview` 两轮均 `passed`；第二轮确认任务读取失败时不再残留“正在读取 Task…”，backlog 读取失败时不再显示“还没有待办”空句。`PagesPerfTest` 最终 `passed`：类型检查/24 文件 161 用例/构建通过；实际阻断 `task.list` 与 `backlog.list` 的错误态均有错误横幅、无假加载/假空态。报告见 `.dev/work/v6-pages-perf-20261201/{review,test}.md`。
 
 **边界**：未重启用户正在使用的 4173 进程；上述后端数字来自隔离 4183 + 数据副本。4173 采用新代码需要重启工作台。
+
+### 2026-12-01 · v6 设置入口与会话行视觉修正
+
+**问题**：顶栏设置入口把 `gear` 画成“圆 + 八条放射线”，视觉上像太阳；248px 项目左栏内 `t-b...` task id 在连字符处换行，状态与分支被挤到下一行；设置页根节点带 `row`，其 `align-items:center` 覆盖 `stg-shell` 的 `stretch`，整页垂直居中，左栏仍被基础 `.rail` 的 248px 覆盖。
+
+**实现**：`Icon.tsx` 的 `gear` 改为 8 齿齿轮轮廓 + 内圆；`ProjectRail.tsx` 的元数据行强制单行，task id 限宽 72px 并省略，状态可收缩，分支限宽 76px，两者 `title` 保留全文；`SettingsPage.tsx` 去掉根节点的 `row`，`settings.css` 由 `.stg-shell` 自己声明 `display:flex`、`gap:8px`、`align-items:stretch`，并用 `.stg-shell .stg-rail` 的更高特异性固定 264px；移动端同层级恢复横排、100% 宽并隐藏 head/note。
+
+**验证**：`npx tsc --noEmit`、`npm --prefix webapp run typecheck`、`npm --prefix webapp run build` 通过。1440 设置页 rail 264px、shell 从 y=48 铺满 852px；390 设置页 rail 高约 51px、tabs 横排、无横向溢出；会话元数据保持一行，task id 显示为 `t-b7341f…`。独立 `V6VisualReview` 结论 `passed`，无阻塞项。
+
+**边界**：390px 顶栏品牌/运行状态换行与设置页“回到项目”只剩箭头是既有问题，不在本次范围；未改路由、请求、状态或设置读写。

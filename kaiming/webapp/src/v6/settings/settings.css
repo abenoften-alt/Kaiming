@@ -4,6 +4,7 @@
  */
 
 .v6 .stg-shell {
+  display: flex;
   flex: 1;
   align-self: stretch;
   width: 100%;
@@ -11,10 +12,11 @@
   min-width: 0;
   min-height: 0;
   align-items: stretch;
+  gap: 8px;
   overflow: hidden;
   background: var(--bg);
 }
-.v6 .stg-rail {
+.v6 .stg-shell .stg-rail {
   width: 264px;
 }
 
@@ -477,7 +479,7 @@
     flex-direction: column;
   }
 
-  .v6 .stg-rail {
+  .v6 .stg-shell .stg-rail {
     width: 100%;
     flex: none;
     flex-direction: row;
@@ -489,8 +491,8 @@
     overflow-x: auto;
   }
 
-  .v6 .stg-rail-head,
-  .v6 .stg-rail-note {
+  .v6 .stg-shell .stg-rail-head,
+  .v6 .stg-shell .stg-rail-note {
     display: none;
   }
 
@@ -498,7 +500,7 @@
     display: none;
   }
 
-  .v6 .stg-tabs {
+  .v6 .stg-shell .stg-tabs {
     flex-direction: row;
     gap: 2px;
     flex: none;

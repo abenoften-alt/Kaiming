@@ -199,11 +199,11 @@ function renderRow(
         <StateGlyph kind={glyphFor(row)} />
         <span className="col sp" style={{ gap: 1 }}>
           <span className={`t13${row.sessionId === workspace.sessionId ? ' b6' : ''} ell`}>{row.title ?? '未命名会话'}</span>
-          <span className="row t12 f3" style={{ gap: 4, minWidth: 0 }}>
-            {task !== null && <span className="mono">{task.taskId}</span>}
+          <span className="row t12 f3" style={{ gap: 4, minWidth: 0, flexWrap: 'nowrap' }}>
+            {task !== null && <span className="mono ell" style={{ flex: '0 0 auto', maxWidth: 72 }} title={task.taskId}>{task.taskId}</span>}
             <span className="ell">{status.replace(`${task?.taskId ?? ''} `, '')}</span>
             <span className="sp" />
-            {branch !== '' && <span className="mono">{branch}</span>}
+            {branch !== '' && <span className="mono ell" style={{ flex: '0 0 auto', maxWidth: 76 }} title={branch}>{branch}</span>}
           </span>
         </span>
       </button>

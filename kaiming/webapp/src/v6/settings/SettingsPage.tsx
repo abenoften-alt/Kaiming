@@ -160,7 +160,7 @@ export function SettingsPage({ rpc, projectId, theme, setTheme, onNavigate }: Se
         : String(runtime.specialists.max);
 
   return (
-    <div className="row sp stg-shell" data-testid="v6-settings">
+    <div className="sp stg-shell" data-testid="v6-settings">
       <nav className="rail stg-rail" aria-label="设置">
         <div className="col stg-rail-head">
           <span className="b6" style={{ fontSize: 15 }}>设置</span>
