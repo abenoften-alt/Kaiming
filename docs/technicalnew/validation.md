@@ -562,3 +562,11 @@
 **实现**：`src/v6/styles.css` 对 `.msg-body` 顶层列表（直接子列表及 `.msg-body > div > ul/ol`）取消 22px `padding-left`，列表文字与段落/标题同起点；列表标记保留在左侧 gutter。嵌套列表仍由 `.msg-body ul/ol` 的 22px 缩进，层级不丢失。成员抽屉只有 20px gutter，顶层列表恢复 22px 缩进，避免高位数字标记被 `overflow:auto` 裁切。未改 Markdown 渲染、字体、行宽或行为。
 
 **验证**：typecheck、build 通过。1365px 实测同一消息的 `p`、`h2`、顶层 `ul/ol`、`li` 内容框均为 `x=304`；长 bullet 换行保持同一边缘。900px 下仍为 `x=304`，标记未裁切。实际 Markdown 嵌套列表顶层 `li x=450.5`、嵌套 `li x=472.5`，保留 22px 层级。成员抽屉合成结构顶层 `ol` 计算为 `22px`、`li` 从内容框内开始，标记不越界。截图 `alignment-1365.png`、`alignment-900.png`。390px 仍受既有未完成移动端外壳影响，不在本次改动范围。独立 `AlignmentReview` `passed`；首轮指出成员抽屉数字标记会被 20px gutter 裁切，已用抽屉内 22px 缩进修正并复核。
+
+### 2026-12-02 · v6 大屏对话加宽与顶栏最近项目页签
+
+**问题**：用户指出大屏下对话正文最宽 720/824px 偏窄，1920 下 composer（800）比正文窄；顶栏只有当前 + 运行/待决定项目，最近用过但空闲的项目不出现在并排切换入口。
+
+**实现**：`.transcript-inner` 基础最大 936px（左右 48 后正文 840），`≥1600px` 1056px（正文 960）；`.composer-inner` 基础 840、`≥1600px` 960，与正文同宽同边缘；`.msg-body` 去掉自身 720px 上限。`TopBar.tsx` 新增 `pickProjectTabs`：当前第一，运行/待决定优先，剩余按 `lastActivityAt` 补最近，最多 3 个；标签改为“项目”；`.project-tab` 最大 180px、名称省略。新增 `test/v6-project-tabs.test.ts`。
+
+**验证**：定向单测 3 passed；`npm test` 全量 27 文件 / 173 用例通过；typecheck、build 通过。1365/1568/1920 实测正文与 composer 同 x 同宽（1365 x=304 w=641；1568 x=306 w=840；1920 x=422 w=960），无横向滚动；1287 顶栏 3 页签 + “其他 1 个项目”，760/900/1100 也无滚动。`prepdex ↔ aisuangua` 往返保持各项目原会话和 URL。独立 `WideLayoutTest` `passed`：负向控制将 composer 压回 720px 后对齐检查真实失败，移除注入后恢复。独立 `WideLayoutReview` `passed`；非阻塞项仅为 `lastActivityAt:null` 回退、非法时间戳和组件级 `otherCount` 无单独用例，行为已由浏览器核对。截图 `layout-1287.png`、`layout-1568.png`、`layout-1920.png`。

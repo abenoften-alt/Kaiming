@@ -148,9 +148,9 @@
 .v6 .km > .col { width: 100%; height: 100%; min-width: 0; }
 .v6 .content { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .v6 .transcript { flex: 1; min-width: 0; overflow: auto; }
-.v6 .transcript-inner { width: 100%; max-width: 816px; margin: 0 auto; padding: 20px 48px 0; display: flex; flex-direction: column; gap: 10px; }
+.v6 .transcript-inner { width: 100%; max-width: 936px; margin: 0 auto; padding: 20px 48px 0; display: flex; flex-direction: column; gap: 10px; }
 .v6 .composer-area { flex: none; padding: 10px 48px 14px; }
-.v6 .composer-inner { max-width: 720px; margin: 0 auto; width: 100%; }
+.v6 .composer-inner { max-width: 840px; margin: 0 auto; width: 100%; }
 .v6 .ledger { width: 364px; flex: none; border-left: 1px solid var(--ln); background: var(--sf); display: flex; flex-direction: column; min-height: 0; }
 .v6 .ledger-progress { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .v6 .ledger-progress-scroll { overflow: auto; min-height: 0; flex: 1; }
@@ -169,7 +169,7 @@
 /* Chat transcript, message and prototype interaction primitives. */
 .v6 .message { width: 100%; display: flex; }
 .v6 .message.user { justify-content: flex-end; }
-.v6 .msg-body { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 8px; }
+.v6 .msg-body { width: 100%; max-width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .v6 .msg-body > * { margin: 0; }
 .v6 .msg-body > div > * { margin: 0; }
 .v6 .msg-body > div > * + * { margin-top: 8px; }
@@ -384,6 +384,8 @@
    users get the same run-colour ring everywhere. */
 .v6 a:focus-visible,
 .v6 button:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+.v6 .project-tab { min-width: 0; max-width: 180px; }
+.v6 .project-tab .t13 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v6 .project-tab.on { box-shadow: inset 0 -2px 0 var(--run); }
 .v6 .rail-footer a.on { background: var(--sel); }
 
@@ -405,7 +407,7 @@
 /* On very wide screens a conversation grows only enough to keep its reading measure useful;
    the ledger and rails stay fixed so the task controls do not drift away from the transcript. */
 @media (min-width: 1600px) {
-  .v6 .transcript-inner { max-width: 920px; }
-  .v6 .composer-inner { max-width: 800px; }
+  .v6 .transcript-inner { max-width: 1056px; }
+  .v6 .composer-inner { max-width: 960px; }
   .v6 .msg-body { max-width: 100%; }
 }

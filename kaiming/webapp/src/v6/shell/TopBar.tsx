@@ -15,13 +15,7 @@ export interface TopBarProps {
 }
 
 export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOpenSwitcher, onHome, onSettings }: TopBarProps): JSX.Element {
-  const current = projects.find((project) => project.projectId === activeProjectId) ?? null;
-  const active = projects.filter((project) => (project.runningSessions ?? 0) > 0 || (project.pendingDecisions ?? 0) > 0);
-  const tabs: ProjectRow[] = [];
-  for (const project of [current, ...active]) {
-    if (project !== null && !tabs.some((entry) => entry.projectId === project.projectId)) tabs.push(project);
-    if (tabs.length === 3) break;
-  }
+  const tabs = pickProjectTabs(projects, activeProjectId, 3);
   const otherCount = Math.max(0, projects.length - tabs.length);
   const sandbox = runtime.sandbox;
 
@@ -31,7 +25,7 @@ export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOp
         <span style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>开</span>
         <span className="b6">开明</span>
       </button>
-      <span className="t12 f3" style={{ paddingRight: 6 }}>运行中</span>
+      <span className="t12 f3" style={{ paddingRight: 6 }}>项目</span>
       {tabs.map((project) => {
         const waiting = (project.pendingDecisions ?? 0) > 0;
         return (
@@ -53,7 +47,7 @@ export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOp
             title={project.problem ?? project.realPath}
           >
             <StateGlyph kind={waiting ? 'decide' : (project.runningSessions ?? 0) > 0 ? 'run' : 'idle'} size={12} />
-            <span className={project.projectId === activeProjectId ? 't13 b6' : 't13'}>{baseName(project.realPath)}</span>
+            <span className={project.projectId === activeProjectId ? 't13 b6 ell' : 't13 ell'}>{baseName(project.realPath)}</span>
             {waiting ? <span className="t12 f2">等你</span> : (project.runningSessions ?? 0) > 0 ? <span className="t12 f2">{project.runningSessions} 在跑</span> : null}
           </button>
         );
@@ -90,6 +84,32 @@ export function TopBar({ projects, activeProjectId, runtime, onOpenProject, onOp
       </button>
     </header>
   );
+}
+
+/**
+ * The top bar carries at most `limit` projects: the open one first, then projects with running or
+ * pending work, then the most recently used idle projects. Everything else stays in the switcher;
+ * a long project name is the one thing that yields when the bar gets tight.
+ */
+export function pickProjectTabs(projects: readonly ProjectRow[], activeProjectId: string | null, limit = 3): ProjectRow[] {
+  const current = projects.find((project) => project.projectId === activeProjectId) ?? null;
+  const active = projects
+    .filter((project) => project.projectId !== current?.projectId && ((project.runningSessions ?? 0) > 0 || (project.pendingDecisions ?? 0) > 0))
+    .sort((left, right) => activityTime(right) - activityTime(left));
+  const recent = projects
+    .filter((project) => project.projectId !== current?.projectId && !active.some((entry) => entry.projectId === project.projectId))
+    .sort((left, right) => activityTime(right) - activityTime(left));
+  const tabs: ProjectRow[] = [];
+  for (const project of [current, ...active, ...recent]) {
+    if (project !== null && !tabs.some((entry) => entry.projectId === project.projectId)) tabs.push(project);
+    if (tabs.length === limit) break;
+  }
+  return tabs;
+}
+
+function activityTime(project: ProjectRow): number {
+  const time = Date.parse(project.lastActivityAt ?? project.updatedAt);
+  return Number.isNaN(time) ? 0 : time;
 }
 
 function Capacity({ runtime }: { runtime: RuntimeStatus }): JSX.Element {
