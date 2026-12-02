@@ -349,7 +349,11 @@
 .v6 .u code { background: var(--sf); padding: 1px 4px; border-radius: 4px; }
 
 .v6 .dialog.switcher { width: min(520px, calc(100vw - 24px)); }
-.v6 .switcher-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
+.v6 .switcher-row-wrap { display: flex; align-items: center; gap: 4px; }
+.v6 .switcher-row { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; width: auto; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
+.v6 .switcher-add { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border: 1px solid var(--ln); border-radius: 7px; background: transparent; color: var(--f2); }
+.v6 .switcher-add:hover:not(:disabled) { background: var(--sel); color: var(--fg); }
+.v6 .switcher-add:disabled { cursor: default; opacity: 0.4; }
 .v6 .switcher-row:hover,
 .v6 .switcher-row.on { background: var(--sel); border-color: var(--ln); }
 .v6 .switcher-picker { padding: 8px 10px; gap: 6px; background: var(--bg); }
@@ -384,14 +388,13 @@
    users get the same run-colour ring everywhere. */
 .v6 a:focus-visible,
 .v6 button:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
-.v6 .project-tab { min-width: 0; max-width: 180px; }
+.v6 .project-tab-wrap { display: inline-flex; align-items: center; flex: none; min-width: 0; border-radius: 6px; }
+.v6 .project-tab-wrap.on { background: var(--sel); box-shadow: inset 0 -2px 0 var(--run); }
+.v6 .project-tab { min-width: 0; max-width: 180px; flex: none; }
 .v6 .project-tab .t13 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v6 .project-tab.on { box-shadow: inset 0 -2px 0 var(--run); }
-.v6 .project-tab { flex: none; }
-.v6 .project-tab-action { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--f2); font-size: 12px; white-space: nowrap; }
-.v6 .project-tab-action:hover:not(:disabled) { background: var(--in); color: var(--fg); }
-.v6 .project-tab-action:disabled { color: var(--f3); cursor: default; opacity: 0.55; }
-.v6 .project-tab-action:focus-visible { outline: 1px solid var(--run); outline-offset: 2px; }
+.v6 .project-tab-close { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 32px; padding: 0; border: 0; border-radius: 0 6px 6px 0; background: transparent; color: var(--f3); }
+.v6 .project-tab-close:hover:not(:disabled) { background: var(--in); color: var(--fg); }
+.v6 .project-tab-close:disabled { cursor: default; opacity: 0.4; }
 .v6 [data-testid="v6-top"] { overflow-x: auto; scrollbar-width: none; }
 .v6 [data-testid="v6-top"]::-webkit-scrollbar { display: none; }
 @media (max-width: 900px) {
@@ -402,8 +405,6 @@
   .v6 .top-brand-name,
   .v6 .top-project-label { display: none; }
   .v6 .project-tab { max-width: 120px; }
-  .v6 .project-tab-action { width: 32px; padding: 0; justify-content: center; }
-  .v6 .project-tab-action-label { display: none; }
 }
 .v6 .rail-footer a.on { background: var(--sel); }
 

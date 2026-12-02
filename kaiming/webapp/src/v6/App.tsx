@@ -7,7 +7,7 @@ import { useRuntimeStatus } from './data/runtime';
 import { useTheme } from './data/theme';
 import { toast } from './data/toast';
 import { hrefOf, navigate, projectIdOf, useRoute, type V6Route } from './router';
-import { TopBar, addProjectTab, removeProjectTab as removeProjectTabFromSet } from './shell/TopBar';
+import { TopBar, MAX_PROJECT_TABS, addProjectTab, addProjectTabToNav as addProjectTabToSet, removeProjectTab } from './shell/TopBar';
 import { ProjectRail } from './shell/ProjectRail';
 import { ProjectSwitcher } from './shell/ProjectSwitcher';
 import { LoginPage } from './shell/LoginPage';
@@ -20,9 +20,27 @@ import { SettingsPage } from './settings/SettingsPage';
 import { WelcomePage } from './welcome/WelcomePage';
 import { ToastHost } from './design/ToastHost';
 import { StateGlyph } from './design/Icon';
+import { readStored, writeStored } from './data/storage';
 import './styles.css';
 
 type Auth = 'unknown' | 'ready' | 'required';
+const PROJECT_TABS_KEY = 'kaiming.projectTabs';
+
+function storedProjectTabs(): readonly string[] | null {
+  const raw = readStored(PROJECT_TABS_KEY);
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return null;
+  }
+}
+
+function persistProjectTabs(ids: readonly string[]): void {
+  writeStored(PROJECT_TABS_KEY, JSON.stringify(ids));
+}
 
 export function V6App(): JSX.Element {
   const [locale, setLocaleState] = useState(() => storedLocale());
@@ -118,8 +136,16 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
 
   useEffect(() => {
     if (workspace.loading || projectTabIds !== null || workspace.projects.length === 0) return;
-    setProjectTabIds(addProjectTab(workspace.projects.slice(0, 4).map((project) => project.projectId), workspace.projectId));
+    const known = new Set(workspace.projects.map((project) => project.projectId));
+    const stored = storedProjectTabs();
+    const saved = stored === null ? [] : stored.filter((id) => known.has(id)).slice(0, MAX_PROJECT_TABS);
+    const initial = saved.length > 0 ? saved : workspace.projects.slice(0, MAX_PROJECT_TABS).map((project) => project.projectId);
+    setProjectTabIds(addProjectTab(initial, workspace.projectId));
   }, [workspace.loading, workspace.projects, projectTabIds]);
+
+  useEffect(() => {
+    if (projectTabIds !== null) persistProjectTabs(projectTabIds);
+  }, [projectTabIds]);
 
   // A project opened from storage may be outside the first four rows, and a project read can fail
   // after the open succeeded. The active id is the authority: append it without moving any tab.
@@ -128,25 +154,45 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
     setProjectTabIds((current) => current === null ? current : addProjectTab(current, workspace.projectId));
   }, [projectTabIds, workspace.projectId]);
 
-  const openProject = (project: ProjectRow): void => {
+  const openProject = (project: ProjectRow): Promise<boolean> => {
     // The tab set is only changed by the active-project effect after `project.open` succeeds. Doing
-    // it here would leave a tab behind (and evict another) when a missing directory is rejected.
-    // Move the URL before opening the directory: the query effect must not see the old project
-    // while the new state is already applied, or it opens the old one and the two race forever.
+    // it here would leave a tab behind when a missing directory is rejected. Move the URL before
+    // opening the directory: the query effect must not see the old project while the new state is
+    // already applied, or it opens the old one and the two race forever.
     const previousHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     opening.current = project.projectId;
     navigate(hrefOf({ view: 'chat' }, project.projectId));
-    void workspace.openProject(project.realPath)
+    return workspace.openProject(project.realPath)
+      .then(() => true)
       .catch((error: unknown) => {
         toast(error instanceof Error ? error.message : String(error), 'error');
-        opening.current = null;
         navigate(previousHref, { replace: true });
+        return false;
       })
       .finally(() => { opening.current = null; });
   };
 
-  const removeProjectTab = (): void => {
-    setProjectTabIds((current) => current === null ? current : removeProjectTabFromSet(current, workspace.projectId));
+  const removeProjectTabById = (projectId: string): void => {
+    const current = projectTabIds;
+    if (current === null || current.length <= 1) return;
+    if (projectId !== workspace.projectId) {
+      setProjectTabIds(removeProjectTab(current, projectId));
+      return;
+    }
+    // Closing the active tab first opens a neighbor. The old label stays until that open succeeds,
+    // so a rejected directory cannot remove the only usable navigation entry.
+    const index = current.indexOf(projectId);
+    const targetId = current[index + 1] ?? current[index - 1];
+    const target = targetId === undefined ? undefined : workspace.projects.find((project) => project.projectId === targetId);
+    if (target === undefined) return;
+    void openProject(target).then((opened) => {
+      if (!opened) return;
+      setProjectTabIds((ids) => ids === null ? ids : removeProjectTab(ids, projectId));
+    });
+  };
+
+  const addProjectToNav = (projectId: string): void => {
+    setProjectTabIds((current) => current === null ? current : addProjectTabToSet(current, projectId));
   };
 
   const page = route.view === 'welcome' || workspace.project === null
@@ -178,8 +224,7 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
             runtime={runtime}
             onOpenProject={openProject}
             onOpenSwitcher={() => setSwitcherOpen(true)}
-            onAddProjectTab={() => setSwitcherOpen(true)}
-            onRemoveProjectTab={removeProjectTab}
+            onRemoveProjectTab={removeProjectTabById}
             onHome={() => navigate(hrefOf({ view: 'chat' }, workspace.projectId === '' ? null : workspace.projectId))}
             onSettings={() => navigate(`/v6/settings/providers${workspace.projectId === '' ? '' : `?project=${encodeURIComponent(workspace.projectId)}`}`)}
           />
@@ -196,6 +241,9 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
             rpc={rpc}
             projects={workspace.projects}
             activeProjectId={workspace.projectId === '' ? null : workspace.projectId}
+            projectTabIds={projectTabIds ?? []}
+            canAddProjectTab={(projectTabIds ?? []).length < MAX_PROJECT_TABS}
+            onAddProjectTab={(project) => addProjectToNav(project.projectId)}
             onOpenProject={openProject}
             onAdd={async (path) => { await workspace.openProject(path); }}
             onClose={() => setSwitcherOpen(false)}

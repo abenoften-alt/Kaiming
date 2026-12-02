@@ -601,3 +601,15 @@
 **验证**：`npm --prefix kaiming run check:prompts` 15/15 通过（9 份注入正文——base、specialists 与 7 个角色——英文，装配顺序、边界可解析、40 个链接目标可解析）。本 Task 为 document，无代码验证档；未运行全量测试、浏览器 E2E 或真实模型。提示词按进程缓存，运行中的工作台需重启后才使用新正文。
 
 **边界**：`check:prompts` 是静态契约门禁，不证明模型实际遵守新规则；P2-3 只是待办，不代表合流能力已实现；Settings 同模型提示未做，若要做应另开 focused 代码 Task。
+
+### 2026-12-02 · v6 项目标签轻量化
+
+**问题**：顶栏全局 `+ 项目 / − 项目` 占据空间，`−` 只收非当前标签且语义不直观；用户要求改为每个标签自己的移除入口，并在项目切换器里用 `+` 加入导航。
+
+**实现**：`TopBar` 删除全局按钮，每个标签为主按钮 + 独立 `×`（`data-close-project-id`），最后一个标签的关闭按钮禁用；`App` 关闭当前标签时先打开右侧邻居（否则左侧），打开成功后才移除旧标签，失败保留；非当前标签立即移除。`ProjectSwitcher` 每行拆为主按钮 + 未加入项目的 `+`，`+` 只追加导航、不切换页面，弹层保持打开；满 4 个时 `+` 禁用并显示上限提示。标签集合写入 `localStorage['kaiming.projectTabs']`，初始化按已知项目过滤、截断 4 个并加入当前项目；storage 不可用时回退。`shell.ts` 删除旧全局 key，补齐中英关闭/加入/上限文案。
+
+**验证**：webapp typecheck、build 通过；定向 `v6-project-tabs` 7、`app-router` 4、`v6-i18n` 5，共 16 通过；`test/web-i18n-keys.test.ts` 4/4；`browser/v6-html.spec.ts` 14/14（含关闭非当前后立即 reload 仍不恢复、切换器 `+` 加入、关闭当前切右邻居、最后一个禁用）。
+
+**独立验证**：独立 Test `PASS`（Chromium 探针额外覆盖 remove 持久化、5 项目 cap、未知 id 过滤；负向控制：最后标签不可移除、非 tab id no-op、满 4 不追加）；独立 Review `PASS`。报告见 `.dev/work/v6-project-tab-ux-20261202/{test,review}.md`。
+
+**边界**：标签集合是 profile 级 `localStorage`，多窗口无 `storage` 事件同步（last write wins）；启动时不在 `project.list` 的已存 id 会被剪除并立即写回；关闭当前标签的打开失败保留旧标签、左侧回退与满额 UI 未全部在真实浏览器覆盖；移除不是删除项目/会话/数据，集合不写服务端。

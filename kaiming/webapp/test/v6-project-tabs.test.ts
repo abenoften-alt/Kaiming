@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectRow } from '../src/v6/data/useWorkspace';
-import { addProjectTab, removeProjectTab, stableProjectTabs } from '../src/v6/shell/TopBar';
+import { addProjectTab, addProjectTabToNav, removeProjectTab, stableProjectTabs } from '../src/v6/shell/TopBar';
 
 function project(projectId: string, overrides: Partial<ProjectRow> = {}): ProjectRow {
   return {
@@ -51,10 +51,16 @@ describe('project tab set changes', () => {
     expect(addProjectTab(['a', 'b', 'c', 'd'], 'a')).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('keeps the current tab while removing the rightmost non-current one', () => {
-    expect(removeProjectTab(['a', 'b', 'c'], 'b')).toEqual(['a', 'b']);
+  it('removes exactly the requested tab and keeps the last one', () => {
+    expect(removeProjectTab(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
     expect(removeProjectTab(['a'], 'a')).toEqual(['a']);
-    expect(removeProjectTab(['a', 'b'], 'outside')).toEqual(['a']);
+    expect(removeProjectTab(['a', 'b'], 'outside')).toEqual(['a', 'b']);
+  });
+
+  it('adds from the switcher without evicting a tab at the cap', () => {
+    expect(addProjectTabToNav(['a', 'b'], 'c')).toEqual(['a', 'b', 'c']);
+    expect(addProjectTabToNav(['a'], 'a')).toEqual(['a']);
+    expect(addProjectTabToNav(['a', 'b', 'c', 'd'], 'e')).toEqual(['a', 'b', 'c', 'd']);
   });
 
   it('never moves the active project when the set is full', () => {

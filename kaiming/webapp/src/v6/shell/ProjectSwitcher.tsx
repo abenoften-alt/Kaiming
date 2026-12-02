@@ -14,12 +14,15 @@ export interface ProjectSwitcherProps {
   readonly rpc: RpcClient;
   readonly projects: readonly ProjectRow[];
   readonly activeProjectId: string | null;
+  readonly projectTabIds: readonly string[];
+  readonly canAddProjectTab: boolean;
+  readonly onAddProjectTab: (project: ProjectRow) => void;
   readonly onOpenProject: (project: ProjectRow) => void;
   readonly onAdd: (path: string) => Promise<void>;
   readonly onClose: () => void;
 }
 
-export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject, onAdd, onClose }: ProjectSwitcherProps): JSX.Element {
+export function ProjectSwitcher({ rpc, projects, activeProjectId, projectTabIds, canAddProjectTab, onAddProjectTab, onOpenProject, onAdd, onClose }: ProjectSwitcherProps): JSX.Element {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
@@ -77,28 +80,44 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
   const row = (project: ProjectRow): JSX.Element => {
     const waiting = project.pendingDecisions ?? 0;
     const live = project.runningSessions ?? 0;
+    const inTabs = projectTabIds.includes(project.projectId);
     return (
-      <button
-        key={project.projectId}
-        type="button"
-        className={`switcher-row${project.projectId === activeProjectId ? ' on' : ''}`}
-        onClick={() => {
-          onOpenProject(project);
-          onClose();
-        }}
-      >
-        <StateGlyph kind={project.directoryExists ? waiting > 0 ? 'decide' : live > 0 ? 'run' : 'idle' : 'block'} size={13} />
-        <span className="col sp" style={{ gap: 1, textAlign: 'left' }}>
-          <span className="row" style={{ gap: 6 }}>
-            <span className="t13 b5 ell">{baseName(project.realPath)}</span>
-            {!project.directoryExists && <span className="t11 c-bad">{t('switcher.directoryMissing')}</span>}
+      <div key={project.projectId} className="switcher-row-wrap">
+        <button
+          type="button"
+          className={`switcher-row${project.projectId === activeProjectId ? ' on' : ''}`}
+          onClick={() => {
+            onOpenProject(project);
+            onClose();
+          }}
+        >
+          <StateGlyph kind={project.directoryExists ? waiting > 0 ? 'decide' : live > 0 ? 'run' : 'idle' : 'block'} size={13} />
+          <span className="col sp" style={{ gap: 1, textAlign: 'left' }}>
+            <span className="row" style={{ gap: 6 }}>
+              <span className="t13 b5 ell">{baseName(project.realPath)}</span>
+              {!project.directoryExists && <span className="t11 c-bad">{t('switcher.directoryMissing')}</span>}
+            </span>
+            <span className="t12 f3 ell">{displayPath(project.realPath)}</span>
           </span>
-          <span className="t12 f3 ell">{displayPath(project.realPath)}</span>
-        </span>
-        {project.directoryExists && (waiting > 0 ? <span className="t12 f2">{t('switcher.waitingCount', { count: waiting })}</span> : live > 0 ? <span className="t12 f2">{t('switcher.runningCount', { count: live })}</span> : null)}
-        <span className="t12 f3" style={{ minWidth: 64, textAlign: 'right' }}>{relativeTime(project.lastActivityAt ?? project.updatedAt, t)}</span>
-        <Icon name="chevron" size={12} />
-      </button>
+          {project.directoryExists && (waiting > 0 ? <span className="t12 f2">{t('switcher.waitingCount', { count: waiting })}</span> : live > 0 ? <span className="t12 f2">{t('switcher.runningCount', { count: live })}</span> : null)}
+          <span className="t12 f3" style={{ minWidth: 64, textAlign: 'right' }}>{relativeTime(project.lastActivityAt ?? project.updatedAt, t)}</span>
+          <Icon name="chevron" size={12} />
+        </button>
+        {!inTabs && (
+          <button
+            type="button"
+            className="switcher-add"
+            disabled={!canAddProjectTab}
+            aria-label={canAddProjectTab ? t('switcher.addToNav') : t('switcher.navFull')}
+            title={canAddProjectTab ? t('switcher.addToNavTitle') : t('switcher.navFull')}
+            data-testid="v6-add-project-to-nav"
+            data-add-project-id={project.projectId}
+            onClick={() => onAddProjectTab(project)}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+        )}
+      </div>
     );
   };
 
@@ -125,6 +144,9 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
             </div>
           )}
           {visible.length === 0 && <span className="t12 f3">{t('switcher.noMatch')}</span>}
+          {!canAddProjectTab && visible.length > 0 && (
+            <span className="t12 f3" style={{ padding: '2px 2px 0' }}>{t('switcher.navFull')}</span>
+          )}
         </div>
         <div className="col" style={{ borderTop: '1px solid var(--ln)', padding: 12, gap: 8 }}>
           {adding ? (

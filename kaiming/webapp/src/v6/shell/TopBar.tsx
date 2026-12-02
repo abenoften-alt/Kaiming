@@ -12,8 +12,7 @@ export interface TopBarProps {
   readonly runtime: RuntimeStatus;
   readonly onOpenProject: (project: ProjectRow) => void;
   readonly onOpenSwitcher: () => void;
-  readonly onAddProjectTab: () => void;
-  readonly onRemoveProjectTab: () => void;
+  readonly onRemoveProjectTab: (projectId: string) => void;
   readonly onHome: () => void;
   readonly onSettings: () => void;
 }
@@ -21,9 +20,10 @@ export interface TopBarProps {
 /**
  * The top bar carries a user-owned, stable set of project tabs. The selected project only changes
  * which tab is highlighted; it never moves to the front, so clicking a project keeps every label
- * where it was. `+ Project` opens the switcher to add one, `− Project` hides one of the other tabs
- * (the project itself, its sessions and its data stay untouched). Everything outside the set
- * remains in the switcher; a long name is the one thing that yields when the bar gets tight.
+ * where it was. Each tab removes only itself from the navigation (project data is untouched); a
+ * non-current tab closes immediately, while closing the active tab first opens a neighbor and
+ * removes the old label after the open succeeds. Adding is done from the project switcher. A long
+ * name is the one thing that yields when the bar gets tight.
  */
 export function TopBar({
   projects,
@@ -32,7 +32,6 @@ export function TopBar({
   runtime,
   onOpenProject,
   onOpenSwitcher,
-  onAddProjectTab,
   onRemoveProjectTab,
   onHome,
   onSettings,
@@ -40,7 +39,6 @@ export function TopBar({
   const { t } = useI18n();
   const tabs = stableProjectTabs(projects, projectTabIds);
   const otherCount = Math.max(0, projects.length - tabs.length);
-  const removable = tabs.some((project) => project.projectId !== activeProjectId);
   const sandbox = runtime.sandbox;
 
   return (
@@ -52,29 +50,35 @@ export function TopBar({
       <span className="t12 f3 top-project-label" style={{ paddingRight: 6 }}>{t('shell.projects')}</span>
       {tabs.map((project) => {
         const waiting = (project.pendingDecisions ?? 0) > 0;
+        const active = project.projectId === activeProjectId;
         return (
-          <button
-            key={project.projectId}
-            type="button"
-            className={`row project-tab${project.projectId === activeProjectId ? ' on' : ''}`}
-            style={{
-              height: 32,
-              padding: '0 12px',
-              gap: 8,
-              borderRadius: 6,
-              border: 0,
-              background: project.projectId === activeProjectId ? 'var(--sel)' : 'transparent',
-              color: 'var(--fg)',
-            }}
-            onClick={() => onOpenProject(project)}
-            aria-current={project.projectId === activeProjectId ? 'page' : undefined}
-            title={project.problem ?? project.realPath}
-            data-project-id={project.projectId}
-          >
-            <StateGlyph kind={waiting ? 'decide' : (project.runningSessions ?? 0) > 0 ? 'run' : 'idle'} size={12} />
-            <span className="t13 ell">{baseName(project.realPath)}</span>
-            {waiting ? <span className="t12 f2">{t('shell.waitingShort')}</span> : (project.runningSessions ?? 0) > 0 ? <span className="t12 f2">{t('shell.runningCount', { count: project.runningSessions ?? 0 })}</span> : null}
-          </button>
+          <div key={project.projectId} className={`row project-tab-wrap${active ? ' on' : ''}`}>
+            <button
+              type="button"
+              className={`row project-tab${active ? ' on' : ''}`}
+              style={{ height: 32, padding: '0 4px 0 12px', gap: 8, border: 0, background: 'transparent', color: 'var(--fg)' }}
+              onClick={() => onOpenProject(project)}
+              aria-current={active ? 'page' : undefined}
+              title={project.problem ?? project.realPath}
+              data-project-id={project.projectId}
+            >
+              <StateGlyph kind={waiting ? 'decide' : (project.runningSessions ?? 0) > 0 ? 'run' : 'idle'} size={12} />
+              <span className="t13 ell">{baseName(project.realPath)}</span>
+              {waiting ? <span className="t12 f2">{t('shell.waitingShort')}</span> : (project.runningSessions ?? 0) > 0 ? <span className="t12 f2">{t('shell.runningCount', { count: project.runningSessions ?? 0 })}</span> : null}
+            </button>
+            <button
+              type="button"
+              className="project-tab-close"
+              onClick={() => onRemoveProjectTab(project.projectId)}
+              disabled={tabs.length === 1}
+              aria-label={tabs.length === 1 ? t('shell.keepCurrentProjectTitle') : t('shell.removeProjectTabTitle')}
+              title={tabs.length === 1 ? t('shell.keepCurrentProjectTitle') : t('shell.removeProjectTabTitle')}
+              data-testid="v6-project-tab-close"
+              data-close-project-id={project.projectId}
+            >
+              <Icon name="close" size={11} />
+            </button>
+          </div>
         );
       })}
       {otherCount > 0 && (
@@ -83,27 +87,6 @@ export function TopBar({
           <Icon name="chevronDown" size={12} />
         </button>
       )}
-      <button
-        type="button"
-        className="project-tab-action"
-        onClick={onAddProjectTab}
-        data-testid="v6-add-project-tab"
-        aria-label={t('shell.addProjectTabTitle')}
-        title={t('shell.addProjectTabTitle')}
-      >
-        <Icon name="plus" size={12} /><span className="project-tab-action-label">{t('shell.addProjectTab')}</span>
-      </button>
-      <button
-        type="button"
-        className="project-tab-action"
-        onClick={onRemoveProjectTab}
-        disabled={!removable}
-        data-testid="v6-remove-project-tab"
-        aria-label={removable ? t('shell.removeProjectTabTitle') : t('shell.keepCurrentProjectTitle')}
-        title={removable ? t('shell.removeProjectTabTitle') : t('shell.keepCurrentProjectTitle')}
-      >
-        <span aria-hidden="true">−</span><span className="project-tab-action-label">{t('shell.removeProjectTab')}</span>
-      </button>
       <span className="sp" />
       <Capacity runtime={runtime} />
       <span className="row t12 f2 top-sandbox" style={{ gap: 6 }}>
@@ -169,10 +152,16 @@ export function addProjectTab(ids: readonly string[], activeId: string): readonl
   return [...ids.slice(0, MAX_PROJECT_TABS - 1), activeId];
 }
 
-/** Hide the rightmost tab that is not the current project; the current tab is never removed. */
-export function removeProjectTab(ids: readonly string[], activeId: string): readonly string[] {
-  const lastOther = [...ids].reverse().find((id) => id !== activeId);
-  return lastOther === undefined ? ids : ids.filter((id) => id !== lastOther);
+/** Remove one tab by id; the last tab is never removed. */
+export function removeProjectTab(ids: readonly string[], projectId: string): readonly string[] {
+  if (ids.length <= 1) return ids;
+  return ids.filter((id) => id !== projectId);
+}
+
+/** Add a project chosen from the switcher without evicting an existing tab at the cap. */
+export function addProjectTabToNav(ids: readonly string[], projectId: string): readonly string[] {
+  if (projectId === '' || ids.includes(projectId) || ids.length >= MAX_PROJECT_TABS) return ids;
+  return [...ids, projectId];
 }
 
 function baseName(path: string): string {

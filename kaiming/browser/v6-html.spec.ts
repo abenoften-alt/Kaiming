@@ -48,28 +48,39 @@ test('v6 is the default at / and switching projects never moves their tabs', asy
     }));
     expect(after).toEqual(before);
 
-    // + opens the add/switch surface; − removes a non-current tab without deleting the project.
-    await page.locator('[data-testid="v6-add-project-tab"]').click();
-    await expect(page.getByRole('dialog', { name: '切换项目' })).toBeVisible();
-    await page.locator('.dialog-backdrop').click({ position: { x: 1, y: 1 } });
-    await expect(page.getByRole('dialog', { name: '切换项目' })).toHaveCount(0);
-    await page.locator('[data-testid="v6-remove-project-tab"]').click();
+    // Each tab removes only itself; adding happens from the switcher's per-project +.
+    await page.locator(`[data-testid="v6-project-tab-close"][data-close-project-id="${harness.project.projectId}"]`).click();
     await expect(tabs).toHaveCount(1);
     await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveCount(0);
     await expect(page.locator(`[data-project-id="${second.projectId}"]`)).toHaveClass(/on/);
     const secondName = second.projectPath.split('/').filter(Boolean).pop() ?? '';
     await expect(page.locator('[data-testid="v6-rail"]')).toContainText(secondName);
-    const originalName = harness.project.projectPath.split('/').filter(Boolean).pop() ?? '';
-    await page.locator('[data-testid="v6-add-project-tab"]').click();
-    await page.locator('.switcher-row').filter({ hasText: originalName }).first().click();
+
+    // The removed tab stays removed after a reload; the user's navigation set is local.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
+    await expect(tabs).toHaveCount(1);
+    await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveCount(0);
+
+    await page.locator('[data-testid="v6-other-projects"]').click();
+    await expect(page.getByRole('dialog', { name: '切换项目' })).toBeVisible();
+    await page.locator(`[data-testid="v6-add-project-to-nav"][data-add-project-id="${harness.project.projectId}"]`).click();
     await expect(tabs).toHaveCount(2);
-    await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveClass(/on/);
+    await expect(page.locator(`[data-project-id="${second.projectId}"]`)).toHaveClass(/on/);
+    await page.locator('.dialog-backdrop').click({ position: { x: 1, y: 1 } });
+    await expect(page.getByRole('dialog', { name: '切换项目' })).toHaveCount(0);
 
     // A reload must keep the remembered project and both tabs, not collapse to the active one.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
     await expect(tabs).toHaveCount(2);
+    await expect(page.locator(`[data-project-id="${second.projectId}"]`)).toHaveClass(/on/);
+
+    // Closing the active tab opens a neighbor first; the last tab keeps its close control disabled.
+    await page.locator(`[data-testid="v6-project-tab-close"][data-close-project-id="${second.projectId}"]`).click();
+    await expect(tabs).toHaveCount(1);
     await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveClass(/on/);
+    await expect(page.locator(`[data-testid="v6-project-tab-close"][data-close-project-id="${harness.project.projectId}"]`)).toBeDisabled();
   } finally {
     await harness.close();
     rmSync(secondDir, { recursive: true, force: true });
