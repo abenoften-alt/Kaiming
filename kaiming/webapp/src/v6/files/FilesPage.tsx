@@ -4,6 +4,7 @@ import { Icon, StateGlyph } from '../design/Icon';
 import { Markdown } from '../chat/Markdown';
 import { hrefOfEvent, resolveLink } from './link-target';
 import { hasLanguage, highlightToHtml } from '../design/highlight';
+import { useI18n } from '../i18n/I18nProvider';
 import './pages.css';
 
 /**
@@ -125,6 +126,7 @@ export function FilesPage({
   onNavigate: (path: string) => void;
 }): JSX.Element {
   const [requested] = useState<LoadedLocation>(readRequestedLocation);
+  const { t } = useI18n();
   const [project, setProject] = useState<ProjectRead['project'] | null>(null);
   const [worktrees, setWorktrees] = useState<WorktreesLite | null>(null);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
@@ -162,7 +164,7 @@ export function FilesPage({
     if (projectId === '') {
       setPageLoading(false);
       setReady(false);
-      setPageError('尚未打开项目');
+      setPageError(t('files.noProject'));
       return () => { cancelled = true; };
     }
     setPageLoading(true);
@@ -186,7 +188,7 @@ export function FilesPage({
             setTaskId(wanted);
           } else {
             setTaskId(null);
-            if (wanted !== null) setWorktreeNotice('该 Worktree 不在可切换列表中（未激活或已回收），已打开 main。');
+            if (wanted !== null) setWorktreeNotice(t('files.notListed'));
           }
         }
       } else {
@@ -199,7 +201,7 @@ export function FilesPage({
       setPageLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [projectId, rpc, requested, reloadKey]);
+  }, [projectId, rpc, requested, reloadKey, t]);
 
   const loadDirectory = useCallback(
     async (path: string, cursor?: string): Promise<void> => {
@@ -421,13 +423,13 @@ export function FilesPage({
     if (state === undefined) return [];
     const rows: JSX.Element[] = [];
     if (state.loading && state.entries.length === 0) {
-      rows.push(<div key={`${path}:loading`} className="fv-loading" style={{ padding: '8px 4px' }}>读取中…</div>);
+      rows.push(<div key={`${path}:loading`} className="fv-loading" style={{ padding: '8px 4px' }}>{t('common.reading')}</div>);
     }
     if (state.error !== null && state.entries.length === 0) {
       rows.push(
         <div key={`${path}:error`} className="fv-tree-note" style={{ padding: '4px 8px', borderTop: 0, color: 'var(--bad)' }}>
           {state.error}
-          <button type="button" className="btn sm gh" style={{ marginLeft: 4 }} onClick={() => void loadDirectory(path)}>重试</button>
+          <button type="button" className="btn sm gh" style={{ marginLeft: 4 }} onClick={() => void loadDirectory(path)}>{t('common.retry')}</button>
         </div>,
       );
     }
@@ -450,7 +452,7 @@ export function FilesPage({
           className={`fv-tree-row${directory ? ' dir' : ''}${selected ? ' on' : ''}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           disabled={entry.type === 'symlink' || entry.type === 'other'}
-          title={entry.type === 'symlink' ? '符号链接（只读查看器不跟随）' : entry.type === 'other' ? '不是普通文件或目录' : undefined}
+          title={entry.type === 'symlink' ? t('files.entry.symlinkTitle') : entry.type === 'other' ? t('files.entry.otherTitle') : undefined}
           onClick={() => {
             if (directory) toggleTreeDirectory(entry.path);
             else void openFile(entry.path);
@@ -478,7 +480,7 @@ export function FilesPage({
           disabled={state.loading}
           onClick={() => void loadDirectory(path, state.nextCursor ?? undefined)}
         >
-          {state.loading ? '读取中…' : '加载更多'}
+          {state.loading ? t('common.reading') : t('files.loadMore')}
         </button>,
       );
     }
@@ -491,14 +493,14 @@ export function FilesPage({
     return (
       <main className="fv-page col sp" data-testid="v6-files">
         <header className="hd fv-header">
-          <span className="b6">文件</span>
+          <span className="b6">{t('files.title')}</span>
           <span className="sp" />
-          <button type="button" className="btn sm" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
+          <button type="button" className="btn sm" onClick={() => setReloadKey((value) => value + 1)}>{t('common.retry')}</button>
         </header>
         <div className="fv-error-card">
           <StateGlyph kind="block" />
           <div className="col sp" style={{ gap: 2 }}>
-            <span className="b6">无法读取项目</span>
+            <span className="b6">{t('files.cannotReadProject')}</span>
             <span className="t12">{pageError}</span>
           </div>
         </div>
@@ -510,11 +512,11 @@ export function FilesPage({
     return (
       <main className="fv-page col sp" data-testid="v6-files">
         <header className="hd fv-header">
-          <span className="b6">文件</span>
+          <span className="b6">{t('files.title')}</span>
           <span className="sp" />
-          <span className="t12 f3">读取项目…</span>
+          <span className="t12 f3">{t('files.readingProject')}</span>
         </header>
-        <div className="fv-loading">正在读取项目与 Worktree 列表…</div>
+        <div className="fv-loading">{t('files.loadingProject')}</div>
       </main>
     );
   }
@@ -532,13 +534,13 @@ export function FilesPage({
         {body !== null && (
           <span className="fv-head-meta">
             {formatBytes(body.size)}
-            {body.truncated ? ' · 已截断' : ''}
+            {body.truncated ? t('files.truncatedSuffix') : ''}
           </span>
         )}
         <span className="sp" />
         <div className="fv-tools">
-          <span className="t12 f3">查看</span>
-          <div className="fv-seg" role="group" aria-label="查看工作区">
+          <span className="t12 f3">{t('files.view')}</span>
+          <div className="fv-seg" role="group" aria-label={t('files.viewWorkspaceAria')}>
             <button
               type="button"
               className={`fv-seg-btn${taskId === null ? ' on' : ''}`}
@@ -548,7 +550,7 @@ export function FilesPage({
                   setWorktreeNotice(null);
                 }
               }}
-              title={`项目根目录 ${projectRoot}`}
+              title={t('files.rootTitle', { path: projectRoot })}
             >
               main
             </button>
@@ -560,7 +562,7 @@ export function FilesPage({
                 onClick={() => {
                   if (taskId !== row.taskId) {
                     setTaskId(row.taskId);
-                    setWorktreeNotice(row.exists ? null : '该 Worktree 目录已不存在，读取会失败。');
+                    setWorktreeNotice(row.exists ? null : t('files.worktreeMissing'));
                   }
                 }}
                 title={`${row.goal} · ${row.taskId}${row.branchName === null ? '' : ` · ${row.branchName}`}`}
@@ -570,20 +572,20 @@ export function FilesPage({
             ))}
           </div>
           {markdown && (
-            <div className="fv-seg" role="group" aria-label="Markdown 视图">
+            <div className="fv-seg" role="group" aria-label={t('files.markdownViewAria')}>
               <button
                 type="button"
                 className={`fv-seg-btn${mdMode === 'rendered' ? ' on' : ''}`}
                 onClick={() => { setMdMode('rendered'); setFindOpen(false); }}
               >
-                渲染
+                {t('files.markdown.rendered')}
               </button>
               <button
                 type="button"
                 className={`fv-seg-btn${mdMode === 'source' ? ' on' : ''}`}
                 onClick={() => setMdMode('source')}
               >
-                源码
+                {t('files.markdown.source')}
               </button>
             </div>
           )}
@@ -591,27 +593,27 @@ export function FilesPage({
             type="button"
             className="btn sm"
             disabled={!canFind}
-            title={canFind ? '文件内查找（Enter 跳到第一处，Esc 关闭）' : '该文件没有可查找的文本'}
+            title={canFind ? t('files.find.title') : t('files.find.noText')}
             onClick={() => {
               if (markdown) setMdMode('source');
               setFindOpen((open) => !open);
             }}
           >
             <Icon name="search" size={13} />
-            查找
+            {t('files.find')}
           </button>
           {body !== null && taskId === null ? (
-            <a className="btn sm" href={downloadUrl(projectId, body.path)} title="下载原始字节">
-              下载
+            <a className="btn sm" href={downloadUrl(projectId, body.path)} title={t('files.download.title')}>
+              {t('files.download')}
             </a>
           ) : (
             <button
               type="button"
               className="btn sm"
               disabled
-              title={body === null ? '先打开一个文件' : 'Worktree 字节路由不可用：服务端下载只读取项目主目录'}
+              title={body === null ? t('files.download.openFirst') : t('files.download.worktreeUnavailable')}
             >
-              下载
+              {t('files.download')}
             </button>
           )}
         </div>
@@ -619,15 +621,15 @@ export function FilesPage({
 
       {worktreeError !== null && worktrees === null && (
         <div className="fv-worktree-error">
-          <span className="ell">Worktree 列表读取失败：{worktreeError}</span>
-          <button type="button" className="btn sm gh" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
+          <span className="ell">{t('files.worktreeError', { reason: worktreeError })}</span>
+          <button type="button" className="btn sm gh" onClick={() => setReloadKey((value) => value + 1)}>{t('common.retry')}</button>
         </div>
       )}
       {worktreeNotice !== null && (
         <div className="fv-outside">
           <StateGlyph kind="decide" />
           <span className="err">{worktreeNotice}</span>
-          <button type="button" className="btn sm gh" onClick={() => setWorktreeNotice(null)} aria-label="关闭提示">
+          <button type="button" className="btn sm gh" onClick={() => setWorktreeNotice(null)} aria-label={t('files.closeNoticeAria')}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -635,26 +637,26 @@ export function FilesPage({
       {outside !== null && (
         <div className="fv-outside">
           <StateGlyph kind="block" />
-          <span className="err">该路径不在当前项目内：<span className="mono">{outside}</span></span>
-          <button type="button" className="btn sm gh" onClick={() => setOutside(null)} aria-label="关闭提示">
+          <span className="err">{t('files.outsidePrefix')}<span className="mono">{outside}</span></span>
+          <button type="button" className="btn sm gh" onClick={() => setOutside(null)} aria-label={t('files.closeNoticeAria')}>
             <Icon name="close" size={12} />
           </button>
         </div>
       )}
 
       <div className="fv-body">
-        <nav className="fv-tree" aria-label="项目文件目录">
+        <nav className="fv-tree" aria-label={t('files.treeAria')}>
           <div className="fv-filter">
             <Icon name="search" size={13} />
             <input
               className="fv-filter-input"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              placeholder="筛选路径"
-              aria-label="筛选路径"
+              placeholder={t('files.filter.placeholder')}
+              aria-label={t('files.filter.aria')}
             />
             {filter !== '' && (
-              <button type="button" className="fv-filter-clear" onClick={() => setFilter('')} aria-label="清除筛选">
+              <button type="button" className="fv-filter-clear" onClick={() => setFilter('')} aria-label={t('files.filter.clearAria')}>
                 <Icon name="close" size={11} />
               </button>
             )}
@@ -668,7 +670,7 @@ export function FilesPage({
                   type="button"
                   className={`fv-tree-row knowledge${selectedFile === entry.path ? ' on' : ''}`}
                   disabled={!entry.present}
-                  title={entry.present ? `知识条目 ${entry.path}` : `知识条目不存在 ${entry.path}`}
+                  title={entry.present ? t('files.knowledgeTitle', { path: entry.path }) : t('files.knowledgeMissingTitle', { path: entry.path })}
                   onClick={() => void openFile(entry.path)}
                 >
                   <span className="fv-tree-ico" aria-hidden="true">{entry.present ? '✓' : '·'}</span>
@@ -677,22 +679,22 @@ export function FilesPage({
               ))}
             {renderTree('.', 0)}
           </div>
-          <span className="fv-tree-note">只读。不执行文件，不渲染 HTML。</span>
+          <span className="fv-tree-note">{t('files.treeNote')}</span>
         </nav>
 
         <section className="fv-main">
-          {bodyLoading && <div className="fv-loading">读取中…</div>}
+          {bodyLoading && <div className="fv-loading">{t('common.reading')}</div>}
           {!bodyLoading && bodyError !== null && (
             <div className="fv-error-card">
               <StateGlyph kind="block" />
               <div className="col sp" style={{ gap: 2 }}>
-                <span className="b6">读取失败</span>
+                <span className="b6">{t('files.readFailed')}</span>
                 <span className="t12">{bodyError}</span>
               </div>
             </div>
           )}
           {!bodyLoading && bodyError === null && body === null && selectedDir === '.' && (
-            <div className="fv-empty" data-testid="file-pick">从左侧选择文件查看。代码以源码显示，Markdown 可切换渲染。</div>
+            <div className="fv-empty" data-testid="file-pick">{t('files.pick')}</div>
           )}
           {!bodyLoading && bodyError === null && body === null && selectedDir !== '.' && (
             <DirectoryView
@@ -737,17 +739,17 @@ export function FilesPage({
           {!bodyLoading && bodyError === null && body !== null && kind === 'image' && (
             taskId === null
               ? <div className="fv-media"><img src={bytesUrl(projectId, body.path)} alt={baseName(body.path)} /></div>
-              : <ByteRouteGap path={body.path} kind="图片" />
+              : <ByteRouteGap path={body.path} kind={t('files.kind.image')} />
           )}
           {!bodyLoading && bodyError === null && body !== null && kind === 'video' && (
             taskId === null
               ? <div className="fv-media"><video src={bytesUrl(projectId, body.path)} controls preload="metadata" /></div>
-              : <ByteRouteGap path={body.path} kind="视频" />
+              : <ByteRouteGap path={body.path} kind={t('files.kind.video')} />
           )}
           {!bodyLoading && bodyError === null && body !== null && kind === 'audio' && (
             taskId === null
               ? <div className="fv-media"><audio src={bytesUrl(projectId, body.path)} controls preload="metadata" /></div>
-              : <ByteRouteGap path={body.path} kind="音频" />
+              : <ByteRouteGap path={body.path} kind={t('files.kind.audio')} />
           )}
           {!bodyLoading && bodyError === null && body !== null && kind === 'binary' && (
             <BinaryNotice
@@ -782,25 +784,26 @@ function DirectoryView({
   onLoadMore: (cursor: string) => void;
   onRetry: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   if (state === undefined || (state.loading && state.entries.length === 0)) {
-    return <div className="fv-loading">读取目录…</div>;
+    return <div className="fv-loading">{t('files.readingDirectory')}</div>;
   }
   if (state.error !== null && state.entries.length === 0) {
     return (
       <div className="fv-error-card">
         <StateGlyph kind="block" />
         <div className="col sp" style={{ gap: 2 }}>
-          <span className="b6">目录读取失败</span>
+          <span className="b6">{t('files.dir.readFailed')}</span>
           <span className="t12">{state.error}</span>
         </div>
-        <button type="button" className="btn sm" onClick={onRetry}>重试</button>
+        <button type="button" className="btn sm" onClick={onRetry}>{t('common.retry')}</button>
       </div>
     );
   }
   return (
     <div className="fv-dirlist">
       <div className="fv-dirlist-title">{path}/</div>
-      {state.entries.length === 0 && <div className="fv-empty">空目录</div>}
+      {state.entries.length === 0 && <div className="fv-empty">{t('files.dir.empty')}</div>}
       {state.entries.map((entry) => {
         const directory = entry.type === 'directory';
         return (
@@ -818,7 +821,7 @@ function DirectoryView({
             <span className="fv-tree-name">{directory ? `${entry.name}/` : entry.name}</span>
             <span className="sp" />
             <span className="fv-tree-size">
-              {directory ? '目录' : entry.type === 'symlink' ? '符号链接' : entry.type === 'other' ? '其他' : entry.size === null ? '' : formatBytes(entry.size)}
+              {directory ? t('files.dir.directory') : entry.type === 'symlink' ? t('files.entry.symlink') : entry.type === 'other' ? t('files.entry.other') : entry.size === null ? '' : formatBytes(entry.size)}
             </span>
           </button>
         );
@@ -830,7 +833,7 @@ function DirectoryView({
           disabled={state.loading}
           onClick={() => onLoadMore(state.nextCursor ?? '')}
         >
-          {state.loading ? '读取中…' : '加载更多'}
+          {state.loading ? t('common.reading') : t('files.loadMore')}
         </button>
       )}
     </div>
@@ -852,6 +855,7 @@ function SourceText({
   findOpen: boolean;
   onCloseFind: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const language = languageOf(path);
   const html = useMemo(
     () => (language === undefined ? '' : highlightToHtml(text, language)),
@@ -893,9 +897,9 @@ function SourceText({
   return (
     <div className="fv-textview">
       <div className="fv-srcmeta">
-        <span className="mono">{lines.length} 行</span>
+        <span className="mono">{t('files.source.lines', { count: lines.length })}</span>
         {language !== undefined && <span className="mono">{language}</span>}
-        {truncated && <span>服务端已截断，这不是完整文件。</span>}
+        {truncated && <span>{t('files.source.truncated')}</span>}
         <span className="sp" />
       </div>
       {findOpen && (
@@ -904,8 +908,8 @@ function SourceText({
             className="fv-find-input"
             value={query}
             autoFocus
-            placeholder="文件内查找"
-            aria-label="文件内查找"
+            placeholder={t('files.find.placeholder')}
+            aria-label={t('files.find.aria')}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -920,9 +924,9 @@ function SourceText({
             }}
           />
           {query.trim() !== '' && (
-            <span className="fv-match-count" data-testid="file-matches">{matchLines.length} 行匹配</span>
+            <span className="fv-match-count" data-testid="file-matches">{t('files.find.matches', { count: matchLines.length })}</span>
           )}
-          <button type="button" className="btn sm gh" onClick={onCloseFind} aria-label="关闭查找">
+          <button type="button" className="btn sm gh" onClick={onCloseFind} aria-label={t('files.closeFindAria')}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -1005,27 +1009,28 @@ function BinaryNotice({
   download: string | null;
   taskScoped: boolean;
 }): JSX.Element {
+  const { t } = useI18n();
   const extension = extensionOf(path);
   return (
     <div className="fv-notice">
       <div className="fv-notice-card">
         <div className="row">
           <StateGlyph kind="wait" />
-          <span className="b6">不能预览{extension === '' ? '该文件' : ` .${extension}`}</span>
+          <span className="b6">{extension === '' ? t('files.binary.cannotPreviewFile') : t('files.binary.cannotPreviewExt', { ext: extension })}</span>
         </div>
         <span className="t12 f2">
-          {mimeType ?? '未知类型'} · {formatBytes(size)}
-          {truncated ? ' · 已截断' : ''}
-          {taskScoped ? ' · 当前为 Task 工作区' : ''}
+          {mimeType ?? t('files.binary.unknownType')} · {formatBytes(size)}
+          {truncated ? t('files.truncatedSuffix') : ''}
+          {taskScoped ? t('files.binary.taskScopedSuffix') : ''}
         </span>
         {download === null ? (
-          <button type="button" className="btn sm" disabled title="Worktree 字节路由不可用">下载</button>
+          <button type="button" className="btn sm" disabled title={t('files.binary.worktreeRouteUnavailable')}>{t('files.download')}</button>
         ) : (
-          <a className="btn sm" href={download}>下载原始文件</a>
+          <a className="btn sm" href={download}>{t('files.binary.downloadRaw')}</a>
         )}
         {taskScoped && (
           <span className="t12 f3">
-            Worktree 的字节下载不可用：服务端字节路由只读取项目主目录。文本文件仍可在这里查看。
+            {t('files.binary.worktreeHint')}
           </span>
         )}
       </div>
@@ -1034,17 +1039,17 @@ function BinaryNotice({
 }
 
 function ByteRouteGap({ path, kind }: { path: string; kind: string }): JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="fv-notice">
       <div className="fv-notice-card">
         <div className="row">
           <StateGlyph kind="wait" />
-          <span className="b6">{kind}无法在 Worktree 中预览</span>
+          <span className="b6">{t('files.byteRoute.title', { kind })}</span>
         </div>
         <span className="t12 f2 mono">{path}</span>
         <span className="t12 f3">
-          服务端字节路由 `/api/v1/project-files/&lt;projectId&gt;/&lt;path&gt;` 只读取项目主目录，不接受
-          Task 工作区。切换到 main 可查看同名文件；这是当前后端的读取缺口，不是文件缺失。
+          {t('files.byteRoute.hint')}
         </span>
       </div>
     </div>
@@ -1067,7 +1072,7 @@ function readRequestedLocation(): LoadedLocation {
 }
 
 function messageOf(error: unknown): string {
-  if (error instanceof RpcError) return `${error.code}：${error.message}`;
+  if (error instanceof RpcError) return `${error.code}: ${error.message}`;
   return error instanceof Error ? error.message : String(error);
 }
 

@@ -4,6 +4,7 @@ import type { ToolGroup, ChatRow } from './transcript';
 import { StateGlyph, Icon } from '../design/Icon';
 import { MessageView } from './MessageView';
 import type { QueuedInput } from '../data/slot';
+import { useI18n } from '../i18n/I18nProvider';
 
 export interface TranscriptViewProps {
   readonly rows: readonly ChatRow[];
@@ -15,6 +16,7 @@ export interface TranscriptViewProps {
 }
 
 export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOpenTask, onLink }: TranscriptViewProps): JSX.Element {
+  const { t } = useI18n();
   return (
     <>
       {rows.map((row) => {
@@ -38,9 +40,9 @@ export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOp
       {queued.map((input) => (
         <div key={input.inputId} className="tl" data-testid="v6-queued-input">
           <StateGlyph kind="wait" />
-          <span className="mono b5">排队</span>
-          <span className="ell sp">{input.text === '' ? `${input.imageCount} 张图片 · ${input.documentCount} 个文档` : input.text}</span>
-          <button type="button" className="btn gh ic sm" aria-label="撤回排队消息" title="撤回排队消息" onClick={() => onCancelQueued(input.inputId)}>
+          <span className="mono b5">{t('chat.queued.badge')}</span>
+          <span className="ell sp">{input.text === '' ? t('chat.queued.attachments', { images: input.imageCount, documents: input.documentCount }) : input.text}</span>
+          <button type="button" className="btn gh ic sm" aria-label={t('chat.queued.cancel')} title={t('chat.queued.cancel')} onClick={() => onCancelQueued(input.inputId)}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -50,13 +52,14 @@ export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOp
 }
 
 function TaskEventRow({ event, onOpenTask }: { event: Extract<ChatRow, { kind: 'task-event' }>; onOpenTask: (taskId: string) => void }): JSX.Element {
+  const { t } = useI18n();
   return (
     <div className={`tl${event.state === 'run' ? ' run' : ''}`} data-testid="v6-task-event">
       <span className={event.state === 'run' ? 'state-live' : undefined}><StateGlyph kind={event.state} /></span>
       <span className="mono b5">{event.title}</span>
       <span className="mono f2 sp ell">{event.summary}</span>
-      {event.taskId !== null && event.title === 'Task 已建立' && (
-        <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { if (event.taskId !== null) onOpenTask(event.taskId); }}>看 Plan</button>
+      {event.taskId !== null && event.op === 'create' && (
+        <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { if (event.taskId !== null) onOpenTask(event.taskId); }}>{t('task.event.viewPlan')}</button>
       )}
       {event.duration !== null && <span className="mono t11 f3">{event.duration}</span>}
       <Icon name="chevron" size={12} />
@@ -65,11 +68,12 @@ function TaskEventRow({ event, onOpenTask }: { event: Extract<ChatRow, { kind: '
 }
 
 function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'tool-activity' }> }): JSX.Element {
+  const { t } = useI18n();
   return (
     <details className="activity" data-testid="v6-tool-activity">
       <summary className={`tl${activity.running ? ' run' : ''}`}>
         <span className={activity.running ? 'state-live' : undefined}><StateGlyph kind={activity.failed ? 'block' : activity.running ? 'run' : 'done'} /></span>
-        <span className="mono b5">{activity.callCount} 次工具调用</span>
+        <span className="mono b5">{t('chat.activity.calls', { count: activity.callCount })}</span>
         <span className="mono f2 sp ell">{activity.summary}</span>
         <Icon name="chevron" size={12} />
         {activity.duration !== null && <span className="mono t11 f3">{activity.duration}</span>}
@@ -82,9 +86,10 @@ function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'too
 }
 
 function ToolGroupDetail({ group }: { group: ToolGroup }): JSX.Element {
+  const { t } = useI18n();
   const name = group.callBlock?.name ?? group.result?.toolName ?? 'tool';
   const callText = group.callBlock?.arguments ?? '';
-  const resultText = group.result === null ? '' : group.result.content.map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[图片]' : '')).join('');
+  const resultText = group.result === null ? '' : group.result.content.map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? t('chat.tool.imagePlaceholder') : '')).join('');
   const summary = callText !== '' ? callText.replace(/\s+/g, ' ').slice(0, 120) : resultText.replace(/\s+/g, ' ').slice(0, 120);
   return (
     <details className="tool-detail">

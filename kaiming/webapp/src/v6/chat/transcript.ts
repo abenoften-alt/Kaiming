@@ -1,5 +1,7 @@
 import type { ContentBlock, HistoryMessage } from '../data/slot';
+import type { Translate } from '../i18n/I18nProvider';
 import { phaseLabel, taskStatusLabel } from './labels';
+import { roleLabel } from './task-view';
 
 export interface ToolGroup {
   readonly kind: 'tool-group';
@@ -24,6 +26,8 @@ export interface ToolActivity {
 export interface TaskEvent {
   readonly kind: 'task-event';
   readonly key: string;
+  /** `task` tool op; stable across locales, unlike the visible `title`. */
+  readonly op: string;
   readonly group: ToolGroup;
   readonly title: string;
   readonly summary: string;
@@ -120,29 +124,17 @@ function durationBetween(call: HistoryMessage | null, result: HistoryMessage | n
   return formatDuration(end - start);
 }
 
-function roleLabel(role: string): string {
-  switch (role) {
-    case 'developer': return '开发';
-    case 'reviewer': return '审核';
-    case 'tester': return '测试';
-    case 'settler': return '结算';
-    case 'designer': return '设计';
-    case 'investigator': return '调查';
-    case 'chief': return '主管';
-    default: return role;
-  }
+
+function dispatchState(line: string | null, t: Translate): { label: string; waiting: boolean } {
+  if (line === null) return { label: '', waiting: false };
+  if (line.includes('waiting_user')) return { label: t('common.taskStatus.waiting'), waiting: true };
+  if (line.includes('timeout')) return { label: t('task.state.waiting'), waiting: false };
+  if (line.includes('completed')) return { label: t('task.event.reportSubmitted'), waiting: false };
+  if (line.includes('failed')) return { label: t('common.status.failed'), waiting: false };
+  return { label: '', waiting: false };
 }
 
-function dispatchState(line: string | null): string {
-  if (line === null) return '';
-  if (line.includes('waiting_user')) return '等你回答';
-  if (line.includes('timeout')) return '等待中';
-  if (line.includes('completed')) return '已提交报告';
-  if (line.includes('failed')) return '失败';
-  return '';
-}
-
-export function buildChatRows(messages: readonly HistoryMessage[]): ChatRow[] {
+export function buildChatRows(messages: readonly HistoryMessage[], t: Translate): ChatRow[] {
   const resultById = new Map<string, HistoryMessage>();
   for (const message of messages) {
     if (message.role === 'toolResult' && message.toolCallId !== undefined) resultById.set(message.toolCallId, message);
@@ -163,7 +155,7 @@ export function buildChatRows(messages: readonly HistoryMessage[]): ChatRow[] {
       key: `activity-${groups[0]?.key ?? rows.length}`,
       groups,
       callCount: groups.filter((group) => group.call !== null || group.callBlock !== null).length,
-      summary: summarizeActivity(groups),
+      summary: summarizeActivity(groups, t),
       duration: start === null || end === null || end < start ? null : formatDuration(end - start),
       done: groups.every((group) => group.result !== null),
       failed: groups.some((group) => group.result?.isError === true),
@@ -175,7 +167,7 @@ export function buildChatRows(messages: readonly HistoryMessage[]): ChatRow[] {
     const call = group.callBlock;
     if (call !== null && call.name === 'task' && isTaskEventCall(group)) {
       flushActivity();
-      rows.push(taskEventOf(group));
+      rows.push(taskEventOf(group, t));
       return;
     }
     activity.push(group);
@@ -227,7 +219,7 @@ export function buildChatRows(messages: readonly HistoryMessage[]): ChatRow[] {
   return rows;
 }
 
-function summarizeActivity(groups: readonly ToolGroup[]): string {
+function summarizeActivity(groups: readonly ToolGroup[], t: Translate): string {
   const counts = new Map<string, number>();
   for (const group of groups) {
     const name = group.callBlock?.name ?? group.result?.toolName ?? 'tool';
@@ -236,29 +228,29 @@ function summarizeActivity(groups: readonly ToolGroup[]): string {
   }
   const parts: string[] = [];
   const read = counts.get('read');
-  if (read !== undefined) parts.push(`读取 ${read} 个文件`);
+  if (read !== undefined) parts.push(t('chat.activity.read', { count: read }));
   const search = counts.get('search');
-  if (search !== undefined) parts.push(`搜索 ${search} 次`);
+  if (search !== undefined) parts.push(t('chat.activity.search', { count: search }));
   const bash = counts.get('bash');
-  if (bash !== undefined) parts.push(`运行 ${bash} 条命令`);
+  if (bash !== undefined) parts.push(t('chat.activity.bash', { count: bash }));
   const inspect = counts.get('inspect');
-  if (inspect !== undefined) parts.push(`检查 ${inspect} 次`);
+  if (inspect !== undefined) parts.push(t('chat.activity.inspect', { count: inspect }));
   const write = counts.get('write');
-  if (write !== undefined) parts.push(`写入 ${write} 个文件`);
+  if (write !== undefined) parts.push(t('chat.activity.write', { count: write }));
   const edit = counts.get('edit');
-  if (edit !== undefined) parts.push(`编辑 ${edit} 个文件`);
+  if (edit !== undefined) parts.push(t('chat.activity.edit', { count: edit }));
   for (const [name, count] of counts) {
     if (['read', 'search', 'bash', 'inspect', 'write', 'edit'].includes(name)) continue;
-    parts.push(`${name} ${count} 次`);
+    parts.push(t('chat.activity.named', { name, count }));
     if (parts.length >= 4) break;
   }
-  return parts.slice(0, 4).join(' · ') || '工具调用';
+  return parts.slice(0, 4).join(' · ') || t('chat.activity.fallback');
 }
 
-function taskEventOf(group: ToolGroup): TaskEvent {
+function taskEventOf(group: ToolGroup, t: Translate): TaskEvent {
   const call = group.callBlock;
   if (call === null) {
-    return { kind: 'task-event', key: group.key, group, title: 'Task', summary: '', state: 'idle', duration: null, taskId: null };
+    return { kind: 'task-event', key: group.key, op: '', group, title: 'Task', summary: '', state: 'idle', duration: null, taskId: null };
   }
   const parsed = parsedCall(group.call ?? { entryId: group.key, role: 'assistant', content: [] }, call);
   const args = parsed.args ?? {};
@@ -268,40 +260,42 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   const json = resultJson(group.result);
   const members = Array.isArray(json?.['members']) ? (json?.['members'] as Array<Record<string, unknown>>) : [];
   const roles = members
-    .map((member) => (typeof member['roleId'] === 'string' ? roleLabel(member['roleId']) : ''))
+    .map((member) => (typeof member['roleId'] === 'string' ? roleLabel(member['roleId'], t) : ''))
     .filter((value): value is string => value !== '');
   const phases = members
-    .map((member) => (typeof member['phase'] === 'string' ? phaseLabel(member['phase']) : ''))
+    .map((member) => (typeof member['phase'] === 'string' ? phaseLabel(member['phase'], t) : ''))
     .filter((value): value is string => value !== '');
   const taskId = typeof json?.['taskId'] === 'string' ? json['taskId'] : firstLine.match(/t-[a-z0-9]+/)?.[0] ?? null;
-  const phase = typeof args['phase'] === 'string' ? phaseLabel(args['phase']) : phases[0] ?? null;
+  const phase = typeof args['phase'] === 'string' ? phaseLabel(args['phase'], t) : phases[0] ?? null;
   const duration = durationBetween(group.call, group.result);
   if (op === 'create') {
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 已建立',
-      summary: [taskId ?? '', phase ?? '', '创建了计划与验收'].filter(Boolean).join(' · '),
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.created'),
+      summary: [taskId ?? '', phase ?? '', t('task.event.createdNote')].filter(Boolean).join(' · '),
       state: 'done',
       duration,
       taskId,
     };
   }
   if (op === 'dispatch') {
-    const state = dispatchState(firstLine);
+    const state = dispatchState(firstLine, t);
     return {
-      kind: 'task-event', key: group.key, group,
-      title: roles.length > 0 ? `派发 ${roles.join('、')}` : '派发成员',
-      summary: [phases[0] ?? phase ?? '', state].filter(Boolean).join(' · '),
-      state: group.result === null ? 'run' : group.result.isError === true ? 'block' : state === '等你回答' ? 'decide' : 'done',
+      kind: 'task-event', key: group.key, op, group,
+      title: roles.length > 0
+        ? t('task.event.dispatched', { roles: roles.join(t('chat.listSeparator')) })
+        : t('task.event.dispatchMembers'),
+      summary: [phases[0] ?? phase ?? '', state.label].filter(Boolean).join(' · '),
+      state: group.result === null ? 'run' : group.result.isError === true ? 'block' : state.waiting ? 'decide' : 'done',
       duration,
       taskId,
     };
   }
   if (op === 'update') {
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 更新',
-      summary: phase === null ? '阶段更新' : `阶段：${phase}`,
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.updated'),
+      summary: phase === null ? t('task.event.phaseUpdate') : t('task.event.phase', { phase }),
       state: group.result === null ? 'run' : group.result.isError === true ? 'block' : 'done',
       duration,
       taskId,
@@ -310,9 +304,9 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   const eventState = group.result === null ? 'run' : group.result.isError === true ? 'block' : 'done';
   if (op === 'continue') {
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 继续',
-      summary: firstLine !== '' ? firstLine : '继续 Task',
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.continued'),
+      summary: firstLine !== '' ? firstLine : t('task.event.continueTask'),
       state: eventState,
       duration,
       taskId,
@@ -320,10 +314,16 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   }
   if (op === 'control') {
     const command = typeof args['command'] === 'string' ? args['command'] : '';
-    const label = command === 'pause' ? '暂停' : command === 'resume' ? '继续' : command === 'cancel' ? '取消' : '控制';
+    const label = command === 'pause'
+      ? t('chat.control.pause')
+      : command === 'resume'
+        ? t('chat.control.resume')
+        : command === 'cancel'
+          ? t('common.cancel')
+          : t('task.event.controlFallback');
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 控制',
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.control'),
       summary: label,
       state: eventState,
       duration,
@@ -331,10 +331,10 @@ function taskEventOf(group: ToolGroup): TaskEvent {
     };
   }
   if (op === 'end') {
-    const status = typeof json?.['status'] === 'string' ? taskStatusLabel(json['status']) : '结束';
+    const status = typeof json?.['status'] === 'string' ? taskStatusLabel(json['status'], t) : t('task.event.endedStatus');
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 结束',
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.ended'),
       summary: status,
       state: eventState,
       duration,
@@ -343,9 +343,9 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   }
   if (op === 'adopt') {
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 接管',
-      summary: firstLine !== '' ? firstLine : '接管 Task',
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.adopted'),
+      summary: firstLine !== '' ? firstLine : t('task.event.adoptTask'),
       state: eventState,
       duration,
       taskId,
@@ -354,9 +354,11 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   if (op === 'recover') {
     const resolution = typeof args['resolution'] === 'string' ? args['resolution'] : '';
     return {
-      kind: 'task-event', key: group.key, group,
-      title: 'Task 恢复',
-      summary: resolution === '' ? (firstLine !== '' ? firstLine : '恢复 Task') : `结果：${resolution}`,
+      kind: 'task-event', key: group.key, op, group,
+      title: t('task.event.recovered'),
+      summary: resolution === ''
+        ? (firstLine !== '' ? firstLine : t('task.event.recoverTask'))
+        : t('task.event.resolution', { resolution }),
       state: eventState,
       duration,
       taskId,
@@ -364,8 +366,8 @@ function taskEventOf(group: ToolGroup): TaskEvent {
   }
 
   return {
-    kind: 'task-event', key: group.key, group,
-    title: 'Task 操作',
+    kind: 'task-event', key: group.key, op, group,
+    title: t('task.event.operation'),
     summary: op !== '' ? op : phases[0] ?? '',
     state: group.result === null ? 'run' : group.result.isError === true ? 'block' : 'done',
     duration,
@@ -379,7 +381,9 @@ function taskEventOf(group: ToolGroup): TaskEvent {
  * what a reload reads to restore that record instead of silently dropping it.
  */
 export function lastTaskId(messages: readonly HistoryMessage[]): string | null {
-  const rows = buildChatRows(messages);
+  // Only Task ids are read here, never a label: an identity translator keeps this helper
+  // independent of the locale while reusing the one row-building path.
+  const rows = buildChatRows(messages, (key) => key);
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index];
     if (row?.kind === 'task-event' && row.taskId !== null) return row.taskId;

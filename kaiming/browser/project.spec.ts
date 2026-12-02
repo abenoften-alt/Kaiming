@@ -86,7 +86,7 @@ test('the project page shows the backlog, adds an item, reports a stale save and
   await expect.poll(() => readFileSync(path, 'utf8')).toContain('别人改过的标题');
 
   // The old requirements address is rewritten, not just parsed: no dead bookmark left behind.
-  await page.goto(`${harness.url}requirements`);
+  await page.goto(`${harness.baseUrl}/requirements`);
   await expect(page.locator('[data-testid="project-page"]')).toBeVisible();
   await expect.poll(() => new URL(page.url()).pathname).toBe('/project');
 });
@@ -141,7 +141,7 @@ test('a session an external agent owns is marked in the rail', async ({ page }) 
 
   // The MCP client's own call before the browser attaches: the public RPC, same channel the
   // external attach uses. Doing it first means the rail reads it as part of its initial list.
-  const origin = harness.url.replace(/\/$/, '');
+  const origin = harness.baseUrl;
   const rpc = async (method: string, params: Record<string, unknown>, cookie = '', csrf = ''): Promise<Record<string, unknown>> => {
     const response = await fetch(`${origin}/api/v1/rpc`, {
       method: 'POST',

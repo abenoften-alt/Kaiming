@@ -25,7 +25,7 @@ test('a message sent during a run appears immediately in the queue with its text
     const project = harness.project;
     if (project === null) throw new Error('the harness did not seed a project');
     await pinStorage(page, project);
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 
@@ -72,7 +72,7 @@ test('clicking STOP immediately shows a disabled stopping state', async ({ page 
       await route.continue();
     });
 
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 
@@ -99,7 +99,7 @@ test('withdrawing a queued message removes its row immediately', async ({ page }
     const project = harness.project;
     if (project === null) throw new Error('the harness did not seed a project');
     await pinStorage(page, project);
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 
@@ -131,7 +131,7 @@ test('STOP follows the queued message when it becomes the running turn', async (
     const project = harness.project;
     if (project === null) throw new Error('the harness did not seed a project');
     await pinStorage(page, project);
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 

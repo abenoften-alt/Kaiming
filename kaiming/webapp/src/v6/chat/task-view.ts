@@ -1,4 +1,6 @@
 import type { TaskDetail, TaskMember } from '../data/slot';
+import type { MessageKey } from '../i18n/catalog';
+import type { Translate } from '../i18n/I18nProvider';
 
 /**
  * Shared Task presentation predicates. The ledger, the chat TaskLive block and the strip must
@@ -41,31 +43,33 @@ export function memberGlyph(member: TaskMember, verdict: string | null): MemberK
   return 'idle';
 }
 
-export function memberNote(member: TaskMember, verdict: string | null): { kind: MemberKind; note: string } {
-  if (member.activity === 'processing') return { kind: 'run', note: '运行中' };
-  if (member.activity === 'queued') return { kind: 'idle', note: '排队中' };
-  if (member.reportMissing === true) return { kind: 'block', note: '缺少报告' };
-  if (member.lastInputStatus === 'failed' || verdict === 'failed') return { kind: 'block', note: '未通过' };
-  if (verdict === 'blocked') return { kind: 'decide', note: '等你决定' };
+export function memberNote(member: TaskMember, verdict: string | null, t: Translate): { kind: MemberKind; note: string } {
+  if (member.activity === 'processing') return { kind: 'run', note: t('common.member.running') };
+  if (member.activity === 'queued') return { kind: 'idle', note: t('common.member.queued') };
+  if (member.reportMissing === true) return { kind: 'block', note: t('common.member.missingReport') };
+  if (member.lastInputStatus === 'failed' || verdict === 'failed') return { kind: 'block', note: t('common.member.notPassed') };
+  if (verdict === 'blocked') return { kind: 'decide', note: t('common.member.blocked') };
   if (member.lastInputStatus === 'completed') {
-    return { kind: 'done', note: verdict === 'passed' ? '已通过' : '已提交' };
+    return { kind: 'done', note: verdict === 'passed' ? t('common.member.passed') : t('common.member.submitted') };
   }
-  if (member.lastInputStatus === 'stopped') return { kind: 'idle', note: '已停止' };
-  if (member.lastInputStatus === 'interrupted') return { kind: 'idle', note: '已中断' };
-  return { kind: 'idle', note: '未开始' };
+  if (member.lastInputStatus === 'stopped') return { kind: 'idle', note: t('common.member.stopped') };
+  if (member.lastInputStatus === 'interrupted') return { kind: 'idle', note: t('common.member.interrupted') };
+  return { kind: 'idle', note: t('common.member.notStarted') };
 }
 
-export function roleLabel(roleId: string): string {
-  switch (roleId) {
-    case 'developer': return '开发';
-    case 'reviewer': return '审核';
-    case 'tester': return '测试';
-    case 'settler': return '结算';
-    case 'designer': return '设计';
-    case 'investigator': return '调查';
-    case 'chief': return '主管';
-    default: return roleId;
-  }
+const ROLE_KEYS: Record<string, MessageKey> = {
+  developer: 'common.role.developer',
+  reviewer: 'common.role.reviewer',
+  tester: 'common.role.tester',
+  settler: 'common.role.settler',
+  designer: 'common.role.designer',
+  investigator: 'common.role.investigator',
+  chief: 'common.role.chief',
+};
+
+export function roleLabel(roleId: string, t: Translate): string {
+  const key = ROLE_KEYS[roleId];
+  return key === undefined ? roleId : t(key);
 }
 
 export function statusKindOf(status: string): StatusKind {

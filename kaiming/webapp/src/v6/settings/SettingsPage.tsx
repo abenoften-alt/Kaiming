@@ -13,6 +13,9 @@ import type { ThemeSetting } from '../data/theme';
 import { toast } from '../data/toast';
 import { useRoute } from '../router';
 import { Icon, StateGlyph } from '../design/Icon';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
+import { LOCALES, LOCALE_LABELS, type MessageKey } from '../i18n/catalog';
+import { roleLabel } from '../chat/task-view';
 import {
   ProviderForm,
   apiLabel,
@@ -88,11 +91,11 @@ interface SettingsPageProps {
   readonly onNavigate: (path: string) => void;
 }
 
-const TABS: ReadonlyArray<{ tab: SettingsTab; label: string }> = [
-  { tab: 'providers', label: 'Providers' },
-  { tab: 'models', label: '模型' },
-  { tab: 'usage', label: '用量' },
-  { tab: 'appearance', label: '外观' },
+const TABS: ReadonlyArray<{ tab: SettingsTab; label: MessageKey }> = [
+  { tab: 'providers', label: 'settings.tab.providers' },
+  { tab: 'models', label: 'settings.tab.models' },
+  { tab: 'usage', label: 'settings.tab.usage' },
+  { tab: 'appearance', label: 'settings.tab.appearance' },
 ];
 
 /** The server accepts any integer 50–95; the select offers the usual steps. */
@@ -101,38 +104,28 @@ const THRESHOLD_OPTIONS: readonly number[] = [50, 55, 60, 65, 70, 75, 80, 85, 90
 const ROLES = ['chief', 'designer', 'developer', 'reviewer', 'tester', 'settler', 'investigator'] as const;
 type RoleId = (typeof ROLES)[number];
 
-const ROLE_LABELS: Record<string, string> = {
-  chief: '主管',
-  designer: '设计',
-  developer: '开发',
-  reviewer: '审核',
-  tester: '测试',
-  settler: '结算',
-  investigator: '调查',
+const LEVEL_KEYS: Record<string, MessageKey> = {
+  off: 'settings.level.off',
+  minimal: 'settings.level.minimal',
+  low: 'settings.level.low',
+  medium: 'settings.level.medium',
+  high: 'settings.level.high',
+  xhigh: 'settings.level.xhigh',
+  max: 'settings.level.max',
 };
 
-const LEVEL_LABELS: Record<string, string> = {
-  off: '关闭',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '很高',
-  max: '最高',
+const SOURCE_KEYS: Record<string, MessageKey> = {
+  'project-role': 'models.source.projectRole',
+  role: 'models.source.role',
+  project: 'models.source.project',
+  server: 'models.source.server',
 };
 
-const SOURCE_LABELS: Record<string, string> = {
-  'project-role': '项目内角色',
-  role: '角色覆盖',
-  project: '本项目覆盖',
-  server: '全局',
-};
-
-const SOURCE_TITLES: Record<string, string> = {
-  'project-role': '项目内角色覆盖（最优先）',
-  role: '角色覆盖（全局）',
-  project: '本项目默认',
-  server: '全局默认',
+const SOURCE_TITLE_KEYS: Record<string, MessageKey> = {
+  'project-role': 'models.sourceTitle.projectRole',
+  role: 'models.sourceTitle.role',
+  project: 'models.sourceTitle.project',
+  server: 'models.sourceTitle.server',
 };
 
 /**
@@ -142,30 +135,32 @@ const SOURCE_TITLES: Record<string, string> = {
  */
 export function SettingsPage({ rpc, projectId, theme, setTheme, onNavigate }: SettingsPageProps): JSX.Element {
   const route = useRoute();
+  const { t } = useI18n();
   const tab: SettingsTab = route.view === 'settings' ? route.tab : 'providers';
   const { projectName, runtime } = useSettingsChrome(rpc, projectId);
   const projectQuery = projectId === '' ? '' : `?project=${encodeURIComponent(projectId)}`;
-  const label = projectName ?? '读取中…';
+  const label =
+    projectName === null ? t('common.reading') : projectName === '' ? t('settings.noProject') : projectName;
   const sandbox =
     runtime === undefined
-      ? '读取中…'
+      ? t('common.reading')
       : runtime === null || runtime.sandbox === null
-        ? '未知'
+        ? t('common.unknown')
         : runtime.sandbox.mode;
   const quota =
     runtime === undefined
-      ? '读取中…'
+      ? t('common.reading')
       : runtime === null || runtime.specialists.max <= 0
-        ? '未配置'
+        ? t('settings.quotaUnconfigured')
         : String(runtime.specialists.max);
 
   return (
     <div className="sp stg-shell" data-testid="v6-settings">
-      <nav className="rail stg-rail" aria-label="设置">
+      <nav className="rail stg-rail" aria-label={t('settings.title')}>
         <div className="col stg-rail-head">
-          <span className="b6" style={{ fontSize: 15 }}>设置</span>
+          <span className="b6" style={{ fontSize: 15 }}>{t('settings.title')}</span>
           <span className="t12 f2 ell" data-testid="settings-project" title={label}>
-            当前项目：{label}
+            {t('settings.project', { name: label })}
           </span>
         </div>
         <div className="col stg-tabs">
@@ -181,19 +176,19 @@ export function SettingsPage({ rpc, projectId, theme, setTheme, onNavigate }: Se
               }}
               data-testid={`settings-tab-${entry.tab}`}
             >
-              {entry.label}
+              {t(entry.label)}
             </a>
           ))}
         </div>
         <span className="sp" />
         <div className="col stg-rail-note">
-          <span className="b6" style={{ color: 'var(--fg)' }}>启动时的环境变量，界面只读</span>
-          <span>沙箱模式：{sandbox}</span>
-          <span className="stg-mono stg-env" title="控制 bash 是否在操作系统沙箱内执行：auto / strict / off">KAIMING_SANDBOX</span>
-          <span>专业并发上限：{quota}</span>
-          <span className="stg-mono stg-env" title="同时运行的专业会话上限；主管与调查恢复不占名额">KAIMING_MAX_CONCURRENT_SPECIALISTS</span>
-          {runtime === null && <span className="c-dec">运行参数读取失败</span>}
-          <span className="f3">沙箱限制命令执行边界；专业并发上限控制同时运行的专业会话数。修改后重启工作台生效；当前状态见顶栏。</span>
+          <span className="b6" style={{ color: 'var(--fg)' }}>{t('settings.envHeading')}</span>
+          <span>{t('settings.sandboxMode', { value: sandbox })}</span>
+          <span className="stg-mono stg-env" title={t('settings.sandboxTitle')}>KAIMING_SANDBOX</span>
+          <span>{t('settings.specialistsMax', { value: quota })}</span>
+          <span className="stg-mono stg-env" title={t('settings.specialistsTitle')}>KAIMING_MAX_CONCURRENT_SPECIALISTS</span>
+          {runtime === null && <span className="c-dec">{t('settings.runtimeFailed')}</span>}
+          <span className="f3">{t('settings.envHint')}</span>
         </div>
         <a
           className="ri f2"
@@ -205,7 +200,7 @@ export function SettingsPage({ rpc, projectId, theme, setTheme, onNavigate }: Se
           data-testid="settings-back"
         >
           <Icon name="chevron" size={14} />
-          <span className="sp">回到项目</span>
+          <span className="sp">{t('settings.backToProject')}</span>
         </a>
       </nav>
       <main className="col sp stg-main">
@@ -234,7 +229,7 @@ function useSettingsChrome(
     let cancelled = false;
     setRuntime(undefined);
     if (projectId === '') {
-      setProjectName('未打开项目');
+      setProjectName('');
     } else {
       setProjectName(null);
       void rpc
@@ -272,6 +267,7 @@ function useProviders(
   readonly reload: () => Promise<void>;
 } {
   const [providers, setProviders] = useState<readonly ProviderView[]>([]);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
@@ -291,11 +287,11 @@ function useProviders(
     } catch (cause) {
       if (sequence.current !== ticket) return;
       setProviders([]);
-      setError(providerErrorText(cause));
+      setError(providerErrorText(cause, t));
     } finally {
       if (sequence.current === ticket) setLoading(false);
     }
-  }, [rpc, projectId]);
+  }, [rpc, projectId, t]);
   useEffect(() => {
     // The previous project's providers must not survive a project switch while the read is in flight.
     setProviders([]);
@@ -400,6 +396,7 @@ function useRoleConfigs(
   const [configs, setConfigs] = useState<readonly ConfigView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useI18n();
   const sequence = useRef(0);
   const reload = useCallback(async (): Promise<void> => {
     const ticket = sequence.current + 1;
@@ -415,7 +412,7 @@ function useRoleConfigs(
           });
           return { config, error: null as string | null };
         } catch (cause) {
-          return { config: null, error: providerErrorText(cause) };
+          return { config: null, error: providerErrorText(cause, t) };
         }
       }),
     );
@@ -431,11 +428,11 @@ function useRoleConfigs(
       failures.length === 0
         ? null
         : failures.length === ROLES.length
-          ? failures[0] ?? '读取失败'
-          : `部分角色读取失败：${failures[0] ?? '读取失败'}`,
+          ? failures[0] ?? t('settings.readFailed')
+          : t('settings.partialRoleReadFailed', { reason: failures[0] ?? t('settings.readFailed') }),
     );
     setLoading(false);
-  }, [rpc, projectId]);
+  }, [rpc, projectId, t]);
   useEffect(() => {
     // A scope switch must not leave the other scope's rows selectable while its read is in flight.
     setConfigs([]);
@@ -459,6 +456,7 @@ function useCompaction(
   const [compaction, setCompaction] = useState<CompactionConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useI18n();
   const sequence = useRef(0);
   const reload = useCallback(async (): Promise<void> => {
     const ticket = sequence.current + 1;
@@ -472,11 +470,11 @@ function useCompaction(
       setError(null);
     } catch (cause) {
       if (sequence.current !== ticket) return;
-      setError(providerErrorText(cause));
+      setError(providerErrorText(cause, t));
     } finally {
       if (sequence.current === ticket) setLoading(false);
     }
-  }, [rpc]);
+  }, [rpc, t]);
   useEffect(() => {
     void reload();
     return () => {
@@ -495,6 +493,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
   const [editing, setEditing] = useState<EditingProvider | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [result, setResult] = useState<{ providerId: string; ok: boolean; detail: string } | null>(null);
+  const { t } = useI18n();
   const catalog = useCatalog(rpc, editing !== null);
   const edited = editing === null ? undefined : providers.find((entry) => entry.providerId === editing.providerId);
 
@@ -520,7 +519,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
       );
       setResult({ providerId: provider.providerId, ok: read.available, detail: read.detail ?? '' });
     } catch (cause) {
-      setResult({ providerId: provider.providerId, ok: false, detail: providerErrorText(cause) });
+      setResult({ providerId: provider.providerId, ok: false, detail: providerErrorText(cause, t) });
     } finally {
       setTesting(null);
     }
@@ -530,8 +529,8 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
     <section className="col stg-pane" data-testid="providers">
       <div className="row" style={{ alignItems: 'flex-start' }}>
         <div className="col sp" style={{ gap: 4 }}>
-          <span className="t20 b6">Providers</span>
-          <span className="t13 f2">可用的模型接入点。密钥只保存在服务端，界面中只显示是否已配置。</span>
+          <span className="t20 b6">{t('providers.title')}</span>
+          <span className="t13 f2">{t('providers.intro')}</span>
         </div>
         <button
           type="button"
@@ -539,7 +538,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
           onClick={() => setEditing({ providerId: null, revision: null })}
           data-testid="add-provider"
         >
-          ＋ 添加服务
+          {t('providers.add')}
         </button>
       </div>
 
@@ -547,17 +546,17 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
         <div className="stg-error" data-testid="providers-failed">
           <span className="sp">{error}</span>
           <button type="button" className="stg-link" onClick={() => void reload()}>
-            重试
+            {t('common.retry')}
           </button>
         </div>
       )}
 
       {error === null && providers.length === 0 && (
         <div className="col card stg-empty">
-          <span className="b5">{loading ? '正在读取接入点…' : '还没有配置模型接入点'}</span>
+          <span className="b5">{loading ? t('providers.loading') : t('providers.empty')}</span>
           {!loading && (
             <span className="t12 f2">
-              填写名称、协议、地址和模型后保存；保存后角色才能使用这些模型。
+              {t('providers.emptyHint')}
             </span>
           )}
         </div>
@@ -573,12 +572,12 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
               {provider.credentialConfigured ? (
                 <span className="st ok">
                   <StateGlyph kind="done" size={12} />
-                  已配置
+                  {t('providers.credentialConfigured')}
                 </span>
               ) : (
                 <span className="st bad">
                   <StateGlyph kind="block" size={12} />
-                  未配置
+                  {t('providers.credentialMissing')}
                 </span>
               )}
               <span className="sp" />
@@ -588,7 +587,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
                 onClick={() => setEditing({ providerId: provider.providerId, revision: provider.revision })}
                 data-testid="provider-edit"
               >
-                修改
+                {t('providers.edit')}
               </button>
               <button
                 type="button"
@@ -597,15 +596,15 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
                 onClick={() => void test(provider)}
                 data-testid="provider-test"
               >
-                {testing === provider.providerId ? '试连中…' : '试连'}
+                {testing === provider.providerId ? t('providers.testing') : t('providers.test')}
               </button>
             </div>
             <div className="row t12 f2 stg-provider-meta">
-              <span>{apiLabel(provider.api)}</span>
+              <span>{apiLabel(provider.api, t)}</span>
               <span className="stg-mono">{provider.baseUrl}</span>
               <span className="stg-mono">
                 {provider.models.length === 0
-                  ? '没有模型'
+                  ? t('providers.noModels')
                   : provider.models.map((model) => model.id).join(' · ')}
               </span>
             </div>
@@ -617,8 +616,11 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
                 {result.ok ? <StateGlyph kind="done" size={12} /> : <StateGlyph kind="block" size={12} />}
                 <span title={result.ok ? result.detail : undefined}>
                   {result.ok
-                    ? `${provider.name}：可达`
-                    : `${provider.name}：${result.detail !== '' ? result.detail : '试连失败（服务端未返回原因）'}`}
+                    ? t('providers.reachableName', { name: provider.name })
+                    : t('providers.unreachableName', {
+                        name: provider.name,
+                        reason: result.detail !== '' ? result.detail : t('providers.testFailedNoDetail'),
+                      })}
                 </span>
               </div>
             )}
@@ -627,7 +629,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
       </div>
 
       <span className="t12 f3">
-        填写名称、协议与地址后保存；保存后可随时试连。试连发的是一次真实请求。
+        {t('providers.footer')}
       </span>
 
       {editing !== null && (editing.providerId === null || edited !== undefined) && (
@@ -642,7 +644,7 @@ function ProvidersPane({ rpc, projectId }: { rpc: RpcClient; projectId: string }
           catalogFailed={catalog.failed}
           onRetryCatalog={catalog.retry}
           onSaved={async () => {
-            toast('已保存', 'success');
+            toast(t('settings.saved'), 'success');
             setResult(null);
             await reload();
           }}
@@ -669,6 +671,7 @@ function ModelsPane({
   projectName: string;
   onNavigate: (path: string) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const [scope, setScope] = useState<Scope>(projectId === '' ? 'global' : 'project');
   const scopedProject = scope === 'project' && projectId !== '' ? projectId : undefined;
   const { configs, loading, error, reload } = useRoleConfigs(rpc, scopedProject);
@@ -690,12 +693,10 @@ function ModelsPane({
     try {
       await run();
       await reload();
-      toast('已保存', 'success');
+      toast(t('settings.saved'), 'success');
     } catch (cause) {
-      const message = providerErrorText(cause);
-      setModelsError(
-        isConflictError(cause) ? `${message}（该配置已在别处修改，已重新读取；请再试一次）` : message,
-      );
+      const message = providerErrorText(cause, t);
+      setModelsError(isConflictError(cause) ? t('models.saveConflict', { message }) : message);
       toast(message, 'error');
       if (isConflictError(cause)) void reload();
     } finally {
@@ -777,9 +778,9 @@ function ModelsPane({
         { requestId: newRequestId('compaction-save') },
       );
       await compaction.reload();
-      toast('已保存', 'success');
+      toast(t('settings.saved'), 'success');
     } catch (cause) {
-      const message = providerErrorText(cause);
+      const message = providerErrorText(cause, t);
       setCompactionError(message);
       toast(message, 'error');
       if (isConflictError(cause)) void compaction.reload();
@@ -793,7 +794,7 @@ function ModelsPane({
     const ownKey = own === undefined || own === null ? '' : `${own.providerId}/${own.modelId}`;
     return (
       <>
-        <option value="">{effectiveModelId === '' ? '默认' : `默认（${effectiveModelId}）`}</option>
+        <option value="">{effectiveModelId === '' ? t('models.defaultOption') : t('models.defaultOptionWith', { model: effectiveModelId })}</option>
         {allModels.map((entry) => (
           <option
             key={`${entry.provider.providerId}/${entry.model.id}`}
@@ -805,7 +806,7 @@ function ModelsPane({
         {/* A saved model the provider no longer offers must stay visible, or the row would look like
             it inherited the default while a run would still try the missing model. */}
         {own !== undefined && own !== null && !offered.has(`${own.providerId}\u0000${own.modelId}`) && (
-          <option value={ownKey}>{own.modelId}（接入点已无此模型）</option>
+          <option value={ownKey}>{t('models.modelGone', { model: own.modelId })}</option>
         )}
       </>
     );
@@ -830,8 +831,8 @@ function ModelsPane({
           entry.provider.providerId === effective.providerId && entry.model.id === effective.modelId,
       );
       return (
-        <span className="t12 f2" title="继承自更具体的层" data-testid={`${testId}-inherited`}>
-          {known ? levelLabel(effective.thinkingLevel) : '—'}
+        <span className="t12 f2" title={t('models.inheritedTitle')} data-testid={`${testId}-inherited`}>
+          {known ? levelLabel(effective.thinkingLevel, t) : '—'}
         </span>
       );
     }
@@ -839,20 +840,20 @@ function ModelsPane({
       (candidate) => candidate.provider.providerId === own.providerId && candidate.model.id === own.modelId,
     );
     if (entry === undefined) {
-      return <span className="t12 c-dec">接入点已无此模型</span>;
+      return <span className="t12 c-dec">{t('models.modelGoneShort')}</span>;
     }
     const levels = entry.model.thinkingLevels ?? ['off'];
     const stored = own.thinkingLevel ?? '';
     if (levels.every((level) => level === 'off')) {
       return (
-        <span className="row t12 f2" style={{ gap: 4 }} title="该模型未声明支持推理" data-testid={`${testId}-unsupported`}>
-          不支持推理 ·
+        <span className="row t12 f2" style={{ gap: 4 }} title={t('models.noReasoningTitle')} data-testid={`${testId}-unsupported`}>
+          {t('models.noReasoning')}
           <button
             type="button"
             className="stg-link"
             onClick={() => onNavigate(`/v6/settings/providers${projectQuery}`)}
           >
-            去 Providers 声明
+            {t('models.declareInProviders', { providers: t('settings.tab.providers') })}
           </button>
         </span>
       );
@@ -860,23 +861,23 @@ function ModelsPane({
     return (
       <select
         className="inp stg-level stg-mono"
-        aria-label="思考等级"
-        title="思考等级只列出该模型真正接受的级别"
+        aria-label={t('models.levelAria')}
+        title={t('models.levelTitle')}
         value={stored}
         onChange={(event) => void assignLevel(key, layer, own, event.target.value)}
         disabled={loading || saving !== null}
         data-testid={testId}
       >
-        <option value="">未设置</option>
+        <option value="">{t('models.levelUnset')}</option>
         {stored !== '' && stored !== 'off' && !levels.includes(stored) && (
-          <option value={stored}>{levelLabel(stored)}</option>
+          <option value={stored}>{levelLabel(stored, t)}</option>
         )}
-        {stored === 'off' && <option value="off">关闭</option>}
+        {stored === 'off' && <option value="off">{levelLabel('off', t)}</option>}
         {levels
           .filter((level) => level !== 'off')
           .map((level) => (
             <option key={level} value={level}>
-              {levelLabel(level)}
+              {levelLabel(level, t)}
             </option>
           ))}
       </select>
@@ -897,11 +898,11 @@ function ModelsPane({
     };
     return (
       <tr>
-        <td className="td b5" style={{ width: 160 }}>本项目默认</td>
+        <td className="td b5" style={{ width: 160 }}>{t('models.projectDefault')}</td>
         <td className="td">
           <select
             className="inp stg-model-select stg-mono"
-            aria-label="本项目默认"
+            aria-label={t('models.projectDefault')}
             value={own === null || own === undefined ? '' : `${own.providerId}/${own.modelId}`}
             onChange={(event) => void assign('project', { projectId }, event.target.value, own)}
             disabled={loading || saving !== null || allModels.length === 0}
@@ -919,9 +920,9 @@ function ModelsPane({
         </td>
         <td className="td" style={{ width: 150 }}>
           {own === null || own === undefined ? (
-            <span className="tag">未设置</span>
+            <span className="tag">{t('models.levelUnset')}</span>
           ) : (
-            <span className="tag new" title="本项目默认">本项目覆盖</span>
+            <span className="tag new" title={t('models.projectDefault')}>{t('models.projectOverride')}</span>
           )}
         </td>
       </tr>
@@ -931,27 +932,27 @@ function ModelsPane({
   return (
     <section className="col stg-pane models" data-testid="models">
       <div className="col" style={{ gap: 4 }}>
-        <span className="t20 b6">模型</span>
+        <span className="t20 b6">{t('models.title')}</span>
         <span className="t13 f2">
-          每个角色使用的模型。修改只影响之后开始的工作；审核、测试始终在独立会话中进行。
+          {t('models.intro')}
         </span>
       </div>
 
       <div className="col card stg-cmp" data-testid="compaction-settings">
         <div className="row">
-          <span className="b6 sp">上下文压缩</span>
-          {saving === 'compaction' && <span className="t12 f3">保存中…</span>}
-          <span className="tag">全局</span>
+          <span className="b6 sp">{t('models.compaction')}</span>
+          {saving === 'compaction' && <span className="t12 f3">{t('common.saving')}</span>}
+          <span className="tag">{t('models.global')}</span>
         </div>
         {compaction.error !== null ? (
           <div className="stg-error">
             <span className="sp">{compaction.error}</span>
             <button type="button" className="stg-link" onClick={() => void compaction.reload()}>
-              重试
+              {t('common.retry')}
             </button>
           </div>
         ) : currentCompaction === null ? (
-          <span className="t12 f3">{compaction.loading ? '正在读取压缩策略…' : '压缩策略未知'}</span>
+          <span className="t12 f3">{compaction.loading ? t('models.compactionLoading') : t('models.compactionUnknown')}</span>
         ) : (
           <>
             <div className="row t13 stg-cmp-row">
@@ -968,10 +969,10 @@ function ModelsPane({
                   }
                   data-testid="compaction-auto"
                 />
-                下一条消息前压缩
+                {t('models.compactionAuto')}
               </label>
               <span className="row" style={{ gap: 8 }}>
-                当窗口占用达到
+                {t('models.compactionThreshold')}
                 <select
                   className="inp stg-threshold stg-mono"
                   value={currentCompaction.thresholdPercent}
@@ -998,8 +999,7 @@ function ModelsPane({
               </span>
             </div>
             <span className="t12 f2">
-              开启后，下一条消息执行前若占用达到阈值，先用 Pi 的原生压缩生成摘要再运行；关闭后，Pi
-              仍会在窗口剩余不足 16k tokens 时兜底压缩。
+              {t('models.compactionHint')}
             </span>
           </>
         )}
@@ -1007,7 +1007,7 @@ function ModelsPane({
       </div>
 
       <div className="row stg-scope-row">
-        <span className="stg-seg" role="group" aria-label="作用域">
+        <span className="stg-seg" role="group" aria-label={t('models.scopeAria')}>
           <button
             type="button"
             className="stg-seg-btn"
@@ -1016,7 +1016,7 @@ function ModelsPane({
             disabled={saving !== null}
             data-testid="scope-global"
           >
-            全局
+            {t('models.global')}
           </button>
           <button
             type="button"
@@ -1026,19 +1026,19 @@ function ModelsPane({
             disabled={projectId === '' || saving !== null}
             data-testid="scope-project"
           >
-            本项目
+            {t('models.scopeProject')}
           </button>
         </span>
         <span className="sp" />
-        {saving !== null && <span className="t12 f3">保存中…</span>}
-        <span className="t12 f3">本项目 = {projectName}</span>
+        {saving !== null && <span className="t12 f3">{t('common.saving')}</span>}
+        <span className="t12 f3">{t('models.scopeProjectLabel', { name: projectName })}</span>
       </div>
 
       {error !== null && (
         <div className="stg-error" data-testid="models-failed">
           <span className="sp">{error}</span>
           <button type="button" className="stg-link" onClick={() => void reload()}>
-            重试
+            {t('common.retry')}
           </button>
         </div>
       )}
@@ -1046,19 +1046,19 @@ function ModelsPane({
         <div className="stg-error" data-testid="models-save-failed">
           <span className="sp">{modelsError}</span>
           <button type="button" className="stg-link" onClick={() => setModelsError(null)}>
-            关闭
+            {t('common.close')}
           </button>
         </div>
       )}
       {error === null && allModels.length === 0 && !loading && (
         <div className="row t12 f2">
-          还没有可分配的模型。先到 Providers 添加服务与模型。
+          {t('models.noModels', { providers: t('settings.tab.providers') })}
           <button
             type="button"
             className="stg-link"
             onClick={() => onNavigate(`/v6/settings/providers${projectQuery}`)}
           >
-            去 Providers
+            {t('models.goProviders', { providers: t('settings.tab.providers') })}
           </button>
         </div>
       )}
@@ -1069,10 +1069,10 @@ function ModelsPane({
             <table className="stg-table" data-testid="models-table">
               <thead>
                 <tr>
-                  <th className="th">角色</th>
-                  <th className="th">模型</th>
-                  <th className="th">思考等级</th>
-                  <th className="th">来源</th>
+                  <th className="th">{t('models.colRole')}</th>
+                  <th className="th">{t('models.colModel')}</th>
+                  <th className="th">{t('models.colLevel')}</th>
+                  <th className="th">{t('models.colSource')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1092,12 +1092,12 @@ function ModelsPane({
                   return (
                     <tr key={`${scope}-${role}`}>
                       <td className="td b5" style={{ width: 160 }}>
-                        {ROLE_LABELS[role] ?? role}
+                        {roleLabel(role, t)}
                       </td>
                       <td className="td">
                         <select
                           className="inp stg-model-select stg-mono"
-                          aria-label={`${ROLE_LABELS[role] ?? role}的模型`}
+                          aria-label={t('models.roleModelAria', { role: roleLabel(role, t) })}
                           value={own === null || own === undefined ? '' : `${own.providerId}/${own.modelId}`}
                           onChange={(event) =>
                             void assign(`${scope}-${role}`, layer, event.target.value, own)
@@ -1119,17 +1119,17 @@ function ModelsPane({
                       </td>
                       <td className="td" style={{ width: 150 }}>
                         {loading ? (
-                          <span className="t12 f3">读取中…</span>
+                          <span className="t12 f3">{t('common.reading')}</span>
                         ) : source === '' ? (
-                          <span className="tag">未知</span>
+                          <span className="tag">{t('common.unknown')}</span>
                         ) : (
                           <span
                             className={
                               source === 'project-role' || source === 'project' ? 'tag new' : 'tag'
                             }
-                            title={SOURCE_TITLES[source] ?? source}
+                            title={sourceTitle(source, t)}
                           >
-                            {SOURCE_LABELS[source] ?? source}
+                            {sourceLabel(source, t)}
                           </span>
                         )}
                       </td>
@@ -1143,8 +1143,8 @@ function ModelsPane({
       )}
 
       <div className="col t12 f2" style={{ gap: 4 }}>
-        <span>生效顺序：项目内角色 → 角色覆盖（全局）→ 本项目默认 → 全局默认。选“默认”即移除这一层、回到继承。</span>
-        <span>灰色的模型和思考等级是继承来的，不是这一行保存的选择；思考等级只列出该模型真正接受的级别。</span>
+        <span>{t('models.orderHint')}</span>
+        <span>{t('models.inheritedHint')}</span>
       </div>
     </section>
   );
@@ -1160,6 +1160,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  const { t } = useI18n();
 
   useEffect(() => {
     let cancelled = false;
@@ -1181,7 +1182,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
         .catch((cause: unknown) => {
           if (cancelled) return;
           setReport(null);
-          setFailure(providerErrorText(cause));
+          setFailure(providerErrorText(cause, t));
           setLoading(false);
         })
         .finally(() => {
@@ -1203,7 +1204,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [rpc, scope, projectId, attempt]);
+  }, [rpc, scope, projectId, attempt, t]);
 
   const totals = report?.totals ?? null;
   const reportedTokens = totals === null ? null : tokensOf(totals);
@@ -1215,10 +1216,10 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
     <section className="col stg-pane usage" data-testid="usage">
       <div className="row" style={{ alignItems: 'flex-start' }}>
         <div className="col sp" style={{ gap: 4 }}>
-          <span className="t20 b6">用量统计</span>
-          <span className="t13 f2">服务方在响应里真实上报的用量；没上报的显示 —，不按 0 计。</span>
+          <span className="t20 b6">{t('usage.title')}</span>
+          <span className="t13 f2">{t('usage.intro')}</span>
         </div>
-        <span className="stg-seg" role="group" aria-label="用量作用域">
+        <span className="stg-seg" role="group" aria-label={t('usage.scopeAria')}>
           <button
             type="button"
             className="stg-seg-btn"
@@ -1227,7 +1228,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
             disabled={projectId === ''}
             data-testid="usage-scope-project"
           >
-            本项目
+            {t('usage.scopeProject')}
           </button>
           <button
             type="button"
@@ -1236,7 +1237,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
             onClick={() => setScope('all')}
             data-testid="usage-scope-all"
           >
-            全部项目
+            {t('usage.scopeAll')}
           </button>
         </span>
       </div>
@@ -1245,17 +1246,17 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
         <div className="stg-error" data-testid="usage-failed">
           <span className="sp">{failure}</span>
           <button type="button" className="stg-link" onClick={() => setAttempt((value) => value + 1)}>
-            重试
+            {t('common.retry')}
           </button>
         </div>
       )}
 
-      {failure === null && loading && report === null && <span className="t12 f3">正在读取用量…</span>}
+      {failure === null && loading && report === null && <span className="t12 f3">{t('usage.loading')}</span>}
 
       {failure === null && report !== null && totals !== null && totals.responses === 0 && (
         <div className="col card stg-empty" data-testid="usage-empty">
-          <span className="b5">还没有用量记录</span>
-          <span className="t12 f2">服务商上报一次响应后，这里才会出现数字。</span>
+          <span className="b5">{t('usage.empty')}</span>
+          <span className="t12 f2">{t('usage.emptyHint')}</span>
         </div>
       )}
 
@@ -1263,39 +1264,39 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
         <>
           <div className="card stg-usage-sum" data-testid="usage-totals">
             <div className="row stg-figs">
-              <Figure label="请求数" value={compactCount(totals.responses)} />
-              <Figure label="Tokens" value={reportedTokens === null ? '—' : compactCount(reportedTokens)} />
-              <Figure label="成本 · 按目录价估算" value={money(totals.costTotal)} />
+              <Figure label={t('usage.responses')} value={compactCount(totals.responses)} />
+              <Figure label={t('usage.tokens')} value={reportedTokens === null ? '—' : compactCount(reportedTokens)} />
+              <Figure label={t('usage.costEstimate')} value={money(totals.costTotal)} />
             </div>
             <span className="t12 f2">
               {[
-                `输入 ${optionalCount(totals.inputTokens)}`,
-                `输出 ${optionalCount(totals.outputTokens)}`,
-                `缓存读取 ${optionalCount(totals.cacheReadTokens)}`,
-                `缓存写入 ${optionalCount(totals.cacheWriteTokens)}`,
-                `其中推理 ${optionalCount(totals.reasoningTokens)}`,
+                t('usage.inputValue', { value: optionalCount(totals.inputTokens) }),
+                t('usage.outputValue', { value: optionalCount(totals.outputTokens) }),
+                t('usage.cacheReadValue', { value: optionalCount(totals.cacheReadTokens) }),
+                t('usage.cacheWriteValue', { value: optionalCount(totals.cacheWriteTokens) }),
+                t('usage.reasoningValue', { value: optionalCount(totals.reasoningTokens) }),
               ].join(' · ')}
             </span>
           </div>
 
           <div className="stg-usage-panels">
             <UsagePanel
-              title="按角色"
+              title={t('usage.byRole')}
               testId="usage-by-role"
-              head="角色"
-              empty="这个作用域还没有按角色的记录。"
+              head={t('usage.headRole')}
+              empty={t('usage.emptyByRole')}
               rows={report.byRole.map((row) => ({
                 key: `role-${row.roleId}`,
-                label: ROLE_LABELS[row.roleId] ?? row.roleId,
+                label: roleLabel(row.roleId, t),
                 figures: row,
                 share: share(row),
               }))}
             />
             <UsagePanel
-              title="按模型"
+              title={t('usage.byModel')}
               testId="usage-by-model"
-              head="模型"
-              empty="这个作用域还没有按模型的记录。"
+              head={t('usage.headModel')}
+              empty={t('usage.emptyByModel')}
               rows={report.byModel.map((row) => ({
                 key: `model-${row.providerId}-${row.modelId}`,
                 label: row.modelId,
@@ -1309,7 +1310,7 @@ function UsagePane({ rpc, projectId }: { rpc: RpcClient; projectId: string }): J
       )}
 
       <span className="t12 f3">
-        成本按模型目录价格估算，网关的实际计费可能不同；从启用统计之时开始记录，不回填历史。
+        {t('usage.footer')}
       </span>
     </section>
   );
@@ -1345,11 +1346,12 @@ function UsagePanel({
   empty: string;
   rows: readonly UsagePanelRow[];
 }): JSX.Element {
+  const { t } = useI18n();
   return (
     <section className="card stg-usage-panel">
       <div className="row stg-panel-head">
         <span className="b6 sp">{title}</span>
-        <span className="t12 f2">共 {rows.length} 项</span>
+        <span className="t12 f2">{t('usage.count', { count: rows.length })}</span>
       </div>
       {rows.length === 0 ? (
         <span className="t12 f3 stg-panel-empty">{empty}</span>
@@ -1359,11 +1361,11 @@ function UsagePanel({
             <thead>
               <tr>
                 <th className="th">{head}</th>
-                <th className="th">Token 占比</th>
-                <th className="th stg-num">请求数</th>
-                <th className="th stg-num">输入</th>
-                <th className="th stg-num">输出</th>
-                <th className="th stg-num">成本</th>
+                <th className="th">{t('usage.tokenShare')}</th>
+                <th className="th stg-num">{t('usage.responses')}</th>
+                <th className="th stg-num">{t('usage.inputLabel')}</th>
+                <th className="th stg-num">{t('usage.outputLabel')}</th>
+                <th className="th stg-num">{t('usage.cost')}</th>
               </tr>
             </thead>
             <tbody>
@@ -1376,7 +1378,7 @@ function UsagePanel({
                   <td className="td">
                     <span
                       className="stg-bar"
-                      title={row.share === null ? 'Token 占比 —' : `Token 占比 ${Math.round(row.share * 100)}%`}
+                      title={row.share === null ? t('usage.shareNone') : t('usage.shareValue', { percent: Math.round(row.share * 100) })}
                     >
                       <span
                         className="stg-bar-fill"
@@ -1387,7 +1389,7 @@ function UsagePanel({
                   <td className="td stg-num stg-mono">{compactCount(row.figures.responses)}</td>
                   <td className="td stg-num stg-mono">{optionalCount(row.figures.inputTokens)}</td>
                   <td className="td stg-num stg-mono">{optionalCount(row.figures.outputTokens)}</td>
-                  <td className="td stg-num stg-mono" title="按模型目录价格估算">
+                  <td className="td stg-num stg-mono" title={t('usage.costTitle')}>
                     {money(row.figures.costTotal)}
                   </td>
                 </tr>
@@ -1411,15 +1413,16 @@ function AppearancePane({
   theme: ThemeSetting;
   setTheme: (value: ThemeSetting) => void;
 }): JSX.Element {
+  const { t, locale, setLocale } = useI18n();
   return (
     <section className="col stg-pane narrow" data-testid="appearance">
       <div className="col" style={{ gap: 4 }}>
-        <span className="t20 b6">外观</span>
-        <span className="t13 f2">主题只保存在这台浏览器；界面语言与密度由当前构建固定。</span>
+        <span className="t20 b6">{t('settings.appearance')}</span>
+        <span className="t13 f2">{t('settings.appearanceHint')}</span>
       </div>
       <div className="col card stg-appearance-card">
-        <span className="b6">主题</span>
-        <span className="stg-seg" role="group" aria-label="主题">
+        <span className="b6">{t('settings.theme')}</span>
+        <span className="stg-seg" role="group" aria-label={t('settings.theme')}>
           <button
             type="button"
             className="stg-seg-btn"
@@ -1427,7 +1430,7 @@ function AppearancePane({
             onClick={() => setTheme('dark')}
             data-testid="theme-dark"
           >
-            深色
+            {t('settings.themeDark')}
           </button>
           <button
             type="button"
@@ -1436,7 +1439,7 @@ function AppearancePane({
             onClick={() => setTheme('light')}
             data-testid="theme-light"
           >
-            浅色
+            {t('settings.themeLight')}
           </button>
           <button
             type="button"
@@ -1445,37 +1448,31 @@ function AppearancePane({
             onClick={() => setTheme('system')}
             data-testid="theme-system"
           >
-            跟随系统
+            {t('settings.themeSystem')}
           </button>
         </span>
       </div>
       <div className="col card stg-appearance-card">
-        <span className="b6">语言</span>
-        <span className="stg-seg" role="group" aria-label="语言">
-          <button
-            type="button"
-            className="stg-seg-btn"
-            aria-pressed
-            disabled
-            data-testid="language-zh"
-          >
-            中文
-          </button>
-          <button
-            type="button"
-            className="stg-seg-btn"
-            aria-pressed={false}
-            disabled
-            data-testid="language-en"
-          >
-            English
-          </button>
+        <span className="b6">{t('settings.language')}</span>
+        <span className="stg-seg" role="group" aria-label={t('settings.language')}>
+          {LOCALES.map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              className="stg-seg-btn"
+              aria-pressed={locale === entry}
+              onClick={() => setLocale(entry)}
+              data-testid={`language-${entry === 'zh-CN' ? 'zh' : 'en'}`}
+            >
+              {LOCALE_LABELS[entry]}
+            </button>
+          ))}
         </span>
-        <span className="t12 f2">v6 当前只有中文界面；语言随构建固定，不提供页面内切换。</span>
+        <span className="t12 f2">{t('settings.languageHint')}</span>
       </div>
       <div className="col card stg-appearance-card">
-        <span className="b6">密度</span>
-        <span className="stg-seg" role="group" aria-label="密度">
+        <span className="b6">{t('settings.density')}</span>
+        <span className="stg-seg" role="group" aria-label={t('settings.density')}>
           <button
             type="button"
             className="stg-seg-btn"
@@ -1483,7 +1480,7 @@ function AppearancePane({
             disabled
             data-testid="density-comfortable"
           >
-            舒适
+            {t('settings.densityComfortable')}
           </button>
           <button
             type="button"
@@ -1492,10 +1489,10 @@ function AppearancePane({
             disabled
             data-testid="density-compact"
           >
-            紧凑
+            {t('settings.densityCompact')}
           </button>
         </span>
-        <span className="t12 f2">v6 当前只有舒适密度；紧凑尚未提供。</span>
+        <span className="t12 f2">{t('settings.densityHint')}</span>
       </div>
     </section>
   );
@@ -1511,9 +1508,20 @@ function baseName(path: string): string {
   return index >= 0 ? trimmed.slice(index + 1) : trimmed;
 }
 
-function levelLabel(level: string): string {
+function levelLabel(level: string, t: Translate): string {
   if (level === '') return '—';
-  return LEVEL_LABELS[level] ?? level;
+  const key = LEVEL_KEYS[level];
+  return key === undefined ? level : t(key);
+}
+
+function sourceLabel(source: string, t: Translate): string {
+  const key = SOURCE_KEYS[source];
+  return key === undefined ? source : t(key);
+}
+
+function sourceTitle(source: string, t: Translate): string {
+  const key = SOURCE_TITLE_KEYS[source];
+  return key === undefined ? source : t(key);
 }
 
 /** Provider ids cannot contain `/`; the first slash therefore separates provider from model. */

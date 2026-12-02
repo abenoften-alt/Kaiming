@@ -5,6 +5,7 @@ import type { RpcClient } from '../data/rpc';
 import { writeStored, writeTab } from '../data/storage';
 import type { ProjectSummary } from '../data/useWorkspace';
 import { Icon, StateGlyph } from '../design/Icon';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 import { navigate } from '../router';
 import './WelcomePage.css';
 
@@ -90,8 +91,8 @@ interface Draft {
   readonly revision: number | null;
 }
 
-function serverText(cause: unknown): string {
-  if (cause instanceof RpcError) return `${cause.message}（${cause.code}）`;
+function serverText(cause: unknown, t: Translate): string {
+  if (cause instanceof RpcError) return t('welcome.serverError', { message: cause.message, code: cause.code });
   if (cause instanceof Error) return cause.message;
   return String(cause);
 }
@@ -133,6 +134,7 @@ function ErrorRow({ text, testId }: { text: string; testId?: string }): JSX.Elem
  * the page's job: onboarding ends with that provider in the same store the settings page reads.
  */
 export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => void }): JSX.Element {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [providerId, setProviderId] = useState('');
   const [api, setApi] = useState<string>(APIS[0].value);
@@ -199,7 +201,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
         if (cancelled) return;
         setCatalog([]);
         setCatalogLoading(false);
-        setCatalogError(serverText(cause));
+        setCatalogError(serverText(cause, t));
       });
     void rpc
       .call<ConfigView>('config.get', { roleId: 'chief' })
@@ -218,12 +220,12 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
       .catch((cause: unknown) => {
         if (cancelled) return;
         // Saving a provider does not depend on this read; only editing an existing one needs it.
-        setConfigNote(`读取现有 provider 失败：${serverText(cause)}`);
+        setConfigNote(t('welcome.configReadFailed', { reason: serverText(cause, t) }));
       });
     return () => {
       cancelled = true;
     };
-  }, [rpc]);
+  }, [rpc, t]);
 
   // The picker replaces the typed field's interaction for its lifetime, so Escape must leave it
   // rather than the whole page, and focus belongs to the picker once it opens.
@@ -270,23 +272,29 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
 
   const checkDraft = (): { ok: true; draft: Draft } | { ok: false; message: string } => {
     const id = providerId.trim();
-    if (id === '') return { ok: false, message: '填写 provider 标识。' };
+    if (id === '') return { ok: false, message: t('welcome.errProviderId') };
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(id)) {
-      return { ok: false, message: 'provider 标识只能包含字母、数字、点、下划线或短横线，最多 64 个字符。' };
+      return { ok: false, message: t('welcome.errProviderIdChars') };
     }
     const url = baseUrl.trim();
-    if (url === '') return { ok: false, message: '填写服务地址（base URL）。' };
-    if (modelKey === '') return { ok: false, message: '从目录选择一个模型。' };
-    if (selectedModel === undefined) return { ok: false, message: '目录里没有选中的模型，请重新选择。' };
+    if (url === '') return { ok: false, message: t('welcome.errBaseUrl') };
+    if (modelKey === '') return { ok: false, message: t('welcome.errChooseModel') };
+    if (selectedModel === undefined) return { ok: false, message: t('welcome.errModelMissing') };
     if (selectedModel.providerId === id) {
-      return { ok: false, message: '目录模型不能和 provider 标识来自同一个 provider，请换一个模型。' };
+      return { ok: false, message: t('welcome.errSameProvider') };
     }
     const revision = providerRevisions[id] ?? null;
     if (revision !== null && lockedProviderId !== id) {
-      return { ok: false, message: '这个 provider 标识已经存在；请换一个标识，或到 设置 › Providers 修改它。' };
+      return {
+        ok: false,
+        message: t('welcome.errIdExists', {
+          settings: t('settings.title'),
+          providers: t('settings.tab.providers'),
+        }),
+      };
     }
     if (revision === null && apiKey.trim() === '') {
-      return { ok: false, message: '新建 provider 需要 API key。' };
+      return { ok: false, message: t('welcome.errApiKey') };
     }
     return {
       ok: true,
@@ -374,7 +382,9 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
       await probe(checked.draft.providerId, checked.draft.model.id);
     } catch (cause) {
       setModelError(
-        phase === 'save' ? `保存 provider 失败：${serverText(cause)}` : `真实请求失败：${serverText(cause)}`,
+        phase === 'save'
+          ? t('welcome.saveProviderFailed', { reason: serverText(cause, t) })
+          : t('welcome.requestFailed', { reason: serverText(cause, t) }),
       );
     } finally {
       setBusy(null);
@@ -400,22 +410,23 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
         if (project !== null) finish(project);
       }
     } catch (cause) {
-      setExistingError(`真实请求失败：${serverText(cause)}`);
+      setExistingError(t('welcome.requestFailed', { reason: serverText(cause, t) }));
     } finally {
       setExistingBusy(false);
     }
   };
 
   const phaseText = (phase: 'save' | 'probe' | 'config' | 'assign', cause: unknown): string => {
+    const reason = serverText(cause, t);
     switch (phase) {
       case 'save':
-        return `保存 provider 失败：${serverText(cause)}`;
+        return t('welcome.saveProviderFailed', { reason });
       case 'probe':
-        return `真实请求失败：${serverText(cause)}`;
+        return t('welcome.requestFailed', { reason });
       case 'config':
-        return `读取当前配置失败：${serverText(cause)}`;
+        return t('welcome.phaseConfig', { reason });
       case 'assign':
-        return `保存默认模型失败：${serverText(cause)}`;
+        return t('welcome.phaseAssign', { reason });
     }
   };
 
@@ -437,7 +448,11 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
       setBusy({ op: 'default', phase });
       const proved = await probe(checked.draft.providerId, checked.draft.model.id);
       if (!proved.available) {
-        setModelError(`真实请求未通过，未设为默认模型：${proved.detail === '' ? '未知原因' : proved.detail}`);
+        setModelError(
+          t('welcome.probeFailedNoDefault', {
+            reason: proved.detail === '' ? t('welcome.unknownReason') : proved.detail,
+          }),
+        );
         return;
       }
       phase = 'config';
@@ -494,7 +509,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
       setBrowse(read);
     } catch (cause) {
       if (browseSeq.current !== sequence) return;
-      setBrowseError(`读取目录失败：${serverText(cause)}`);
+      setBrowseError(t('welcome.browseFailed', { reason: serverText(cause, t) }));
     } finally {
       if (browseSeq.current === sequence) setBrowseBusy(false);
     }
@@ -509,7 +524,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
     if (projectBusy || entering || browseBusy) return;
     const target = projectPath.trim();
     if (target === '') {
-      setProjectError('填写项目目录的绝对路径。');
+      setProjectError(t('welcome.errProjectPath'));
       return;
     }
     setProjectError(null);
@@ -521,7 +536,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
         { requestId: newRequestId('open') },
       );
       if (opened.project.directoryExists === false) {
-        setProjectError('服务端报告这个目录当前不可用。');
+        setProjectError(t('welcome.errDirectoryUnavailable'));
         return;
       }
       setProject(opened.project);
@@ -531,7 +546,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
         return;
       }
     } catch (cause) {
-      setProjectError(`添加项目失败：${serverText(cause)}`);
+      setProjectError(t('welcome.addProjectFailed', { reason: serverText(cause, t) }));
     } finally {
       setProjectBusy(false);
     }
@@ -560,8 +575,8 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
     <main className="col sp onb-main" data-testid="v6-welcome">
       <div className="onb-stack">
         <div className="col onb-intro">
-          <span className="t28 b6">两步开始</span>
-          <span className="f2">没有模型也能先看项目、待办和报告，只是消息不会被执行。</span>
+          <span className="t28 b6">{t('welcome.title')}</span>
+          <span className="f2">{t('welcome.intro')}</span>
         </div>
 
         <div className="row onb-step" data-testid="onboard-step-model">
@@ -570,16 +585,19 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
           </span>
           <div className="col sp onb-body">
             <div className="row onb-title">
-              <span className="b6 t16">1 · 添加一个模型服务</span>
+              <span className="b6 t16">{t('welcome.modelStep')}</span>
               {modelReady && (
                 <span className="row t12 c-ok" data-testid="onboard-model-ready">
                   <StateGlyph kind="done" size={12} />
-                  已验证
+                  {t('welcome.verified')}
                 </span>
               )}
             </div>
             <span className="t13 f2">
-              和 设置 › Providers 里的表单相同：选协议、填地址和密钥、从目录选模型，用一次真实请求确认能用。
+              {t('welcome.modelIntro', {
+                settings: t('settings.title'),
+                providers: t('settings.tab.providers'),
+              })}
             </span>
 
             {modelReady && readyModel !== null ? (
@@ -591,8 +609,8 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                   </span>
                   <span className="t11 f3">
                     {readySource === 'existing'
-                      ? '真实请求通过，继续使用现有默认模型'
-                      : '真实请求通过，已设为主管的默认模型'}
+                      ? t('welcome.existingReady')
+                      : t('welcome.savedReady')}
                   </span>
                 </div>
               </div>
@@ -603,7 +621,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     <div className="row">
                       <StateGlyph kind="idle" size={14} />
                       <div className="col onb-done-main">
-                        <span className="b5">已有默认模型</span>
+                        <span className="b5">{t('welcome.existingDefault')}</span>
                         <span className="mono t11 f3 ell">
                           {existingDefault.providerId} / {existingDefault.modelId}
                         </span>
@@ -616,15 +634,15 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         onClick={() => void verifyExisting()}
                         data-testid="onboard-existing-verify"
                       >
-                        {existingBusy ? '验证中…' : '验证并继续'}
+                        {existingBusy ? t('welcome.verifying') : t('welcome.verifyContinue')}
                       </button>
                     </div>
                     {existingResult !== null && !existingResult.available && (
                       <span className="row onb-status c-bad" data-testid="onboard-existing-result">
                         <StateGlyph kind="block" size={13} />
                         <span className="onb-status-text">
-                          真实请求未通过
-                          {existingResult.detail === '' ? ' · 未知原因' : ` · ${existingResult.detail}`}
+                          {t('welcome.probeNotPassed')}
+                          {existingResult.detail === '' ? ` · ${t('welcome.unknownReason')}` : ` · ${existingResult.detail}`}
                         </span>
                       </span>
                     )}
@@ -634,7 +652,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                   </div>
                 )}
                 {existingDefault !== null && (
-                  <span className="t11 f3 onb-note">或添加一个新的模型服务</span>
+                  <span className="t11 f3 onb-note">{t('welcome.orAddNew')}</span>
                 )}
                 <div className="card onb-form">
                 {configNote !== null && (
@@ -644,13 +662,13 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                 )}
                 <div className="onb-row">
                   <label className="col onb-field">
-                    <span className="t12 f2">名称</span>
+                    <span className="t12 f2">{t('welcome.nameField')}</span>
                     <div className="fld onb-fld">
                       <input
                         className="onb-input mono"
                         value={name}
                         disabled={disabled}
-                        placeholder="我的网关"
+                        placeholder={t('welcome.namePlaceholder')}
                         autoComplete="off"
                         spellCheck={false}
                         onChange={(event) => {
@@ -662,7 +680,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     </div>
                   </label>
                   <label className="col onb-field">
-                    <span className="t12 f2">provider 标识</span>
+                    <span className="t12 f2">{t('welcome.providerIdField')}</span>
                     <div className="fld onb-fld">
                       <input
                         className="onb-input mono"
@@ -679,10 +697,10 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         data-testid="onboard-provider-id"
                       />
                     </div>
-                    <span className="t11 f3">技术身份，创建后不可改</span>
+                    <span className="t11 f3">{t('welcome.providerIdHint')}</span>
                   </label>
                   <label className="col onb-field">
-                    <span className="t12 f2">协议（必选）</span>
+                    <span className="t12 f2">{t('welcome.protocolField')}</span>
                     <div className="fld onb-fld">
                       <select
                         className="onb-input onb-select mono"
@@ -706,7 +724,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                 </div>
 
                 <label className="col onb-field onb-field-full">
-                  <span className="t12 f2">地址</span>
+                  <span className="t12 f2">{t('welcome.baseUrlField')}</span>
                   <div className="fld onb-fld">
                     <input
                       className="onb-input mono"
@@ -733,7 +751,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         type="password"
                         value={apiKey}
                         disabled={disabled}
-                        placeholder="粘贴 API key"
+                        placeholder={t('welcome.apiKeyPlaceholder')}
                         autoComplete="new-password"
                         onChange={(event) => {
                           setApiKey(event.target.value);
@@ -742,10 +760,10 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         data-testid="onboard-provider-key"
                       />
                     </div>
-                    <span className="t11 f3">只保存在本机数据目录</span>
+                    <span className="t11 f3">{t('welcome.apiKeyHint')}</span>
                   </label>
                   <label className="col onb-field">
-                    <span className="t12 f2">模型（来自目录）</span>
+                    <span className="t12 f2">{t('welcome.modelField')}</span>
                     <div className="fld onb-fld">
                       <select
                         className="onb-input onb-select mono"
@@ -758,7 +776,11 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         data-testid="onboard-provider-model"
                       >
                         <option value="">
-                          {catalogLoading ? '读取目录…' : catalog.length === 0 ? '目录为空' : '从目录选择'}
+                          {catalogLoading
+                            ? t('welcome.catalogLoading')
+                            : catalog.length === 0
+                              ? t('welcome.catalogEmptyOption')
+                              : t('welcome.chooseFromCatalog')}
                         </option>
                         {modelGroups.map(([group, models]) => (
                           <optgroup key={group} label={group}>
@@ -774,16 +796,22 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     </div>
                     <span className={`t11 onb-model-hint${modelConflict || catalogError !== null ? ' c-bad' : ' f3'}`}>
                       {modelConflict
-                        ? '目录模型不能和 provider 标识来自同一个 provider。'
+                        ? t('welcome.modelConflict')
                         : catalogError !== null
-                          ? `读取模型目录失败：${catalogError}`
+                          ? t('welcome.catalogFailed', { reason: catalogError })
                           : selectedModel !== undefined
-                            ? `上下文 ${compactTokens(selectedModel.contextWindow)} · 输出 ${compactTokens(selectedModel.maxTokens)} · ${selectedModel.reasoning ? '支持推理' : '不支持推理'}`
+                            ? t('welcome.modelFacts', {
+                                context: compactTokens(selectedModel.contextWindow),
+                                output: compactTokens(selectedModel.maxTokens),
+                                reasoning: t(
+                                  selectedModel.reasoning ? 'welcome.supportsReasoning' : 'welcome.noReasoning',
+                                ),
+                              })
                             : catalogLoading
-                              ? '正在读取模型目录…'
+                              ? t('welcome.catalogReading')
                               : catalog.length === 0
-                                ? '模型目录为空，无法选择模型。'
-                                : '选择后显示上下文与输出上限。'}
+                                ? t('welcome.catalogEmptyHint')
+                                : t('welcome.modelSelectHint')}
                     </span>
                   </label>
                 </div>
@@ -798,11 +826,11 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                   >
                     {testing
                       ? busy?.phase === 'save'
-                        ? '保存中…'
-                        : '试连中…'
+                        ? t('common.saving')
+                        : t('welcome.testing')
                       : lockedProviderId === null
-                        ? '保存并试连'
-                        : '试连'}
+                        ? t('welcome.saveAndTest')
+                        : t('welcome.test')}
                   </button>
                   {testResult !== null && (
                     <span
@@ -811,10 +839,10 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     >
                       <StateGlyph kind={testResult.available ? 'done' : 'block'} size={13} />
                       {testResult.available ? (
-                        `真实请求成功 · ${(testResult.elapsedMs / 1000).toFixed(1)}s`
+                        t('welcome.probeOk', { seconds: (testResult.elapsedMs / 1000).toFixed(1) })
                       ) : (
                         <span className="onb-status-text">
-                          真实请求未通过{testResult.detail === '' ? '' : ` · ${testResult.detail}`}
+                          {t('welcome.probeNotPassed')}{testResult.detail === '' ? '' : ` · ${testResult.detail}`}
                         </span>
                       )}
                     </span>
@@ -827,7 +855,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     onClick={() => void saveDefault()}
                     data-testid="onboard-provider-save"
                   >
-                    {savingDefault ? '保存并验证…' : '保存为默认模型'}
+                    {savingDefault ? t('welcome.savingVerifying') : t('welcome.saveAsDefault')}
                   </button>
                 </div>
                 {modelError !== null && <ErrorRow text={modelError} testId="onboard-model-error" />}
@@ -843,15 +871,15 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
           </span>
           <div className="col sp onb-body">
             <div className="row onb-title">
-              <span className="b6 t16">2 · 添加一个项目目录</span>
+              <span className="b6 t16">{t('welcome.projectStep')}</span>
               {project !== null && (
                 <span className="row t12 c-ok" data-testid="onboard-project-ready">
                   <StateGlyph kind="done" size={12} />
-                  已添加
+                  {t('welcome.projectAdded')}
                 </span>
               )}
             </div>
-            <span className="t13 f2">空目录或已有代码的仓库都可以。</span>
+            <span className="t13 f2">{t('welcome.projectIntro')}</span>
 
             {project !== null ? (
               <div className="card onb-done">
@@ -862,7 +890,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                 </div>
                 <span className="sp" />
                 <span className="t12 f3" data-testid="onboard-project-next">
-                  {modelReady || entering ? '正在进入对话…' : '完成第 1 步后进入'}
+                  {modelReady || entering ? t('welcome.entering') : t('welcome.finishModelFirst')}
                 </span>
               </div>
             ) : (
@@ -873,7 +901,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                       className="onb-input mono"
                       value={projectPath}
                       disabled={projectBusy || entering}
-                      placeholder="/Users/你/work/项目目录"
+                      placeholder={t('welcome.projectPathPlaceholder')}
                       autoComplete="off"
                       spellCheck={false}
                       onChange={(event) => setProjectPath(event.target.value)}
@@ -893,7 +921,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     onClick={() => void openBrowser(projectPath.trim() === '' ? undefined : projectPath.trim())}
                     data-testid="onboard-project-browse"
                   >
-                    {browseBusy ? '读取中…' : '浏览…'}
+                    {browseBusy ? t('common.reading') : t('common.browse')}
                   </button>
                   <button
                     type="button"
@@ -902,7 +930,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     onClick={() => void addProject()}
                     data-testid="onboard-project-add"
                   >
-                    {projectBusy ? '添加中…' : '添加项目'}
+                    {projectBusy ? t('welcome.adding') : t('welcome.addProject')}
                   </button>
                 </div>
                 {browseError !== null && <ErrorRow text={browseError} testId="onboard-browse-error" />}
@@ -912,7 +940,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                     ref={pickerRef}
                     tabIndex={-1}
                     role="group"
-                    aria-label="选择项目目录"
+                    aria-label={t('welcome.chooseDirectory')}
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
                       event.preventDefault();
@@ -937,12 +965,12 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         onClick={() => void openBrowser(browse.parent ?? undefined)}
                         data-testid="onboard-dir-up"
                       >
-                        上一级
+                        {t('common.up')}
                       </button>
                     </div>
                     <div className="onb-dirs">
                       {browse.directories.length === 0 && (
-                        <span className="t12 f3 onb-dir-empty">这个目录下没有子目录。</span>
+                        <span className="t12 f3 onb-dir-empty">{t('welcome.noSubdirectories')}</span>
                       )}
                       {browse.directories.map((child) => (
                         <button
@@ -965,7 +993,7 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         onClick={closeBrowser}
                         data-testid="onboard-dir-back"
                       >
-                        返回
+                        {t('common.back')}
                       </button>
                       <span className="sp" />
                       <button
@@ -978,13 +1006,13 @@ export function WelcomePage({ rpc, onDone }: { rpc: RpcClient; onDone: () => voi
                         }}
                         data-testid="onboard-dir-use"
                       >
-                        使用此目录
+                        {t('welcome.useDirectory')}
                       </button>
                     </div>
                   </div>
                 )}
                 <span className="t12 f3">
-                  目录在运行 Server 的这台机器上；只记录路径，不复制项目，添加时不改任何文件。
+                  {t('welcome.projectFooter')}
                 </span>
                 {projectError !== null && <ErrorRow text={projectError} testId="onboard-project-error" />}
               </>

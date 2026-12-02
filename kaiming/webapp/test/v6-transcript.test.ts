@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildChatRows, formatDuration, lastTaskId } from '../src/v6/chat/transcript';
+import { CATALOG, format } from '../src/v6/i18n/catalog';
+import type { Translate } from '../src/v6/i18n/I18nProvider';
 import type { HistoryMessage } from '../src/v6/data/slot';
+
+const zh: Translate = (key, values) => format(CATALOG['zh-CN'][key], values);
+const en: Translate = (key, values) => format(CATALOG.en[key], values);
 
 function text(value: string): HistoryMessage['content'][number] {
   return { type: 'text', text: value };
@@ -42,7 +47,7 @@ describe('v6 chat transcript rows', () => {
       },
     ];
 
-    const rows = buildChatRows(messages);
+    const rows = buildChatRows(messages, zh);
     expect(rows.map((row) => row.kind)).toEqual(['message', 'message', 'tool-activity', 'task-event']);
     const activity = rows[2];
     if (activity?.kind !== 'tool-activity') throw new Error('expected a tool activity row');
@@ -56,6 +61,9 @@ describe('v6 chat transcript rows', () => {
     expect(taskEvent.taskId).toBe('t-1');
     expect(taskEvent.duration).toBe('32s');
     expect(lastTaskId(messages)).toBe('t-1');
+    const englishEvent = buildChatRows(messages, en)[3];
+    expect(englishEvent?.kind === 'task-event' ? englishEvent.title : '').toBe('Dispatched Developer');
+    expect(englishEvent?.kind === 'task-event' ? englishEvent.summary : '').toContain('Develop');
   });
 
   it('formats durations in the prototype vocabulary', () => {
@@ -70,7 +78,7 @@ describe('v6 chat transcript rows', () => {
       { entryId: 'a1', role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'task', arguments: '{"op":"get"}' }] },
       { entryId: 'r1', role: 'toolResult', toolCallId: 'c1', toolName: 'task', content: [text('{"taskId":"t-1"}')] },
     ];
-    const rows = buildChatRows(messages);
+    const rows = buildChatRows(messages, zh);
     expect(rows.some((row) => row.kind === 'task-event')).toBe(false);
     expect(rows[0]?.kind).toBe('tool-activity');
     expect(lastTaskId(messages)).toBeNull();
@@ -83,7 +91,7 @@ describe('v6 chat transcript rows', () => {
       { entryId: 'a2', role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'task', arguments: '{"op":"control","command":"cancel"}' }] },
       { entryId: 'r2', role: 'toolResult', toolCallId: 'c2', toolName: 'task', content: [text('{"taskId":"t-9"}')] },
     ];
-    const events = buildChatRows(messages).filter((row) => row.kind === 'task-event');
+    const events = buildChatRows(messages, zh).filter((row) => row.kind === 'task-event');
     expect(events).toHaveLength(2);
     const end = events[0];
     const control = events[1];
@@ -102,7 +110,7 @@ describe('v6 chat transcript rows', () => {
       { entryId: 'a2', role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'task', arguments: '{"op":"recover","resolution":"resolved"}' }] },
       { entryId: 'r2', role: 'toolResult', toolCallId: 'c2', toolName: 'task', content: [text('{"taskId":"t-9"}')] },
     ];
-    const events = buildChatRows(messages).filter((row) => row.kind === 'task-event');
+    const events = buildChatRows(messages, zh).filter((row) => row.kind === 'task-event');
     expect(events).toHaveLength(2);
     const adopt = events[0];
     const recover = events[1];

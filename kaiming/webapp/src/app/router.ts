@@ -17,7 +17,30 @@ const PROJECT_PATH = /^\/project\/?$/;
 /** The old address still works: a bookmark or a typed URL lands on the project page. */
 const LEGACY_REQUIREMENTS_PATH = /^\/requirements\/?$/;
 
-export function parsePath(pathname: string, search = ''): Route {
+/**
+ * The classic shell is the compatibility entry at `/classic`. Its own business routes stay where
+ * they were, but while the chat screen is mounted under the prefix every route must keep the
+ * prefix so a reload does not fall through to the v6 shell at `/`.
+ */
+function classicPrefix(): string {
+  if (typeof window === 'undefined') return '';
+  const path = window.location.pathname;
+  return path === '/classic' || path.startsWith('/classic/') ? '/classic' : '';
+}
+
+function withoutClassicPrefix(pathname: string): string {
+  if (pathname === '/classic') return '/';
+  return pathname.startsWith('/classic/') ? pathname.slice('/classic'.length) : pathname;
+}
+
+function withClassicPrefix(path: string): string {
+  const prefix = classicPrefix();
+  if (prefix === '' || path === prefix || path.startsWith(`${prefix}/`)) return path;
+  return path === '/' ? prefix : `${prefix}${path}`;
+}
+
+export function parsePath(rawPathname: string, search = ''): Route {
+  const pathname = withoutClassicPrefix(rawPathname);
   const settings = SETTINGS_PATH.exec(pathname);
   if (settings !== null) {
     const tab = settings[1] as SettingsTab | undefined;
@@ -32,21 +55,23 @@ export function parsePath(pathname: string, search = ''): Route {
 
 /** Route → address. The selected backlog item lives in the query string so a reload reopens it. */
 export function hrefOf(route: Route): string {
+  const prefix = classicPrefix();
   switch (route.view) {
     case 'chat':
-      return '/';
+      return prefix === '' ? '/' : prefix;
     case 'project':
-      return route.selected === null ? '/project' : `/project?selected=${encodeURIComponent(route.selected)}`;
+      return `${prefix}${route.selected === null ? '/project' : `/project?selected=${encodeURIComponent(route.selected)}`}`;
     case 'settings':
-      return `/settings/${route.tab}`;
+      return `${prefix}/settings/${route.tab}`;
   }
 }
 
 /** Navigate without a reload; `replace` is for normalising an unknown path on first paint. */
 export function navigate(path: string, options: { replace?: boolean } = {}): void {
+  const next = withClassicPrefix(path);
   const current = `${window.location.pathname}${window.location.search}`;
-  if (current === path) return;
-  window.history[options.replace === true ? 'replaceState' : 'pushState']({}, '', path);
+  if (current === next) return;
+  window.history[options.replace === true ? 'replaceState' : 'pushState']({}, '', next);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 

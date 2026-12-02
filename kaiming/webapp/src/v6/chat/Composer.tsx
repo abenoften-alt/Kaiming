@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 import type { UploadedAttachment } from '../data/rpc';
 import { Icon } from '../design/Icon';
 
@@ -22,6 +23,7 @@ export interface ComposerProps {
 }
 
 export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onStop }: ComposerProps): JSX.Element {
+  const { t } = useI18n();
 
 
   const [draft, setDraft] = useState('');
@@ -53,7 +55,7 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
     try {
       for (const file of Array.from(files)) {
         if (attachments.length >= MAX_ATTACHMENTS) {
-          setUploadError(`一条消息最多 ${MAX_ATTACHMENTS} 个附件。`);
+          setUploadError(t('chat.composer.maxAttachments', { count: MAX_ATTACHMENTS }));
           break;
         }
         try {
@@ -90,10 +92,10 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
 
   const canStop = busy === 'processing' || busy === 'queued' || busy === 'stopping';
   const placeholder = busy === 'processing'
-    ? '补充当前 Task 的信息，或询问进展。其他话题请新开会话。'
+    ? t('chat.composer.placeholderProcessing')
     : busy === 'queued'
-      ? '当前输入在排队；也可以继续补充。'
-      : '和主管说点什么…';
+      ? t('chat.composer.placeholderQueued')
+      : t('chat.composer.placeholderIdle');
 
   return (
     <form
@@ -113,7 +115,7 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
           {attachments.map((attachment) => (
             <span key={attachment.id} className={attachment.kind === 'image' ? 'comp-thumb' : 'comp-file'} data-testid="v6-attachment">
               {attachment.kind === 'image' ? <img src={attachment.url} alt={attachment.name} /> : <span className="mono t11">{attachment.name}</span>}
-              <button type="button" aria-label="移除附件" title="移除附件" onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}>×</button>
+              <button type="button" aria-label={t('chat.composer.removeAttachment')} title={t('chat.composer.removeAttachment')} onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}>×</button>
             </span>
           ))}
         </div>
@@ -122,7 +124,7 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
         ref={textRef}
         className="comp-text"
         rows={2}
-        aria-label="给主管的消息"
+        aria-label={t('chat.composer.aria')}
         placeholder={placeholder}
         value={draft}
         disabled={disabled || sending}
@@ -152,10 +154,10 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
       {uploadError !== null && <div className="err t11">{uploadError}</div>}
       <div className="row" style={{ gap: 8 }}>
         <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={(event) => void addFiles(event.target.files === null ? null : [...event.target.files])} />
-        <button type="button" className="btn gh ic sm" aria-label="添加附件" title="添加附件" disabled={uploading} onClick={() => inputRef.current?.click()}>
+        <button type="button" className="btn gh ic sm" aria-label={t('chat.composer.addAttachment')} title={t('chat.composer.addAttachment')} disabled={uploading} onClick={() => inputRef.current?.click()}>
           <Icon name="attach" size={15} />
         </button>
-        <span className="t12 f3 sp">Enter 发送 · Shift+Enter 换行 · 可粘贴图片与文档</span>
+        <span className="t12 f3 sp ell">{t('chat.composer.hint')}</span>
         {canStop && (
           <button
             type="button"
@@ -168,11 +170,11 @@ export function Composer({ busy, disabled, seed, onSeed, onSubmit, onUpload, onS
             }}
           >
             <Icon name="stop" size={13} />
-            {stopping || busy === 'stopping' ? '停止中' : '停止'}
+            {stopping || busy === 'stopping' ? t('chat.composer.stopping') : t('chat.composer.stop')}
           </button>
         )}
         <button type="submit" className="btn pri sm" disabled={busy === 'processing' || busy === 'stopping' ? false : disabled || sending || (draft.trim() === '' && attachments.length === 0)} data-testid="composer-send">
-          {busy === 'processing' || busy === 'stopping' ? '排队发送' : '发送'}
+          {busy === 'processing' || busy === 'stopping' ? t('chat.composer.queueSend') : t('chat.composer.send')}
         </button>
       </div>
     </form>

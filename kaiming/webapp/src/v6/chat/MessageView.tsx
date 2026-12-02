@@ -2,24 +2,26 @@ import type { JSX } from 'react';
 import type { ContentBlock } from '../data/slot';
 import { Markdown } from './Markdown';
 import { ThinkingBlock } from './ThinkingBlock';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 export function MessageView({ role, content, streaming, onLink }: { role: string; content: readonly ContentBlock[]; streaming: boolean; onLink?: (href: string) => boolean }): JSX.Element {
+  const { t } = useI18n();
   if (role === 'user') {
     return (
       <div className="u">
-        {content.map((block, index) => renderBlock(block, `u-${index}`, true, false, onLink))}
+        {content.map((block, index) => renderBlock(block, `u-${index}`, true, false, onLink, t))}
       </div>
     );
   }
   return (
     <div className="msg-body">
-      {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1, onLink))}
+      {content.map((block, index) => renderBlock(block, `a-${index}`, false, streaming && index === content.length - 1, onLink, t))}
       {streaming && <span className="caret" />}
     </div>
   );
 }
 
-function renderBlock(block: ContentBlock, key: string, user: boolean, live = false, onLink?: (href: string) => boolean): JSX.Element | null {
+function renderBlock(block: ContentBlock, key: string, user: boolean, live: boolean, onLink: ((href: string) => boolean) | undefined, t: Translate): JSX.Element | null {
   if (block.type === 'text') {
     if (block.text.trim() === '') return null;
     return <Markdown key={key} text={block.text} onLink={onLink} />;
@@ -30,7 +32,7 @@ function renderBlock(block: ContentBlock, key: string, user: boolean, live = fal
   if (block.type === 'image') {
     return (
       <a key={key} href={block.src} target="_blank" rel="noreferrer">
-        <img src={block.src} alt={block.alt ?? '附件图片'} className="msg-image" />
+        <img src={block.src} alt={block.alt ?? t('chat.attachmentImage')} className="msg-image" />
       </a>
     );
   }
@@ -39,9 +41,9 @@ function renderBlock(block: ContentBlock, key: string, user: boolean, live = fal
       <div key={key} className="card msg-doc">
         <div className="row">
           <span className="t13 b5 ell sp">{block.name}</span>
-          <a className="t12 f2" style={{ textDecoration: 'underline' }} href={block.src} target="_blank" rel="noreferrer">打开</a>
+          <a className="t12 f2" style={{ textDecoration: 'underline' }} href={block.src} target="_blank" rel="noreferrer">{t('chat.open')}</a>
         </div>
-        <div className="t12 f3">{block.mimeType}{block.text !== undefined && block.text !== '' ? ` · 提取 ${block.text.length.toLocaleString()} 字` : ''}</div>
+        <div className="t12 f3">{block.mimeType}{block.text !== undefined && block.text !== '' ? t('chat.docExtracted', { count: block.text.length.toLocaleString() }) : ''}</div>
         {block.text !== undefined && block.text !== '' && <pre className="pre msg-doc-text">{block.text}</pre>}
       </div>
     );

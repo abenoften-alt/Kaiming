@@ -1,7 +1,7 @@
 # v6 全面重构契约
 
-日期：2026-11-30（2026-12-01 实现并验证）  
-状态：已实现并验证；视觉结构以 `workbench-v6/*.html` 为基准，业务事实优先  
+日期：2026-11-30（2026-12-01 实现，2026-12-02 切默认入口并完成 v6 i18n）
+状态：已实现并验证；视觉结构以 `workbench-v6/*.html` 为基准，业务事实优先；`/` 默认 v6，`/classic` 为兼容入口
 验证档：`broad`
 
 本页定义 v6 前端的**整层重做**契约。产品行为依据仍是 [产品总览](../productnew/README.md) 与各模块文档；技术边界依据 [架构](architecture.md) 与 [前端层](architecture.md#a7-前端层)。本页不改变业务语义，只定义前端如何完整、诚实地呈现它们。实现完成后，结算回写 [UI 设计契约](ui-design.md) 的 v6 章节。
@@ -99,6 +99,8 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 
 | 路由 | 页面 |
 |---|---|
+| `/` | 对话（默认入口，客户端规范到 `/v6?...`） |
+| `/classic` | classic 兼容入口；旧业务路由 `/project`、`/settings/*`、`/requirements` 仍可用 |
 | `/v6` | 对话 |
 | `/v6/inbox` | 等你决定 |
 | `/v6/project?tab=board\|tasks\|modules` | 项目 |
@@ -494,7 +496,8 @@ v6 不 import classic 页面、组件、hooks、状态或样式；继续用静�
 - `npm --prefix webapp run typecheck`
 - `npm --prefix webapp run build`
 - `v6` 目录不得 import classic。
-- v6 v1 文案按 `workbench-v6/*.html` 保留中文；`i18n/catalog.ts` 统一迁移列入后续，不冒充已完成（设置页语言/密度为只读事实）。
+- v6 全部用户可见文案走 `webapp/src/v6/i18n/` 的模块化 en / zh-CN catalog；语言按浏览器首次检测、`localStorage['kaiming.locale']` 记忆、Appearance 即时切换；两语 key 集合必须一致，负向控制测试证明缺 key 会失败。项目名、路径、Task/分支/模型标识、服务端错误原文不翻译。
+- 顶栏项目标签是稳定用户集合：切换不重排；`+ 项目` 打开切换器并追加，`− 项目` 收起一个非当前标签，不删除项目/会话/数据。
 - 320 / 390 / 1100 / 1440 无横向溢出。
 
 ### 10.2 页面门禁

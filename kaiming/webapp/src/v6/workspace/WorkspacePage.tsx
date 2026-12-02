@@ -3,6 +3,8 @@ import { RpcClient } from '../data/rpc';
 import { toast } from '../data/toast';
 import { Icon, StateGlyph, type GlyphKind } from '../design/Icon';
 import { phaseLabel, taskStatusLabel } from '../chat/labels';
+import { useI18n } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/I18nProvider';
 import '../files/pages.css';
 
 /**
@@ -79,12 +81,20 @@ type CleanupTarget = WorktreeRow | ResidualRow;
 
 const EXPECTED_ATTENTION: Readonly<Record<string, true>> = { rebase: true, keep_branch: true };
 
-const EXPECTED_LABEL: Readonly<Record<string, string>> = {
-  fast_forward: '提交后直接收口',
-  rebase: 'main 已前移，需 rebase 后重验',
-  keep_branch: '保留分支收口，需手动合并',
-  manual_merge: '需要你手动合并',
-};
+function expectedLabel(expected: string, t: Translate): string {
+  switch (expected) {
+    case 'fast_forward':
+      return t('workspace.expected.fastForward');
+    case 'rebase':
+      return t('workspace.expected.rebase');
+    case 'keep_branch':
+      return t('workspace.expected.keepBranch');
+    case 'manual_merge':
+      return t('workspace.expected.manualMerge');
+    default:
+      return expected;
+  }
+}
 
 export function WorkspacePage({
   rpc,
@@ -96,6 +106,7 @@ export function WorkspacePage({
   onNavigate: (path: string) => void;
 }): JSX.Element {
   const [view, setView] = useState<WorktreesView | null>(null);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<CleanupTarget[] | null>(null);
@@ -105,7 +116,7 @@ export function WorkspacePage({
     if (projectId === '') {
       setView(null);
       setLoading(false);
-      setError('尚未打开项目');
+      setError(t('workspace.noProject'));
       return;
     }
     setLoading(true);
@@ -118,7 +129,7 @@ export function WorkspacePage({
     } finally {
       setLoading(false);
     }
-  }, [projectId, rpc]);
+  }, [projectId, rpc, t]);
 
   useEffect(() => {
     void load();
@@ -136,10 +147,10 @@ export function WorkspacePage({
 
   const title = (
     <div className="ws-head">
-      <span className="t20 b6">Git 工作区</span>
+      <span className="t20 b6">{t('workspace.title')}</span>
       {view !== null && (
         <span className="t13 f2">
-          main + {view.worktreeCount} 个 Worktree · 残留 {view.residualCount} · 已回收 {view.reclaimedCount}
+          {t('workspace.meta', { worktrees: view.worktreeCount, residual: view.residualCount, reclaimed: view.reclaimedCount })}
         </span>
       )}
       <span className="sp" />
@@ -148,12 +159,12 @@ export function WorkspacePage({
         className="btn sm"
         disabled={loading}
         onClick={() => void load()}
-        title="重新读取 Git 事实（不做轮询）"
+        title={t('workspace.refreshTitle')}
       >
         <Icon name="refresh" size={12} />
-        {loading && view !== null ? '读取中…' : '刷新'}
+        {loading && view !== null ? t('common.reading') : t('workspace.refresh')}
       </button>
-      <span className="ws-head-note">第二个同时进行的写 Task 自动开 Worktree，放在仓库外</span>
+      <span className="ws-head-note">{t('workspace.headNote')}</span>
     </div>
   );
 
@@ -161,7 +172,7 @@ export function WorkspacePage({
     return (
       <main className="ws-page col sp" data-testid="v6-workspace">
         {title}
-        <div className="ws-loading">正在读取 main、Worktree 与 git 状态…</div>
+        <div className="ws-loading">{t('workspace.loading')}</div>
       </main>
     );
   }
@@ -172,8 +183,8 @@ export function WorkspacePage({
         {title}
         <div className="ws-error-card">
           <StateGlyph kind="block" />
-          <span className="sp">{error ?? '工作区读取失败'}</span>
-          <button type="button" className="btn sm" onClick={() => void load()}>重试</button>
+          <span className="sp">{error ?? t('workspace.loadFailed')}</span>
+          <button type="button" className="btn sm" onClick={() => void load()}>{t('common.retry')}</button>
         </div>
       </main>
     );
@@ -193,26 +204,25 @@ export function WorkspacePage({
       {!view.git && (
         <div className="ws-error-card" style={{ background: 'var(--decbg)', color: 'var(--dec)' }}>
           <StateGlyph kind="decide" />
-          <span className="sp">该目录不是 Git 仓库；main、Worktree 与 ahead/behind 都不可用，Task 工作区记录仍按数据库显示。</span>
+          <span className="sp">{t('workspace.notGit')}</span>
         </div>
       )}
       {error !== null && (
         <div className="ws-error-card">
           <StateGlyph kind="block" />
-          <span className="sp">刷新失败：{error}</span>
-          <button type="button" className="btn sm" onClick={() => void load()}>重试</button>
+          <span className="sp">{t('workspace.refreshFailed', { reason: error })}</span>
+          <button type="button" className="btn sm" onClick={() => void load()}>{t('common.retry')}</button>
         </div>
       )}
 
       <div className="ws-card">
         <div className="ws-table-head" aria-hidden="true">
           <span className="ws-h-cell ws-h-glyph" />
-          <span className="ws-h-cell ws-h-name">工作区</span>
-          <span className="ws-h-cell ws-h-who">谁在用</span>
-          <span className="ws-h-cell ws-h-rel">相对 main</span>
-          <span className="ws-h-cell ws-h-dirty">未提交</span>
-          <span className="ws-h-cell ws-h-expected">收口时会怎样</span>
-          <span className="ws-h-cell ws-h-actions" />
+          <span className="ws-h-cell ws-h-name">{t('workspace.col.workspace')}</span>
+          <span className="ws-h-cell ws-h-who">{t('workspace.col.who')}</span>
+          <span className="ws-h-cell ws-h-rel">{t('workspace.col.relative')}</span>
+          <span className="ws-h-cell ws-h-dirty">{t('workspace.col.dirty')}</span>
+          <span className="ws-h-cell ws-h-expected">{t('workspace.col.expected')}</span>
         </div>
 
         <div className="ws-row" data-testid="workspace-main">
@@ -224,33 +234,33 @@ export function WorkspacePage({
           <div className="ws-who">
             {view.main.tasks.length === 0 ? (
               <>
-                <span className="t13">空闲 · 无 Task 在用</span>
-                <span className="t12 f2">main 上没有被未结束 Task 占用</span>
+                <span className="t13">{t('workspace.mainIdle')}</span>
+                <span className="t12 f2">{t('workspace.mainIdleNote')}</span>
               </>
             ) : (
               view.main.tasks.map((task) => (
                 <div key={task.taskId} className="col" style={{ gap: 1 }}>
                   <span className="t13">{task.goal} · <span className="mono">{task.taskId}</span></span>
-                  <span className="t12 f2">{phaseLabel(task.phase)} · {taskStatusLabel(task.status)}</span>
+                  <span className="t12 f2">{phaseLabel(task.phase, t)} · {taskStatusLabel(task.status, t)}</span>
                 </div>
               ))
             )}
           </div>
           <div className="ws-meta">
-            <span className="ws-rel">{view.git ? '基准' : '—'}</span>
-            <span className="ws-dirty" title={dirtyTitle(view.main.dirtyFiles, view.main.dirtyPaths)}>
-              {dirtyLabel(view.main.dirtyFiles)}
+            <span className="ws-rel">{view.git ? t('workspace.main.baseline') : '—'}</span>
+            <span className="ws-dirty" title={dirtyTitle(view.main.dirtyFiles, view.main.dirtyPaths, t)}>
+              {dirtyLabel(view.main.dirtyFiles, t)}
             </span>
-            <span className="ws-expected f2">{view.git ? '基准分支' : '不是 Git 仓库'}</span>
+            <span className="ws-expected f2">{view.git ? t('workspace.main.baselineBranch') : t('workspace.notGitShort')}</span>
           </div>
           <div className="ws-actions">
-            {view.main.tasks.length > 0 && <button type="button" className="btn sm" onClick={openChat} title="打开当前项目对话">会话</button>}
-            <button type="button" className="btn sm" onClick={() => openFiles(null)}>文件</button>
+            {view.main.tasks.length > 0 && <button type="button" className="btn sm" onClick={openChat} title={t('workspace.openChatTitle')}>{t('workspace.session')}</button>}
+            <button type="button" className="btn sm" onClick={() => openFiles(null)}>{t('workspace.files')}</button>
           </div>
         </div>
 
         {view.worktrees.length === 0 && view.residual.length === 0 && (
-          <div className="ws-empty-card">没有活跃的 Worktree。第二个同时进行的写 Task 才会把工作区放到仓库外。</div>
+          <div className="ws-empty-card">{t('workspace.empty')}</div>
         )}
 
         {view.worktrees.map((row) => (
@@ -266,7 +276,7 @@ export function WorkspacePage({
 
         {view.residualCount > 0 && (
           <div className="ws-residual-head">
-            <span>残留 · {view.residualCount}</span>
+            <span>{t('workspace.residualHead', { count: view.residualCount })}</span>
             <span className="sp" />
             <button
               type="button"
@@ -274,12 +284,12 @@ export function WorkspacePage({
               disabled={removableResidual.length === 0}
               title={
                 removableResidual.length === 0
-                  ? '没有可移除的工作区目录；已回收的残留只保留分支'
-                  : `移除 ${removableResidual.length} 个仍存在的工作区目录（分支保留）`
+                  ? t('workspace.cleanAllDisabledTitle')
+                  : t('workspace.cleanAllTitle', { count: removableResidual.length })
               }
               onClick={() => setDialog(view.residual.filter(canRemoveWorktree))}
             >
-              清理全部残留
+              {t('workspace.cleanAll')}
             </button>
           </div>
         )}
@@ -295,14 +305,14 @@ export function WorkspacePage({
 
         <div className="ws-footer">
           <Icon name="chevron" size={12} />
-          <span>已合并并回收 · {view.reclaimedCount}</span>
+          <span>{t('workspace.reclaimed', { count: view.reclaimedCount })}</span>
         </div>
       </div>
 
       <div className="ws-bottom">
-        <section className="card ws-panel" aria-label="跨工作区的文件重叠">
-          <span className="ws-panel-title">跨工作区的文件重叠</span>
-          {view.overlaps.length === 0 && <span className="t13 f3">暂无重叠文件。</span>}
+        <section className="card ws-panel" aria-label={t('workspace.overlap.title')}>
+          <span className="ws-panel-title">{t('workspace.overlap.title')}</span>
+          {view.overlaps.length === 0 && <span className="t13 f3">{t('workspace.overlap.empty')}</span>}
           {view.overlaps.map((overlap) => {
             const names = overlap.taskIds.map((taskId) => labels.get(taskId) ?? taskId);
             return (
@@ -310,27 +320,27 @@ export function WorkspacePage({
                 <StateGlyph kind="decide" />
                 <span className="ws-overlap-path" title={overlap.path}>{overlap.path}</span>
                 <span className="t12 f2" style={{ maxWidth: '50%' }}>
-                  {names.join(' 与 ')} 都在改（{overlap.taskIds.join('、')}）
+                  {t('workspace.overlap.row', { names: names.join(t('workspace.join.and')), taskIds: overlap.taskIds.join(t('workspace.join.list')) })}
                 </span>
               </div>
             );
           })}
-          <span className="t12 f3">只提醒，不拦截。服务端只比较 Worktree/残留的变更路径，main 未提交文件不在重叠表里。</span>
+          <span className="t12 f3">{t('workspace.overlap.hint')}</span>
         </section>
 
-        <section className="card ws-panel" aria-label="收口规则">
-          <span className="ws-panel-title">收口规则</span>
+        <section className="card ws-panel" aria-label={t('workspace.rules.aria')}>
+          <span className="ws-panel-title">{t('workspace.rules.title')}</span>
           <div className="ws-rule">
             <StateGlyph kind="done" />
-            <span>main 没动且主区干净 → 快进合入，自动回收</span>
+            <span>{t('workspace.rules.fastForward')}</span>
           </div>
           <div className="ws-rule">
             <StateGlyph kind="decide" />
-            <span>main 已前移 → 拒绝收口，rebase 后重新验证</span>
+            <span>{t('workspace.rules.rebase')}</span>
           </div>
           <div className="ws-rule">
             <StateGlyph kind="wait" />
-            <span>主区不干净 → 保留分支收口，等你合并</span>
+            <span>{t('workspace.rules.keepBranch')}</span>
           </div>
         </section>
       </div>
@@ -369,6 +379,7 @@ function WorktreeLine({
   onCleanup: () => void;
   onMerge: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const branch = row.branchName === null ? row.taskId : `⎇ ${row.branchName}`;
   const canRemove = canRemoveWorktree(row);
   return (
@@ -378,27 +389,27 @@ function WorktreeLine({
         <span className="ws-branch" title={branch}>{branch}</span>
         <span className="ws-path" title={row.path}>
           {row.path === '' ? '—' : row.path}
-          {!row.exists ? '（目录已不存在）' : ''}
+          {!row.exists ? t('workspace.dirGoneSuffix') : ''}
         </span>
       </div>
       <div className="ws-who">
         <span className="t13">{row.goal} · <span className="mono">{row.taskId}</span></span>
-        <span className="t12 f2">{phaseLabel(row.phase)} · {taskStatusLabel(row.status)}</span>
+        <span className="t12 f2">{phaseLabel(row.phase, t)} · {taskStatusLabel(row.status, t)}</span>
       </div>
       <div className="ws-meta">
         <span className="ws-rel"><RelativeMarks ahead={row.ahead} behind={row.behind} /></span>
-        <span className="ws-dirty" title={dirtyTitle(row.dirtyFiles, row.dirtyPaths)}>
-          {row.exists ? dirtyLabel(row.dirtyFiles) : '—'}
+        <span className="ws-dirty" title={dirtyTitle(row.dirtyFiles, row.dirtyPaths, t)}>
+          {row.exists ? dirtyLabel(row.dirtyFiles, t) : '—'}
         </span>
         <span className={`ws-expected${EXPECTED_ATTENTION[row.expected] === true ? ' c-dec' : ' f2'}`}>
-          {EXPECTED_LABEL[row.expected] ?? row.expected}
+          {expectedLabel(row.expected, t)}
         </span>
       </div>
       <div className="ws-actions">
-        <button type="button" className="btn sm" onClick={onOpenChat} title="打开当前项目对话">会话</button>
-        <button type="button" className="btn sm" onClick={onOpenFiles} title="在此 Worktree 中查看文件">文件</button>
-        {canRemove && <button type="button" className="btn sm" onClick={onCleanup}>清理</button>}
-        {row.removable && !canRemove && <button type="button" className="btn sm" onClick={onMerge} title="工作区不能由这个接口移除，分支与记录仍保留">合并说明</button>}
+        <button type="button" className="btn sm" onClick={onOpenChat} title={t('workspace.openChatTitle')}>{t('workspace.session')}</button>
+        <button type="button" className="btn sm" onClick={onOpenFiles} title={t('workspace.filesInWorktreeTitle')}>{t('workspace.files')}</button>
+        {canRemove && <button type="button" className="btn sm" onClick={onCleanup}>{t('workspace.clean')}</button>}
+        {row.removable && !canRemove && <button type="button" className="btn sm" onClick={onMerge} title={t('workspace.mergeNoteTitle')}>{t('workspace.mergeNote')}</button>}
       </div>
     </div>
   );
@@ -413,6 +424,7 @@ function ResidualLine({
   onCleanup: () => void;
   onMerge: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const branch = row.branchName === null ? row.taskId : `⎇ ${row.branchName}`;
   const canRemove = canRemoveWorktree(row);
   return (
@@ -421,27 +433,27 @@ function ResidualLine({
       <div className="ws-name">
         <span className="ws-branch" title={branch}>{branch}</span>
         <span className="ws-path" title={row.path ?? ''}>
-          {row.path !== null && row.exists ? row.path : '工作区已回收 · 分支保留'}
+          {row.path !== null && row.exists ? row.path : t('workspace.residualReclaimed')}
         </span>
       </div>
       <div className="ws-who">
-        <span className="t13">无会话使用 · <span className="mono">{row.taskId}</span> {taskStatusLabel(row.status)}</span>
+        <span className="t13">{t('workspace.noSessionPrefix')}<span className="mono">{row.taskId}</span> {taskStatusLabel(row.status, t)}</span>
         <span className="t12 f2">{row.goal}</span>
       </div>
       <div className="ws-meta">
         <span className="ws-rel"><RelativeMarks ahead={row.ahead} behind={row.behind} /></span>
-        <span className="ws-dirty" title={dirtyTitle(row.dirtyFiles, row.dirtyPaths)}>
-          {row.exists ? dirtyLabel(row.dirtyFiles) : '—'}
+        <span className="ws-dirty" title={dirtyTitle(row.dirtyFiles, row.dirtyPaths, t)}>
+          {row.exists ? dirtyLabel(row.dirtyFiles, t) : '—'}
         </span>
         <span className={`ws-expected${EXPECTED_ATTENTION[row.expected] === true ? ' c-dec' : ' f2'}`}>
-          {EXPECTED_LABEL[row.expected] ?? row.expected}
+          {expectedLabel(row.expected, t)}
         </span>
       </div>
       <div className="ws-actions">
         {canRemove ? (
-          <button type="button" className="btn sm" onClick={onCleanup}>清理</button>
+          <button type="button" className="btn sm" onClick={onCleanup}>{t('workspace.clean')}</button>
         ) : (
-          <button type="button" className="btn sm" onClick={onMerge}>合并说明</button>
+          <button type="button" className="btn sm" onClick={onMerge}>{t('workspace.mergeNote')}</button>
         )}
       </div>
     </div>
@@ -463,6 +475,7 @@ function CleanupDialog({
   onClose: () => void;
   onDone: () => Promise<void>;
 }): JSX.Element {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const removable = rows.filter(canRemoveWorktree);
@@ -471,7 +484,7 @@ function CleanupDialog({
   const confirm = async (): Promise<void> => {
     if (busy) return;
     if (removable.length === 0) {
-      setError('只有终态 Task 的工作区可以清理；这些 Task 仍在运行。');
+      setError(t('workspace.cleanDialog.notTerminal'));
       return;
     }
     setBusy(true);
@@ -488,34 +501,34 @@ function CleanupDialog({
         });
         removed += 1;
       } catch (cause) {
-        failures.push(`${row.taskId}：${messageOf(cause)}`);
+        failures.push(`${row.taskId}: ${messageOf(cause)}`);
       }
     }
     await onDone();
     if (failures.length === 0) {
-      toast(`已清理 ${removed} 个工作区`, 'success');
+      toast(t('workspace.toast.cleaned', { count: removed }), 'success');
     } else {
-      toast(`已清理 ${removed} 个，失败 ${failures.length} 个：${failures.join('；')}`, 'error');
+      toast(t('workspace.toast.cleanedPartial', { removed, failed: failures.length, reasons: failures.join(t('workspace.errorJoin')) }), 'error');
     }
   };
 
   const single = rows.length === 1 ? rows[0] : undefined;
   const heading = single === undefined
-    ? `清理 ${rows.length} 个残留工作区？`
-    : `清理 ${single.branchName === null ? single.taskId : `⎇ ${single.branchName}`}？`;
+    ? t('workspace.clean.headingMany', { count: rows.length })
+    : t('workspace.clean.headingOne', { branch: single.branchName === null ? single.taskId : `⎇ ${single.branchName}` });
 
   return (
-    <Modal label="清理工作区" locked={busy} onClose={onClose}>
+    <Modal label={t('workspace.clean.dialogLabel')} locked={busy} onClose={onClose}>
       <div className="row">
         <span className="ws-dialog-title sp">{heading}</span>
-        <button type="button" className="btn gh ic sm" aria-label="关闭" disabled={busy} onClick={onClose}>
+        <button type="button" className="btn gh ic sm" aria-label={t('common.close')} disabled={busy} onClick={onClose}>
           <Icon name="close" size={14} />
         </button>
       </div>
       <p className="t13 f2">
         {rows.length === 1
-          ? `${single?.taskId ?? ''} ${single === undefined ? '' : taskStatusLabel(single.status)}，这个 Worktree 没有会话在用。清理会：`
-          : '这些残留 Worktree 都没有会话在用。清理会：'}
+          ? t('workspace.clean.singleIntro', { taskId: single?.taskId ?? '', status: single === undefined ? '' : taskStatusLabel(single.status, t) })
+          : t('workspace.clean.manyIntro')}
       </p>
       <div className="ws-dialog-facts">
         {rows.map((row) => (
@@ -527,12 +540,12 @@ function CleanupDialog({
               {row.path !== null && row.exists ? (
                 <>
                   <StateGlyph kind="done" />
-                  <span>删除目录 <span className="mono">{row.path}</span></span>
+                  <span>{t('workspace.clean.deleteDirPrefix')}<span className="mono">{row.path}</span></span>
                 </>
               ) : (
                 <>
                   <StateGlyph kind="wait" />
-                  <span>工作区目录已回收，没有目录需要删除。</span>
+                  <span>{t('workspace.clean.dirGone')}</span>
                 </>
               )}
             </div>
@@ -540,59 +553,59 @@ function CleanupDialog({
               <>
                 <div className="ws-dialog-line c-bad">
                   <StateGlyph kind="block" />
-                  <span>有 {row.dirtyFiles} 个未提交/未跟踪文件；服务端会拒绝清理，本次操作不会丢弃它们</span>
+                  <span>{t('workspace.clean.dirtyWarning', { count: row.dirtyFiles })}</span>
                 </div>
-                <div className="ws-dirty-list" aria-label={`${row.taskId} 未提交文件`}>
-                  {row.dirtyPaths.length === 0 ? 'git 返回了未提交计数，但没有给出路径。' : row.dirtyPaths.join('\n')}
+                <div className="ws-dirty-list" aria-label={t('workspace.clean.dirtyAria', { taskId: row.taskId })}>
+                  {row.dirtyPaths.length === 0 ? t('workspace.clean.dirtyNoPaths') : row.dirtyPaths.join('\n')}
                 </div>
               </>
             )}
             {row.path !== null && row.exists && row.dirtyFiles === 0 && (
               <div className="ws-dialog-line">
                 <StateGlyph kind="done" />
-                <span>服务端报告的未提交文件为 0 个。</span>
+                <span>{t('workspace.clean.dirtyZero')}</span>
               </div>
             )}
             {row.path !== null && row.exists && row.dirtyFiles === null && (
               <div className="ws-dialog-line c-dec">
                 <StateGlyph kind="decide" />
-                <span>未提交状态未知（git status 读取失败）；不要在不清楚内容时清理。</span>
+                <span>{t('workspace.clean.dirtyUnknown')}</span>
               </div>
             )}
             <div className="ws-dialog-line">
               <StateGlyph kind="plan" />
               {row.branchName === null ? (
-                <span>没有可保留的分支。</span>
+                <span>{t('workspace.clean.noBranch')}</span>
               ) : row.workspaceState === 'merged' ? (
-                <span>服务端会删除已合并分支 <span className="mono">{row.branchName}</span>。</span>
+                <span>{t('workspace.clean.mergedBranch', { branch: row.branchName })}</span>
               ) : (
                 <span>
-                  默认保留分支 <span className="mono">{row.branchName}</span>
-                  {row.ahead !== null && row.ahead > 0 ? `（领先 main ${row.ahead} 个提交，未合并）` : ''}
-                  ，以后仍可查看历史报告。
+                  {t('workspace.clean.keepBranchPrefix')}<span className="mono">{row.branchName}</span>
+                  {row.ahead !== null && row.ahead > 0 ? t('workspace.clean.keepBranchAheadSuffix', { count: row.ahead }) : ''}
+                  {t('workspace.clean.keepBranchTail')}
                 </span>
               )}
             </div>
             {row.path !== null && row.exists && row.dirtyFiles !== null && row.dirtyFiles > 0 && (
-              <span className="t12 f3">先提交、备份或手动处理这些文件；服务端会拒绝清理有未提交内容的目录。</span>
+              <span className="t12 f3">{t('workspace.clean.commitHint')}</span>
             )}
           </div>
         ))}
       </div>
       <span className="t12 f3">
-        本对话框没有“删除分支”选项：`task.workspace.remove` 没有该参数，未合入分支始终保留。
+        {t('workspace.clean.noDeleteBranchNote')}
       </span>
       {error !== null && <span className="err t12">{error}</span>}
       <div className="ws-dialog-actions">
-        <span className="ws-dialog-note">{blockedByDirty ? '有未提交文件或未提交状态未知时不能清理。' : 'Task 未结束的工作区不能清理。'}</span>
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
+        <span className="ws-dialog-note">{blockedByDirty ? t('workspace.clean.blockedDirty') : t('workspace.clean.blockedRunning')}</span>
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
         <button
           type="button"
           className="btn ws-danger"
           disabled={busy || removable.length === 0 || blockedByDirty}
           onClick={() => void confirm()}
         >
-          {busy ? '清理中…' : '清理'}
+          {busy ? t('workspace.clean.busy') : t('workspace.clean')}
         </button>
       </div>
     </Modal>
@@ -600,40 +613,42 @@ function CleanupDialog({
 }
 
 function MergeDialog({ row, onClose }: { row: CleanupTarget; onClose: () => void }): JSX.Element {
+  const { t } = useI18n();
+  const directory = row.path !== null && row.exists ? row.path : t('workspace.merge.dirReclaimed');
   return (
-    <Modal label="合并说明" onClose={onClose}>
+    <Modal label={t('workspace.mergeNote')} onClose={onClose}>
       <div className="row">
-        <span className="ws-dialog-title sp">合并说明 · {row.taskId}</span>
-        <button type="button" className="btn gh ic sm" aria-label="关闭" onClick={onClose}>
+        <span className="ws-dialog-title sp">{t('workspace.merge.title', { id: row.taskId })}</span>
+        <button type="button" className="btn gh ic sm" aria-label={t('common.close')} onClick={onClose}>
           <Icon name="close" size={14} />
         </button>
       </div>
       <div className="ws-dialog-facts">
         <div className="ws-dialog-line">
           <StateGlyph kind="plan" />
-          <span>分支 <span className="mono">{row.branchName ?? '—'}</span> 仍在仓库中；工作区目录
-            {row.path !== null && row.exists ? <span className="mono"> {row.path} </span> : '已回收'}
-            {row.path === null ? '（没有路径记录）' : ''}。
+          <span>
+            {t('workspace.merge.branchStill', { branch: row.branchName ?? '—', dir: directory })}
+            {row.path === null ? t('workspace.merge.noPathRecord') : ''}
           </span>
         </div>
         <div className="ws-dialog-line">
           <StateGlyph kind={row.behind !== null && row.behind > 0 ? 'decide' : 'done'} />
-          <span><RelativeMarks ahead={row.ahead} behind={row.behind} /> · {EXPECTED_LABEL[row.expected] ?? row.expected}</span>
+          <span><RelativeMarks ahead={row.ahead} behind={row.behind} /> · {expectedLabel(row.expected, t)}</span>
         </div>
         <div className="ws-dialog-line">
           <StateGlyph kind="wait" />
-          <span>合并在仓库主区完成，查看器不执行 git 命令；这里的结论与收口规则只根据服务端读到的 git 事实。</span>
+          <span>{t('workspace.merge.rulesHint')}</span>
         </div>
         <div className="ws-dialog-block">
-          <span className="t12 f2">变更文件 · {row.changedPaths.length}</span>
+          <span className="t12 f2">{t('workspace.merge.changed', { count: row.changedPaths.length })}</span>
           <div className="ws-dirty-list">
-            {row.changedPaths.length === 0 ? '没有相对 baseline 的变更路径记录。' : row.changedPaths.join('\n')}
+            {row.changedPaths.length === 0 ? t('workspace.merge.noChanges') : row.changedPaths.join('\n')}
           </div>
         </div>
       </div>
       <div className="ws-dialog-actions">
-        <span className="ws-dialog-note">只提醒，不拦截。</span>
-        <button type="button" className="btn" onClick={onClose}>关闭</button>
+        <span className="ws-dialog-note">{t('workspace.merge.reminder')}</span>
+        <button type="button" className="btn" onClick={onClose}>{t('common.close')}</button>
       </div>
     </Modal>
   );
@@ -725,23 +740,23 @@ function glyphOf(status: string): GlyphKind {
 }
 
 
-function dirtyLabel(files: number | null): string {
+function dirtyLabel(files: number | null, t: Translate): string {
   if (files === null) return '—';
-  if (files === 0) return '0 个';
-  return `${files} 个`;
+  return t('workspace.dirty.count', { count: files });
 }
 
-function dirtyTitle(files: number | null, paths: readonly string[]): string {
-  if (files === null) return '未提交状态未知';
-  if (files === 0) return '服务端报告的未提交或未跟踪文件为 0 个';
-  return `未提交或未跟踪文件：\n${paths.join('\n')}`;
+function dirtyTitle(files: number | null, paths: readonly string[], t: Translate): string {
+  if (files === null) return t('workspace.dirty.unknownTitle');
+  if (files === 0) return t('workspace.dirty.zeroTitle');
+  return t('workspace.dirty.title', { paths: paths.join('\n') });
 }
 
 function RelativeMarks({ ahead, behind }: { ahead: number | null; behind: number | null }): JSX.Element {
+  const { t } = useI18n();
   if (ahead === null || behind === null) return <>—</>;
   const aheadText = ahead !== null && ahead > 0 ? `↑${ahead}` : '';
   const behindText = behind !== null && behind > 0 ? `↓${behind}` : '';
-  if (aheadText === '' && behindText === '') return <>同步</>;
+  if (aheadText === '' && behindText === '') return <>{t('workspace.relative.synced')}</>;
   return (
     <>
       {aheadText}

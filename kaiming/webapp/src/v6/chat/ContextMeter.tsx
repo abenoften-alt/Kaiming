@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import type { ChiefSessionApi, CompactionResult } from '../data/useSession';
 import type { SessionActivity } from '../data/stream';
 import { compactOutcome, tokenShort } from './compact';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * Context occupancy plus the manual-compaction entry.
  *
  * This mirrors the classic status-bar meter: the reading itself is the button, opening a small
- * panel with the absolute figures, automatic-compaction state and "立即压缩". The panel opens even
+ * panel with the absolute figures, automatic-compaction state and "Compact now". The panel opens even
  * while the session is running or has no live instance; only the action is disabled and the panel
  * says why. Placing the action behind the reading avoids a second, ambiguous button in the header.
  */
@@ -24,6 +25,7 @@ export function ContextMeter({
   readonly compacting: boolean;
   readonly onCompact: () => Promise<CompactionResult>;
 }): JSX.Element {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CompactionResult | null>(null);
@@ -50,7 +52,7 @@ export function ContextMeter({
   }, [open]);
 
   if (context === null) {
-    return <span className="chip" title="占用未知"><span className="mono t11">{model}</span><span className="mono t11">占用未知</span></span>;
+    return <span className="chip" title={t('chat.context.unknownUsage')}><span className="mono t11">{model}</span><span className="mono t11">{t('chat.context.unknownUsage')}</span></span>;
   }
 
   const known = context.tokens !== null && context.percent !== null;
@@ -63,14 +65,14 @@ export function ContextMeter({
   const pending = busy || compacting;
   const disabled = !context.live || running || compacting || busy;
   const reason = !context.live
-    ? '本进程没有这个会话实例，不能压缩'
+    ? t('chat.context.reasonUnavailable')
     : running
-      ? '会话正在运行，停止后才能压缩'
+      ? t('chat.context.reasonRunning')
       : compacting
-        ? '正在压缩'
+        ? t('chat.context.reasonCompacting')
         : null;
-  const auto = context.autoCompaction === null ? '?' : context.autoCompaction ? '开' : '关';
-  const note = result === null ? null : compactOutcome(result);
+  const auto = context.autoCompaction === null ? '?' : context.autoCompaction ? t('chat.context.autoOn') : t('chat.context.autoOff');
+  const note = result === null ? null : compactOutcome(result, t);
 
   const run = async (): Promise<void> => {
     setBusy(true);
@@ -92,8 +94,8 @@ export function ContextMeter({
         className="chip ctx-btn"
         data-testid="v6-context-meter"
         aria-expanded={open}
-        aria-label="上下文占用与手动压缩"
-        title={context.live ? '占用是对下一次请求的估算' : '本进程没有该会话实例'}
+        aria-label={t('chat.context.aria')}
+        title={context.live ? t('chat.context.titleEstimate') : t('chat.context.titleNoInstance')}
         onClick={() => { setOpen((value) => !value); setResult(null); }}
       >
         <span className="mono t11">{model}</span>
@@ -106,15 +108,15 @@ export function ContextMeter({
         <span className="ctx-caret" aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div ref={panelRef} className="v6-ctx-pop" role="group" aria-label="上下文" data-testid="v6-context-panel">
-          <div className="v6-ctx-pop-h">上下文</div>
+        <div ref={panelRef} className="v6-ctx-pop" role="group" aria-label={t('chat.context.title')} data-testid="v6-context-panel">
+          <div className="v6-ctx-pop-h">{t('chat.context.title')}</div>
           <div className="v6-ctx-pop-rows">
-            <span>已用</span><span className="mono">{used}</span>
-            <span>窗口</span><span className="mono">{windowSize}</span>
-            <span>占比</span><span className="mono">{percent ?? '?'}</span>
-            <span>自动压缩</span><span>{auto}</span>
+            <span>{t('chat.context.used')}</span><span className="mono">{used}</span>
+            <span>{t('chat.context.window')}</span><span className="mono">{windowSize}</span>
+            <span>{t('chat.context.share')}</span><span className="mono">{percent ?? '?'}</span>
+            <span>{t('chat.context.auto')}</span><span>{auto}</span>
           </div>
-          <span className="t12 f3">占用是 Pi 对下一次请求的估算，不是服务商账单。</span>
+          <span className="t12 f3">{t('chat.context.note')}</span>
           <button
             type="button"
             className="btn pri sm"
@@ -123,7 +125,7 @@ export function ContextMeter({
             data-testid="v6-compact"
             onClick={() => void run()}
           >
-            {pending ? '压缩中…' : '立即压缩'}
+            {pending ? t('chat.context.compacting') : t('chat.context.compactNow')}
           </button>
           {reason !== null && <span className="t12 f3" data-testid="v6-compact-reason">{reason}</span>}
           {note !== null && <span className="t12 f3" data-testid="v6-compact-result">{note}</span>}

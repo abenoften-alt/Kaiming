@@ -28,7 +28,7 @@ async function boot(page: Page, harness: Harness): Promise<void> {
   const project = harness.project;
   if (project === null) throw new Error('the harness did not seed a project');
   await pinStorage(page, { project, locale: 'en' });
-  await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
   await loginThroughUi(page, harness.accessPassword);
   await waitForConnected(page);
 }

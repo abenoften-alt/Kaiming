@@ -3,6 +3,8 @@ import { newRequestId, RpcClient } from '../data/rpc';
 import { toast } from '../data/toast';
 import { Icon, StateGlyph, type GlyphKind } from '../design/Icon';
 import { phaseLabel, taskStatusLabel } from '../chat/labels';
+import { useI18n } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/I18nProvider';
 import { Markdown } from '../chat/Markdown';
 import { formatDuration } from '../chat/transcript';
 import { BacklogDrawer, type BacklogItemView, type BacklogIssueView, type BacklogTaskRefView } from './BacklogDrawer';
@@ -141,23 +143,29 @@ const OPEN_STATUS: Record<string, true> = {
   cancelling: true,
 };
 
-const RESULT_KIND: Record<string, string> = {
-  plan: '计划',
-  design: '设计',
-  develop: '开发',
-  review: '审核',
-  test: '测试',
-  settlement: '结算',
-  investigate: '调查',
-  document: '文档',
-};
+function resultKindLabel(kind: string, t: Translate): string {
+  switch (kind) {
+    case 'plan':
+      return t('project.resultKind.plan');
+    case 'design':
+      return t('project.resultKind.design');
+    case 'develop':
+      return t('project.resultKind.develop');
+    case 'review':
+      return t('project.resultKind.review');
+    case 'test':
+      return t('project.resultKind.test');
+    case 'settlement':
+      return t('project.resultKind.settlement');
+    case 'investigate':
+      return t('project.resultKind.investigate');
+    case 'document':
+      return t('project.resultKind.document');
+    default:
+      return kind;
+  }
+}
 
-const WORK_KIND: Record<string, string> = {
-  implement: '实施',
-  design: '设计',
-  document: '文档',
-  investigate: '只读',
-};
 
 
 function projectHref(projectId: string, tab: 'board' | 'tasks' | 'modules', selected: string | null = null): string {
@@ -206,8 +214,12 @@ function workKindOf(workKind: string | undefined, type: string): 'implement' | '
   return type === 'read' ? 'investigate' : 'implement';
 }
 
-function kindLabel(workKind: string | undefined, type: string): string {
-  return WORK_KIND[workKindOf(workKind, type)] ?? '实施';
+function kindLabel(workKind: string | undefined, type: string, t: Translate): string {
+  const kind = workKindOf(workKind, type);
+  if (kind === 'design') return t('project.kind.design');
+  if (kind === 'document') return t('project.kind.document');
+  if (kind === 'investigate') return t('project.kind.investigate');
+  return t('project.kind.implement');
 }
 
 function chainFor(
@@ -271,14 +283,14 @@ function chainOfItem(item: BacklogItemView, pending: boolean): readonly ChainSte
   );
 }
 
-function workspaceLabel(task: { readonly workspaceState?: string; readonly branchName?: string | null }): string {
+function workspaceLabel(task: { readonly workspaceState?: string; readonly branchName?: string | null }, t: Translate): string {
   const state = task.workspaceState;
   const branch = task.branchName === null || task.branchName === undefined || task.branchName === '' ? null : `⎇ ${task.branchName}`;
-  if (state === 'merged') return '已合入 main';
-  if (state === 'branch_kept') return branch === null ? '分支保留' : `分支保留 ${branch}`;
-  if (state === 'removed') return branch === null ? '已清理' : `已清理 · ${branch}`;
-  if (state === 'provisioning') return '准备中';
-  if (state === 'active') return branch ?? '工作区';
+  if (state === 'merged') return t('project.workspace.merged');
+  if (state === 'branch_kept') return branch === null ? t('project.workspace.branchKept') : t('project.workspace.branchKeptWithBranch', { branch });
+  if (state === 'removed') return branch === null ? t('project.workspace.removed') : t('project.workspace.removedWithBranch', { branch });
+  if (state === 'provisioning') return t('project.workspace.provisioning');
+  if (state === 'active') return branch ?? t('project.workspace.active');
   if (branch !== null) return branch;
   if (state === 'legacy' || state === 'in_place') return 'main';
   return state ?? '—';
@@ -291,11 +303,19 @@ function clockText(value: string | undefined): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function dayTimeText(value: string | undefined): string {
+function dayTimeText(value: string | undefined, t: Translate): string {
   if (value === undefined || value === '') return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const days = [
+    t('project.weekday.sun'),
+    t('project.weekday.mon'),
+    t('project.weekday.tue'),
+    t('project.weekday.wed'),
+    t('project.weekday.thu'),
+    t('project.weekday.fri'),
+    t('project.weekday.sat'),
+  ];
   return `${days[date.getDay()] ?? ''} ${clockText(value)}`;
 }
 
@@ -418,14 +438,15 @@ function useVisiblePoll(read: () => Promise<void>, everyMs = 5000): void {
 }
 
 /** A read that never settles must become a visible retryable error, not an endless skeleton. */
-function readWithTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+function readWithTimeout<T>(promise: Promise<T>, t: Translate, target: string): Promise<T> {
   const timeout = new Promise<T>((_resolve, reject) => {
-    window.setTimeout(() => reject(new Error(`${label}读取超时；服务端可能正忙，请重试。`)), 15_000);
+    window.setTimeout(() => reject(new Error(t('project.readTimeout', { target }))), 15_000);
   });
   return Promise.race([promise, timeout]);
 }
 
 function useBacklog(rpc: RpcClient, projectId: string, enabled: boolean) {
+  const { t } = useI18n();
   const [data, setData] = useState<BacklogRead>({ items: [], issues: [], warnings: [], nextCursor: null });
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -440,7 +461,7 @@ function useBacklog(rpc: RpcClient, projectId: string, enabled: boolean) {
       return;
     }
     try {
-      const read = await readWithTimeout(rpc.call<BacklogRead>('backlog.list', { projectId, state: 'all', limit: 200 }), '待办');
+      const read = await readWithTimeout(rpc.call<BacklogRead>('backlog.list', { projectId, state: 'all', limit: 200 }), t, t('project.readTarget.backlog'));
       setData({ items: read.items, issues: read.issues, warnings: read.warnings, nextCursor: read.nextCursor });
       setError(null);
       setLoaded(true);
@@ -449,7 +470,7 @@ function useBacklog(rpc: RpcClient, projectId: string, enabled: boolean) {
     } finally {
       setLoading(false);
     }
-  }, [rpc, projectId, enabled]);
+  }, [rpc, projectId, enabled, t]);
   useVisiblePoll(reload);
 
   const write = useCallback(
@@ -489,6 +510,7 @@ function useBacklog(rpc: RpcClient, projectId: string, enabled: boolean) {
 }
 
 function useProjectAggregate(rpc: RpcClient, projectId: string) {
+  const { t } = useI18n();
   const [row, setRow] = useState<ProjectAggregateRow | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -501,19 +523,21 @@ function useProjectAggregate(rpc: RpcClient, projectId: string) {
     try {
       const read = await readWithTimeout(
         rpc.call<{ projects: readonly ProjectAggregateRow[] }>('project.list', { limit: 200 }),
-        '项目',
+        t,
+        t('project.readTarget.project'),
       );
       setRow(read.projects.find((entry) => entry.projectId === projectId) ?? null);
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [rpc, projectId]);
+  }, [rpc, projectId, t]);
   useVisiblePoll(reload, 10_000);
   return { row, error, reload };
 }
 
 function usePendingInteractions(rpc: RpcClient, projectId: string) {
+  const { t } = useI18n();
   const [all, setAll] = useState<readonly PendingInteractionView[]>([]);
   const [byTask, setByTask] = useState<ReadonlyMap<string, PendingInteractionView>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -528,7 +552,8 @@ function usePendingInteractions(rpc: RpcClient, projectId: string) {
     try {
       const read = await readWithTimeout(
         rpc.call<{ interactions: readonly PendingInteractionView[] }>('interaction.list', { projectId }),
-        '待回答',
+        t,
+        t('project.readTarget.pendingAnswers'),
       );
       const next = new Map<string, PendingInteractionView>();
       for (const interaction of read.interactions) {
@@ -542,12 +567,13 @@ function usePendingInteractions(rpc: RpcClient, projectId: string) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [rpc, projectId]);
+  }, [rpc, projectId, t]);
   useVisiblePoll(reload);
   return { all, byTask, error, reload };
 }
 
 function useTaskRows(rpc: RpcClient, projectId: string, enabled: boolean) {
+  const { t } = useI18n();
   const [tasks, setTasks] = useState<readonly TaskRowView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -562,11 +588,12 @@ function useTaskRows(rpc: RpcClient, projectId: string, enabled: boolean) {
           limit: 200,
           ...(after === undefined ? {} : { cursor: after }),
         }),
-        'Task',
+        t,
+        t('project.readTarget.task'),
       );
       return { rows: read.tasks, next: read.nextCursor };
     },
-    [rpc, projectId],
+    [rpc, projectId, t],
   );
 
   const reload = useCallback(async (): Promise<void> => {
@@ -612,6 +639,7 @@ function useTaskRows(rpc: RpcClient, projectId: string, enabled: boolean) {
 }
 
 function useProjectFile(rpc: RpcClient, projectId: string) {
+  const { t } = useI18n();
   const [text, setText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -630,17 +658,18 @@ function useProjectFile(rpc: RpcClient, projectId: string) {
           projectId,
           path: '.dev/PROJECT.md',
         }),
+        t,
         '.dev/PROJECT.md',
       );
       setText(read.text);
-      setError(read.text === null ? '.dev/PROJECT.md 不是文本文件。' : null);
+      setError(read.text === null ? t('project.projectFileNotText') : null);
     } catch (cause) {
       setText(null);
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
     }
-  }, [rpc, projectId]);
+  }, [rpc, projectId, t]);
 
   useEffect(() => {
     void reload();
@@ -650,6 +679,7 @@ function useProjectFile(rpc: RpcClient, projectId: string) {
 }
 
 function useTaskDetail(rpc: RpcClient, projectId: string, taskId: string | null) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<TaskDetailRead | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -675,7 +705,7 @@ function useTaskDetail(rpc: RpcClient, projectId: string, taskId: string | null)
       setDetail(null);
     }
     try {
-      const read = await readWithTimeout(rpc.call<TaskDetailRead>('task.get', { projectId, taskId, includePlan: true }), 'Task 详情');
+      const read = await readWithTimeout(rpc.call<TaskDetailRead>('task.get', { projectId, taskId, includePlan: true }), t, t('project.readTarget.taskDetail'));
       setDetail(read);
       loadedId.current = taskId;
       setError(null);
@@ -684,7 +714,7 @@ function useTaskDetail(rpc: RpcClient, projectId: string, taskId: string | null)
     } finally {
       if (isNew) setLoading(false);
     }
-  }, [rpc, projectId, taskId]);
+  }, [rpc, projectId, taskId, t]);
   useVisiblePoll(reload);
 
   return { detail, loading, error, reload };
@@ -725,8 +755,9 @@ function boardOf(items: readonly BacklogItemView[]): {
 }
 
 function Chain({ steps, pending }: { readonly steps: readonly ChainStep[]; readonly pending: boolean }): JSX.Element {
+  const { t } = useI18n();
   return (
-    <span className="v6p-chain" aria-label="阶段链">
+    <span className="v6p-chain" aria-label={t('project.chain.aria')}>
       {steps.map((step, index) => {
         const glyph: GlyphKind =
           step.state === 'done'
@@ -741,7 +772,7 @@ function Chain({ steps, pending }: { readonly steps: readonly ChainStep[]; reado
             {index > 0 && <span className="f3 t11">›</span>}
             <span className={`row t12 ${step.state === 'current' ? 'b6' : step.state === 'planned' ? 'f3' : 'f2'}`} style={{ gap: 3 }}>
               <StateGlyph kind={glyph} size={10} />
-              {step.gate === true ? '确认' : phaseLabel(step.key)}
+              {step.gate === true ? t('project.chain.confirm') : phaseLabel(step.key, t)}
             </span>
           </span>
         );
@@ -751,6 +782,7 @@ function Chain({ steps, pending }: { readonly steps: readonly ChainStep[]; reado
 }
 
 export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: ProjectPageProps): JSX.Element {
+  const { t } = useI18n();
   const backlog = useBacklog(rpc, projectId, tab === 'board');
   const tasksState = useTaskRows(rpc, projectId, tab === 'board' || tab === 'tasks');
   const pending = usePendingInteractions(rpc, projectId);
@@ -825,7 +857,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
 
   const workspaceLabelOf = (taskId: string): string | null => {
     const row = taskById.get(taskId);
-    return row === undefined ? null : workspaceLabel(row);
+    return row === undefined ? null : workspaceLabel(row, t);
   };
 
   const navigateTab = (next: 'board' | 'tasks' | 'modules'): void => {
@@ -864,7 +896,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
     try {
       const created = await backlog.add(value);
       setAddTitle('');
-      toast(`已记下 ${created.id}（没有开工）`, 'success');
+      toast(t('project.toast.added', { id: created.id }), 'success');
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : String(cause), 'error');
     } finally {
@@ -884,7 +916,8 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           taskId: taskIdSelected,
           resultId,
         }),
-        '报告',
+        t,
+        t('project.readTarget.report'),
       );
       setReport(read);
     } catch (cause) {
@@ -897,7 +930,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
   if (projectId === '') {
     return (
       <main className="col sp v6p-page" data-testid="v6-project-page">
-        <div className="v6p-empty">没有打开项目。</div>
+        <div className="v6p-empty">{t('project.noProject')}</div>
       </main>
     );
   }
@@ -908,30 +941,30 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
   return (
     <main className="col sp v6p-page" data-testid="v6-project-page">
       <div className="row v6p-page-head">
-        <span className="t20 b6">项目</span>
+        <span className="t20 b6">{t('project.title')}</span>
         <span className="sp" />
         {tab === 'board' && issue !== undefined && (
           <button type="button" className="v6p-alert" onClick={() => openFile('.dev/backlog.md', issue.line)}>
             <StateGlyph kind="block" size={12} />
             <span className="ell">
               {issue.line === 0
-                ? `${issue.reason}${issueCount > 1 ? ` · 还有 ${String(issueCount - 1)} 处` : ''}`
-                : `.dev/backlog.md 第 ${String(issue.line)} 行需要修复${issueCount > 1 ? ` · 还有 ${String(issueCount - 1)} 处` : ''}`}
+                ? `${issue.reason}${issueCount > 1 ? t('project.issue.more', { count: issueCount - 1 }) : ''}`
+                : `${t('project.issue.lineNeedsFix', { path: '.dev/backlog.md', line: issue.line })}${issueCount > 1 ? t('project.issue.more', { count: issueCount - 1 }) : ''}`}
             </span>
-            <span className="t12 f2">打开 ›</span>
+            <span className="t12 f2">{t('project.issue.open')}</span>
           </button>
         )}
       </div>
 
-      <div className="row v6p-tabs" role="tablist" aria-label="项目页签">
+      <div className="row v6p-tabs" role="tablist" aria-label={t('project.tab.label')}>
         <button type="button" role="tab" aria-selected={tab === 'board'} className={`tab${tab === 'board' ? ' on' : ''}`} onClick={() => navigateTab('board')}>
-          待办 <span className="t12 f3">{backlog.loaded ? String(openBacklogCount) : ''}</span>
+          {t('project.tab.board')} <span className="t12 f3">{backlog.loaded ? String(openBacklogCount) : ''}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'tasks'} className={`tab${tab === 'tasks' ? ' on' : ''}`} onClick={() => navigateTab('tasks')}>
-          任务 <span className="t12 f3">{tasksState.loaded ? `${String(openTaskCount)}${tasksState.hasMore ? '+' : ''} 进行中 · 共 ${String(totalTaskCount)}` : ''}</span>
+          {t('project.tab.tasks')} <span className="t12 f3">{tasksState.loaded ? t('project.tab.tasksMeta', { open: openTaskCount, plus: tasksState.hasMore ? '+' : '', total: totalTaskCount }) : ''}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'modules'} className={`tab${tab === 'modules' ? ' on' : ''}`} onClick={() => navigateTab('modules')}>
-          模块 <span className="t12 f3">{projectFile.loading ? '…' : modules === null ? '' : String(modules.rows.length)}</span>
+          {t('project.tab.modules')} <span className="t12 f3">{projectFile.loading ? '…' : modules === null ? '' : String(modules.rows.length)}</span>
         </button>
       </div>
 
@@ -941,7 +974,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
             <div className="v6p-banner bad" role="alert">
               <StateGlyph kind="block" size={13} />
               <span className="sp">
-                {[backlog.error, tasksState.error, pending.error, aggregate.error].filter((entry): entry is string => entry !== null).join('；')}
+                {[backlog.error, tasksState.error, pending.error, aggregate.error].filter((entry): entry is string => entry !== null).join(t('project.errorJoin'))}
               </span>
               <button
                 type="button"
@@ -953,21 +986,21 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                   void aggregate.reload();
                 }}
               >
-                重试
+                {t('common.retry')}
               </button>
             </div>
           )}
 
           <div className="row v6p-flow">
-            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ideas.length) : '…'}</b><span className="t13 f2">想法</span></span>
-            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.designing.length) : '…'}</b><span className="t13 f2">设计中</span></span>
-            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ready.length) : '…'}</b><span className="t13 f2">就绪</span></span>
-            <span className="row v6p-stat"><b className={backlog.loaded && board.implementing.length > 0 ? 'c-run' : ''}>{backlog.loaded ? String(board.implementing.length) : '…'}</b><span className="t13 f2">实施中</span></span>
-            <span className="row v6p-stat"><b>{backlog.loaded ? String(doneBacklogCount) : '…'}</b><span className="t13 f2">已完成</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ideas.length) : '…'}</b><span className="t13 f2">{t('project.stat.ideas')}</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.designing.length) : '…'}</b><span className="t13 f2">{t('project.stat.designing')}</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(board.ready.length) : '…'}</b><span className="t13 f2">{t('project.stat.ready')}</span></span>
+            <span className="row v6p-stat"><b className={backlog.loaded && board.implementing.length > 0 ? 'c-run' : ''}>{backlog.loaded ? String(board.implementing.length) : '…'}</b><span className="t13 f2">{t('project.stat.implementing')}</span></span>
+            <span className="row v6p-stat"><b>{backlog.loaded ? String(doneBacklogCount) : '…'}</b><span className="t13 f2">{t('project.stat.completed')}</span></span>
             {pendingCount > 0 && (
               <button type="button" className="row v6p-decide" onClick={() => onNavigate(inboxHref(projectId))}>
                 <StateGlyph kind="decide" size={12} />
-                <span>等你决定 {pendingCount}</span>
+                <span>{t('project.pending.decisions', { count: pendingCount })}</span>
               </button>
             )}
             <span className="sp" />
@@ -975,8 +1008,8 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
               <Icon name="plus" size={14} />
               <input
                 value={addTitle}
-                placeholder="记一条待办，回车保存（不开工）"
-                aria-label="新增待办"
+                placeholder={t('project.add.placeholder')}
+                aria-label={t('project.add.aria')}
                 disabled={addBusy}
                 onChange={(event) => setAddTitle(event.target.value)}
                 onKeyDown={(event) => {
@@ -986,14 +1019,14 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                   }
                 }}
               />
-              {addBusy && <span className="t12 f3">保存中…</span>}
+              {addBusy && <span className="t12 f3">{t('common.saving')}</span>}
             </label>
           </div>
 
           {(direct.length > 0 || tasksState.loading) && (
             <div className="col v6p-direct">
-              <span className="cap">直接工作 · 没有关联待办</span>
-              {tasksState.loading && <span className="t12 f3">正在读取 Task…</span>}
+              <span className="cap">{t('project.direct.title')}</span>
+              {tasksState.loading && <span className="t12 f3">{t('project.readingTasks')}</span>}
               {direct.map((task) => {
                 const pendingQuestion = pending.byTask.get(task.taskId);
                 return (
@@ -1006,24 +1039,24 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                     <StateGlyph kind={statusView(task.status).glyph} size={13} />
                     <span className="mono t11">{task.taskId}</span>
                     <span className="sp ell">{task.goal}</span>
-                    {pendingQuestion !== undefined && <span className="tag new">等你回答</span>}
-                    <span className="chip">{kindLabel(task.workKind, task.type)}</span>
-                    <span className="t12 f2">{taskStatusLabel(task.status)}{task.phase === undefined ? '' : ` · ${phaseLabel(task.phase)}`}</span>
+                    {pendingQuestion !== undefined && <span className="tag new">{t('common.taskStatus.waiting')}</span>}
+                    <span className="chip">{kindLabel(task.workKind, task.type, t)}</span>
+                    <span className="t12 f2">{taskStatusLabel(task.status, t)}{task.phase === undefined ? '' : ` · ${phaseLabel(task.phase, t)}`}</span>
                   </button>
                 );
               })}
             </div>
           )}
 
-          {backlog.loading && backlog.data.items.length === 0 && <div className="v6p-empty">正在读取待办…</div>}
+          {backlog.loading && backlog.data.items.length === 0 && <div className="v6p-empty">{t('project.board.loading')}</div>}
 
           {backlog.loaded && (
             <div className="v6p-lanes">
               {([
-                ['ideas', '想法', board.ideas, '无规格引用', '暂无想法'],
-                ['designing', '设计中', board.designing, '', '暂无设计中的待办'],
-                ['ready', '就绪', board.ready, '可以实施', '暂无就绪待办'],
-                ['implementing', '实施中', board.implementing, '', '没有正在实施的待办'],
+                ['ideas', t('project.board.lane.ideas'), board.ideas, t('project.board.lane.ideasHint'), t('project.board.lane.ideasEmpty')],
+                ['designing', t('project.board.lane.designing'), board.designing, '', t('project.board.lane.designingEmpty')],
+                ['ready', t('project.board.lane.ready'), board.ready, t('project.board.lane.readyHint'), t('project.board.lane.readyEmpty')],
+                ['implementing', t('project.board.lane.implementing'), board.implementing, '', t('project.board.lane.implementingEmpty')],
               ] as const).map(([key, label, cards, hint, empty]) => (
                 <section key={key} className="col v6p-lane">
                   <div className="row">
@@ -1051,16 +1084,16 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                         </span>
                         <span className="t13 b5" style={{ lineHeight: 1.45 }}>{card.item.title}</span>
                         {card.item.specRefs.length > 0 && <span className="mono t11 f2 ell">{card.item.specRefs[0]}</span>}
-                        {card.item.problems.length > 0 && <span className="t11 c-bad">{card.item.problems.length} 处问题</span>}
+                        {card.item.problems.length > 0 && <span className="t11 c-bad">{t('project.board.problems', { count: card.item.problems.length })}</span>}
                         <Chain steps={chainOfItem(card.item, pendingQuestion !== undefined)} pending={pendingQuestion !== undefined} />
                         {(work !== undefined || card.reworkCount > 0 || card.awaitingDesign || pendingQuestion !== undefined || (card.item.splitInto ?? []).length > 0) && (
                           <span className="row t12 f2" style={{ gap: 6, flexWrap: 'wrap' }}>
-                            {work !== undefined && <span>{kindLabel(work.workKind, 'write')}</span>}
-                            {card.reworkCount > 0 && <span>返工 {String(card.reworkCount)} 次</span>}
-                            {(card.item.splitInto ?? []).length > 0 && <span>切片 {(card.item.splitInto ?? []).length}</span>}
-                            {card.awaitingDesign && <span className="c-dec">等待设计收口</span>}
-                            {pendingQuestion !== undefined && <span className="c-dec">等你回答</span>}
-                            {work?.updatedAt !== undefined && <span className="mono t11">{dayTimeText(work.updatedAt)}</span>}
+                            {work !== undefined && <span>{kindLabel(work.workKind, 'write', t)}</span>}
+                            {card.reworkCount > 0 && <span>{t('project.board.rework', { count: card.reworkCount })}</span>}
+                            {(card.item.splitInto ?? []).length > 0 && <span>{t('project.board.slices', { count: (card.item.splitInto ?? []).length })}</span>}
+                            {card.awaitingDesign && <span className="c-dec">{t('project.board.awaitingDesign')}</span>}
+                            {pendingQuestion !== undefined && <span className="c-dec">{t('common.taskStatus.waiting')}</span>}
+                            {work?.updatedAt !== undefined && <span className="mono t11">{dayTimeText(work.updatedAt, t)}</span>}
                           </span>
                         )}
                       </button>
@@ -1073,16 +1106,16 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
 
           {board.completed.length > 0 && (
             <details className="card v6p-closed">
-              <summary>已结束 {board.completed.length} · 展开看来源、拆分去向和交付 Task</summary>
+              <summary>{t('project.board.closedSummary', { count: board.completed.length })}</summary>
               <div className="col" style={{ gap: 2 }}>
                 {board.completed.map((entry) => (
                   <button key={entry.id} type="button" className="row v6p-closed-row" onClick={() => selectItem(entry.id)}>
                     <StateGlyph kind={entry.state === 'done' ? 'done' : 'idle'} size={12} />
                     <span className="mono t11 f2">{entry.id}</span>
                     <span className="sp ell">{entry.title}</span>
-                    {(entry.splitInto ?? []).length > 0 && <span className="tag">拆分 {(entry.splitInto ?? []).length}</span>}
+                    {(entry.splitInto ?? []).length > 0 && <span className="tag">{t('project.board.split', { count: (entry.splitInto ?? []).length })}</span>}
                     {entry.note !== undefined && <span className="t11 f3 ell" style={{ maxWidth: 220 }}>{entry.note}</span>}
-                    <span className="t12 f2">{entry.state === 'done' ? '已完成' : '已放弃'}</span>
+                    <span className="t12 f2">{entry.state === 'done' ? t('project.board.stateDone') : t('project.board.stateDropped')}</span>
                   </button>
                 ))}
               </div>
@@ -1090,17 +1123,17 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           )}
 
           {backlog.loaded && backlog.data.items.length === 0 && direct.length === 0 && (
-            <div className="v6p-empty">还没有待办。记一条想法，或在对话里让主管记下来。</div>
+            <div className="v6p-empty">{t('project.board.empty')}</div>
           )}
 
           {backlog.data.nextCursor !== null && (
-            <span className="t12 f3">待办超过 200 条，当前只显示最近更新的 200 条。</span>
+            <span className="t12 f3">{t('project.board.truncated')}</span>
           )}
           {totalResidual > 0 && (
             <button type="button" className="row card v6p-workspace-link" onClick={() => onNavigate(`/v6/workspace?project=${encodeURIComponent(projectId)}`)}>
               <StateGlyph kind="decide" size={13} />
-              <span className="sp">Git 工作区有 {totalResidual} 个残留{totalWorktrees > 0 ? ` · ${String(totalWorktrees)} 个 Worktree` : ''}</span>
-              <span className="t12 f2">去处理 ›</span>
+              <span className="sp">{t('project.residual.summary', { count: totalResidual })}{totalWorktrees > 0 ? t('project.residual.worktrees', { count: totalWorktrees }) : ''}</span>
+              <span className="t12 f2">{t('project.residual.review')}</span>
             </button>
           )}
         </>
@@ -1111,7 +1144,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           {(tasksState.error !== null || taskDetail.error !== null) && (
             <div className="v6p-banner bad" role="alert">
               <StateGlyph kind="block" size={13} />
-              <span className="sp">{[tasksState.error, taskDetail.error].filter((entry): entry is string => entry !== null).join('；')}</span>
+              <span className="sp">{[tasksState.error, taskDetail.error].filter((entry): entry is string => entry !== null).join(t('project.errorJoin'))}</span>
               <button
                 type="button"
                 className="btn sm"
@@ -1120,7 +1153,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                   void taskDetail.reload();
                 }}
               >
-                重试
+                {t('common.retry')}
               </button>
             </div>
           )}
@@ -1128,12 +1161,12 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
           <div className="row v6p-task-toolbar">
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
               {([
-                ['all', '全部', ''],
-                ['implement', '实施', ''],
-                ['design', '设计', ''],
-                ['document', '文档', ''],
-                ['read', '只读', ''],
-                ['cancelled', '已取消', ''],
+                ['all', t('project.filter.all'), ''],
+                ['implement', t('project.filter.implement'), ''],
+                ['design', t('project.filter.design'), ''],
+                ['document', t('project.filter.document'), ''],
+                ['read', t('project.filter.read'), ''],
+                ['cancelled', t('project.filter.cancelled'), ''],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1150,8 +1183,8 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
               <Icon name="search" size={13} />
               <input
                 value={query}
-                placeholder="标题、编号、待办"
-                aria-label="搜索 Task"
+                placeholder={t('project.search.placeholder')}
+                aria-label={t('project.search.aria')}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
@@ -1164,13 +1197,13 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                   <thead>
                     <tr>
                       <th className="th" />
-                      <th className="th">编号</th>
-                      <th className="th">目标</th>
-                      <th className="th">类型</th>
-                      <th className="th">阶段</th>
-                      <th className="th">工作区</th>
-                      <th className="th">耗时</th>
-                      <th className="th">时间 / 状态</th>
+                      <th className="th">{t('project.table.id')}</th>
+                      <th className="th">{t('project.table.goal')}</th>
+                      <th className="th">{t('project.table.type')}</th>
+                      <th className="th">{t('project.table.phase')}</th>
+                      <th className="th">{t('project.table.workspace')}</th>
+                      <th className="th">{t('project.table.duration')}</th>
+                      <th className="th">{t('project.table.timeStatus')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1203,22 +1236,22 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                             <span className="ell" style={{ display: 'block' }}>{task.goal}</span>
                             {(task.backlogIds ?? []).length > 0 && <span className="mono t11 f3">{task.backlogIds?.join(' · ')}</span>}
                           </td>
-                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type)}</td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type, t)}</td>
                           <td className="td"><Chain steps={chainFor(task.workKind, task.type, task.phase, task.requiresTest, pendingQuestion !== undefined, false)} pending={pendingQuestion !== undefined} /></td>
-                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task)}</td>
-                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }} title={duration === null ? '耗时从成员执行记录读取；选中后显示' : undefined}>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task, t)}</td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }} title={duration === null ? t('project.duration.title') : undefined}>
                             {duration ?? '—'}
                           </td>
                           <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>
-                            {taskStatusLabel(task.status)}
-                            {!isOpenTask(task) && task.updatedAt !== undefined && ` · ${dayTimeText(task.updatedAt)}`}
+                            {taskStatusLabel(task.status, t)}
+                            {!isOpenTask(task) && task.updatedAt !== undefined && ` · ${dayTimeText(task.updatedAt, t)}`}
                           </td>
                         </tr>
                       );
                     })}
                     {closedRows.length > 0 && (
                       <tr>
-                        <td className="td v6p-group-row" colSpan={8}>已结束 · {closedRows.length}</td>
+                        <td className="td v6p-group-row" colSpan={8}>{t('project.tasks.closedGroup', { count: closedRows.length })}</td>
                       </tr>
                     )}
                     {closedRows.map((task) => {
@@ -1248,17 +1281,17 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                             <span className="ell" style={{ display: 'block' }}>{task.goal}</span>
                             {(task.backlogIds ?? []).length > 0 && <span className="mono t11 f3">{task.backlogIds?.join(' · ')}</span>}
                           </td>
-                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type)}</td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{kindLabel(task.workKind, task.type, t)}</td>
                           <td className="td"><Chain steps={chainFor(task.workKind, task.type, task.phase, task.requiresTest, false, task.status === 'completed')} pending={false} /></td>
-                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task)}</td>
+                          <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{workspaceLabel(task, t)}</td>
                           <td className="td mono t12 f2" style={{ whiteSpace: 'nowrap' }}>{duration ?? '—'}</td>
-                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{taskStatusLabel(task.status)} · {dayTimeText(task.updatedAt)}</td>
+                          <td className="td t12 f2" style={{ whiteSpace: 'nowrap' }}>{taskStatusLabel(task.status, t)} · {dayTimeText(task.updatedAt, t)}</td>
                         </tr>
                       );
                     })}
                     {filteredTasks.length === 0 && (
                       <tr>
-                        <td className="td t13 f3" colSpan={8}>{tasksState.loading ? '正在读取 Task…' : '没有匹配的 Task。'}</td>
+                        <td className="td t13 f3" colSpan={8}>{tasksState.loading ? t('project.readingTasks') : t('project.tasks.noMatch')}</td>
                       </tr>
                     )}
                   </tbody>
@@ -1266,17 +1299,17 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
               </div>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {tasksState.hasMore && (
-                  <button type="button" className="btn sm" onClick={() => void tasksState.loadMore()}>加载更早 Task</button>
+                  <button type="button" className="btn sm" onClick={() => void tasksState.loadMore()}>{t('project.tasks.loadEarlier')}</button>
                 )}
-                <span className="t12 f3">耗时按 Task 创建到结束；进行中按当前时间。成员耗时在详情里。</span>
+                <span className="t12 f3">{t('project.tasks.durationHint')}</span>
               </div>
             </div>
 
             {taskIdSelected !== null && (
               <aside className="card col v6p-task-detail" data-testid="v6-task-detail">
-                {taskDetail.loading && taskDetail.detail === null && <span className="t13 f3">正在读取 Task…</span>}
+                {taskDetail.loading && taskDetail.detail === null && <span className="t13 f3">{t('project.readingTasks')}</span>}
                 {!taskDetail.loading && taskDetail.detail === null && taskDetail.error === null && (
-                  <span className="t13 f3">没有读取到 Task {taskIdSelected}。</span>
+                  <span className="t13 f3">{t('project.taskDetail.notFound', { id: taskIdSelected })}</span>
                 )}
                 {taskDetail.detail !== null && (() => {
                   const detail = taskDetail.detail;
@@ -1291,59 +1324,77 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                   const reviewTone: GlyphKind =
                     review === undefined ? 'plan' : review.verdict === 'passed' ? 'done' : review.verdict === 'failed' || review.verdict === 'blocked' ? 'block' : 'wait';
                   const reviewText =
-                    review === undefined ? '未开始' : review.verdict === 'passed' ? '通过' : review.verdict === 'blocked' ? '阻塞' : review.verdict === 'failed' ? '未通过' : '待核实';
+                    review === undefined
+                      ? t('project.verdict.notStarted')
+                      : review.verdict === 'passed'
+                        ? t('project.verdict.passed')
+                        : review.verdict === 'blocked'
+                          ? t('project.verdict.blocked')
+                          : review.verdict === 'failed'
+                            ? t('project.verdict.failed')
+                            : t('project.verdict.pending');
                   const testTone: GlyphKind =
                     task.requiresTest === false || test === undefined ? 'plan' : test.verdict === 'passed' ? 'done' : test.verdict === 'failed' || test.verdict === 'blocked' ? 'block' : 'wait';
                   const testText =
-                    task.requiresTest === false ? '不适用' : test === undefined ? '未开始' : test.verdict === 'passed' ? '通过' : test.verdict === 'blocked' ? '阻塞' : test.verdict === 'failed' ? '未通过' : '待核实';
+                    task.requiresTest === false
+                      ? t('project.verdict.notApplicable')
+                      : test === undefined
+                        ? t('project.verdict.notStarted')
+                        : test.verdict === 'passed'
+                          ? t('project.verdict.passed')
+                          : test.verdict === 'blocked'
+                            ? t('project.verdict.blocked')
+                            : test.verdict === 'failed'
+                              ? t('project.verdict.failed')
+                              : t('project.verdict.pending');
                   return (
                     <>
                       <div className="row">
                         <span className="mono b6">{task.taskId}</span>
-                        <span className={`st ${view.cls}`}><StateGlyph kind={view.glyph} size={12} />{taskStatusLabel(task.status)}</span>
+                        <span className={`st ${view.cls}`}><StateGlyph kind={view.glyph} size={12} />{taskStatusLabel(task.status, t)}</span>
                         <span className="sp" />
-                        <span className="t12 f2">{dayTimeText(task.updatedAt)}</span>
+                        <span className="t12 f2">{dayTimeText(task.updatedAt, t)}</span>
                       </div>
                       <span className="b6" style={{ fontSize: 15 }}>{task.goal}</span>
                       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        <span className="chip">{kindLabel(task.workKind, task.type)}</span>
+                        <span className="chip">{kindLabel(task.workKind, task.type, t)}</span>
                         {task.verificationProfile !== null && task.verificationProfile !== undefined && (
-                          <span className="chip">验证档 <span className="mono t11">{task.verificationProfile}</span></span>
+                          <span className="chip">{t('project.taskDetail.verification')} <span className="mono t11">{task.verificationProfile}</span></span>
                         )}
-                        {(task.backlogIds ?? []).length === 0 && <span className="chip">无关联待办</span>}
+                        {(task.backlogIds ?? []).length === 0 && <span className="chip">{t('project.taskDetail.noBacklog')}</span>}
                         {(task.backlogIds ?? []).map((id) => <span key={id} className="chip mono">{id}</span>)}
-                        {memberDuration !== null && <span className="chip mono">耗时 {memberDuration}</span>}
+                        {memberDuration !== null && <span className="chip mono">{t('project.taskDetail.duration', { duration: memberDuration })}</span>}
                       </div>
 
                       <div className="row t13" style={{ gap: 6 }}>
                         <StateGlyph kind={plan === null ? 'plan' : plan.current ? 'done' : 'block'} size={13} />
                         <span className="sp">
-                          {plan === null ? '没有 Plan 文件' : plan.current ? 'Plan 当前' : 'Plan 已变化'}
-                          {acceptance !== null ? ` · 验收清单 ${String(acceptance.done)} / ${String(acceptance.total)} 已勾选` : ''}
+                          {plan === null ? t('project.plan.none') : plan.current ? t('project.plan.current') : t('project.plan.changed')}
+                          {acceptance !== null ? t('project.plan.acceptance', { done: acceptance.done, total: acceptance.total }) : ''}
                         </span>
                       </div>
                       {detail.scopeCheck !== null && (
                         <div className="row t13" style={{ gap: 6 }}>
                           <StateGlyph kind={detail.scopeCheck.outOfScope.length === 0 ? 'done' : 'block'} size={13} />
                           <span className="sp">
-                            范围检查：声明 {detail.scopeCheck.declared === null ? 0 : detail.scopeCheck.declared.length} 个路径，越界 {detail.scopeCheck.outOfScope.length}
+                            {t('project.scope.summary', { declared: detail.scopeCheck.declared === null ? 0 : detail.scopeCheck.declared.length, out: detail.scopeCheck.outOfScope.length })}
                           </span>
                         </div>
                       )}
                       <div className="row t13" style={{ gap: 6 }}>
                         <StateGlyph kind={reviewTone} size={13} />
-                        <span className="sp">审核 {reviewText}</span>
+                        <span className="sp">{t('project.review.label', { state: reviewText })}</span>
                       </div>
                       <div className="row t13" style={{ gap: 6 }}>
                         <StateGlyph
                           kind={testTone}
                           size={13}
                         />
-                        <span className="sp">测试 {testText}</span>
+                        <span className="sp">{t('project.test.label', { state: testText })}</span>
                       </div>
                       <div className="row t13" style={{ gap: 6 }}>
                         <StateGlyph kind={task.workspaceState === 'merged' ? 'done' : task.workspaceState === 'removed' || task.workspaceState === 'branch_kept' ? 'idle' : 'plan'} size={13} />
-                        <span className="sp">合入 · {workspaceLabel(task)}</span>
+                        <span className="sp">{t('project.merge.label', { workspace: workspaceLabel(task, t) })}</span>
                       </div>
                       {task.blockReason !== null && (
                         <div className="v6p-banner dec">
@@ -1354,9 +1405,9 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
 
                       <div className="hr" />
                       <div className="row">
-                        <span className="cap">报告</span>
+                        <span className="cap">{t('project.reports.title')}</span>
                         <span className="sp" />
-                        <span className="t12 f3">{detail.results.length} 份</span>
+                        <span className="t12 f3">{t('project.reports.count', { count: detail.results.length })}</span>
                       </div>
                       {reportError !== null && (
                         <div className="v6p-banner bad">
@@ -1364,7 +1415,7 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                           <span className="sp">{reportError}</span>
                         </div>
                       )}
-                      {detail.results.length === 0 && <span className="t13 f3">还没有报告。</span>}
+                      {detail.results.length === 0 && <span className="t13 f3">{t('project.reports.empty')}</span>}
                       {detail.results.map((result) => (
                         <button
                           key={result.resultId}
@@ -1375,8 +1426,8 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                         >
                           <StateGlyph kind={result.verdict === 'passed' ? 'done' : result.verdict === 'failed' || result.verdict === 'blocked' ? 'block' : 'idle'} size={12} />
                           <Icon name="file" size={12} />
-                          <span className="sp ell t13">{RESULT_KIND[result.kind] ?? result.kind}{result.summary === null ? '' : ` · ${result.summary}`}</span>
-                          {reportBusy === result.resultId && <span className="t12 f3">读取中…</span>}
+                          <span className="sp ell t13">{resultKindLabel(result.kind, t)}{result.summary === null ? '' : ` · ${result.summary}`}</span>
+                          {reportBusy === result.resultId && <span className="t12 f3">{t('common.reading')}</span>}
                         </button>
                       ))}
                       {report !== null && (
@@ -1384,34 +1435,34 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
                           <div className="row">
                             <span className="mono t11 f2 ell">{report.relativePath ?? report.path}</span>
                             <span className="sp" />
-                            <button type="button" className="btn gh ic sm" aria-label="关闭报告" onClick={() => setReport(null)}>
+                            <button type="button" className="btn gh ic sm" aria-label={t('project.reports.closeAria')} onClick={() => setReport(null)}>
                               <Icon name="close" size={12} />
                             </button>
                           </div>
-                          {report.truncated && <span className="t12 c-dec">报告被截断，完整内容请到文件里查看。</span>}
+                          {report.truncated && <span className="t12 c-dec">{t('project.reports.truncated')}</span>}
                           <div className="v6p-report-body"><Markdown text={report.text} onLink={openReportLink} /></div>
                           {report.relativePath !== null && (
-                            <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>在文件里看报告</button>
+                            <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>{t('project.reports.openInFiles')}</button>
                           )}
                         </div>
                       )}
 
                       <div className="hr" />
-                      <span className="cap">结算回写</span>
+                      <span className="cap">{t('project.settlement.title')}</span>
                       {settlement === undefined ? (
-                        <span className="t13 f3">暂无结算报告。</span>
+                        <span className="t13 f3">{t('project.settlement.empty')}</span>
                       ) : (
-                        <span className="t13 f2">{settlement.summary ?? '结算报告已生成，正文在报告里。'}</span>
+                        <span className="t13 f2">{settlement.summary ?? t('project.settlement.generated')}</span>
                       )}
-                      {task.summary !== null && <span className="t13 f2">结果：{task.summary}</span>}
-                      {task.nextStep !== null && <span className="t13 f2">下一步：{task.nextStep}</span>}
-                      {task.completionResultId !== null && <span className="mono t11 f3">完成结果 {task.completionResultId}</span>}
+                      {task.summary !== null && <span className="t13 f2">{t('project.result', { summary: task.summary })}</span>}
+                      {task.nextStep !== null && <span className="t13 f2">{t('project.nextStep', { nextStep: task.nextStep })}</span>}
+                      {task.completionResultId !== null && <span className="mono t11 f3">{t('project.completionResult', { id: task.completionResultId })}</span>}
 
                       <span className="sp" />
                       <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                        <button type="button" className="btn sm" onClick={() => openSession(task.chiefSessionId)}>打开会话</button>
+                        <button type="button" className="btn sm" onClick={() => openSession(task.chiefSessionId)}>{t('project.openSession')}</button>
                         {report !== null && report.relativePath !== null && (
-                          <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>在文件里看报告</button>
+                          <button type="button" className="btn sm" onClick={() => openFile(report.relativePath as string)}>{t('project.reports.openInFiles')}</button>
                         )}
                       </div>
                     </>
@@ -1429,18 +1480,18 @@ export function ProjectPage({ rpc, projectId, tab, selected, onNavigate }: Proje
             <div className="v6p-banner bad" role="alert">
               <StateGlyph kind="block" size={13} />
               <span className="sp">{projectFile.error}</span>
-              <button type="button" className="btn sm" onClick={() => void projectFile.reload()}>重试</button>
+              <button type="button" className="btn sm" onClick={() => void projectFile.reload()}>{t('common.retry')}</button>
             </div>
           )}
           <div className="row">
-            <span className="b6">模块</span>
+            <span className="b6">{t('project.modules.title')}</span>
             <span className="sp" />
             <button type="button" className="v6p-file-link mono t12" onClick={() => openFile('.dev/PROJECT.md')}>.dev/PROJECT.md</button>
           </div>
-          {projectFile.loading && <div className="v6p-empty">正在读取 .dev/PROJECT.md…</div>}
+          {projectFile.loading && <div className="v6p-empty">{t('project.modules.readingFile')}</div>}
           {!projectFile.loading && modules === null && (
             <div className="v6p-empty">
-              {projectFile.error !== null ? '模块表读取失败。' : '「模块」章节还没有 Markdown 表格。'}
+              {projectFile.error !== null ? t('project.modules.readFailed') : t('project.modules.noTable')}
             </div>
           )}
           {!projectFile.loading && modules !== null && (

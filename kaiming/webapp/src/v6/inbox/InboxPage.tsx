@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { newRequestId, RpcClient, RpcError } from '../data/rpc';
 import { StateGlyph } from '../design/Icon';
-import '../project/project-pages.css';
+import { roleLabel } from '../chat/task-view';
+import { useI18n } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/I18nProvider';
 
 export interface InboxPageProps {
   readonly rpc: RpcClient;
@@ -41,22 +43,20 @@ interface TaskMeta {
   readonly status: string;
 }
 
-const ROLE_LABEL: Record<string, string> = {
-  chief: '主管',
-  designer: '设计',
-  developer: '开发',
-  reviewer: '审核',
-  tester: '测试',
-  settler: '结算',
-  investigator: '调查',
-};
-
-const OPTION_LABEL: Record<string, string> = {
-  allow_once: '允许这一次',
-  allow: '允许',
-  reject: '拒绝',
-  trust_session: '本会话完全信任',
-};
+function optionLabel(option: string, t: Translate): string {
+  switch (option) {
+    case 'allow_once':
+      return t('inbox.option.allowOnce');
+    case 'allow':
+      return t('inbox.option.allow');
+    case 'reject':
+      return t('inbox.option.reject');
+    case 'trust_session':
+      return t('inbox.option.trustSession');
+    default:
+      return option;
+  }
+}
 
 function useVisiblePoll(read: () => Promise<void>, everyMs = 5000): void {
   useEffect(() => {
@@ -133,6 +133,7 @@ function useInteractionContext(
   readonly taskById: Readonly<Record<string, TaskMeta | null>>;
   readonly roleById: Readonly<Record<string, string | null>>;
 } {
+  const { t } = useI18n();
   const [taskById, setTaskById] = useState<Record<string, TaskMeta | null>>({});
   const [roleById, setRoleById] = useState<Record<string, string | null>>({});
   const signature = interactions
@@ -167,7 +168,7 @@ function useInteractionContext(
       sessionIds.map(async (sessionId) => {
         try {
           const read = await rpc.call<{ session: { roleId: string } }>('session.get', { projectId, sessionId });
-          return [sessionId, ROLE_LABEL[read.session.roleId] ?? read.session.roleId] as const;
+          return [sessionId, roleLabel(read.session.roleId, t)] as const;
         } catch {
           return [sessionId, null] as const;
         }
@@ -187,20 +188,20 @@ function useInteractionContext(
     // The signature changes only when a question's task or source session changes; task/role
     // maps are merged, never read here, so a resolved read cannot retrigger this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rpc, projectId, signature]);
+  }, [rpc, projectId, signature, t]);
 
   return { taskById, roleById };
 }
 
-function rowsFor(interaction: InteractionView): readonly { readonly label: string; readonly value: string | boolean }[] {
+function rowsFor(interaction: InteractionView, t: Translate): readonly { readonly label: string; readonly value: string | boolean }[] {
   if (interaction.method === 'confirm') {
     return [
-      { label: '确认', value: true },
-      { label: '拒绝', value: false },
+      { label: t('common.confirm'), value: true },
+      { label: t('inbox.option.reject'), value: false },
     ];
   }
   if (interaction.method === 'select') {
-    return (interaction.options ?? []).map((option) => ({ label: OPTION_LABEL[option] ?? option, value: option }));
+    return (interaction.options ?? []).map((option) => ({ label: optionLabel(option, t), value: option }));
   }
   return [];
 }
@@ -210,33 +211,33 @@ function responseFor(method: string, value: string | boolean): unknown {
   return { value };
 }
 
-function echoOf(response: unknown): string {
+function echoOf(response: unknown, t: Translate): string {
   if (typeof response === 'object' && response !== null) {
     const record = response as Record<string, unknown>;
     if (typeof record['value'] === 'string') return record['value'];
-    if (typeof record['confirmed'] === 'boolean') return record['confirmed'] ? '允许' : '拒绝';
+    if (typeof record['confirmed'] === 'boolean') return record['confirmed'] ? t('inbox.echo.allow') : t('inbox.echo.reject');
   }
   return '—';
 }
 
-function answerErrorText(error: unknown): string {
+function answerErrorText(error: unknown, t: Translate): string {
   const text = error instanceof Error ? error.message : String(error);
   if (!(error instanceof RpcError)) return text;
-  if (error.code === 'INTERACTION_STALE') return `这个提问已失效：${text}`;
-  if (error.code === 'VERSION_CONFLICT') return `这个提问已经被更新：${text}`;
-  if (error.code === 'FORBIDDEN') return `这条提问属于另一个主管会话：${text}`;
+  if (error.code === 'INTERACTION_STALE') return t('inbox.error.stale', { text });
+  if (error.code === 'VERSION_CONFLICT') return t('inbox.error.conflict', { text });
+  if (error.code === 'FORBIDDEN') return t('inbox.error.forbidden', { text });
   return text;
 }
 
-function waitedText(createdAt: string, now: number): string {
+function waitedText(createdAt: string, now: number, t: Translate): string {
   const start = new Date(createdAt).getTime();
   if (Number.isNaN(start) || start < 0) return '';
   const minutes = Math.floor(Math.max(0, now - start) / 60_000);
-  if (minutes < 1) return '不到 1 分钟';
-  if (minutes < 60) return `${String(minutes)} 分钟`;
+  if (minutes < 1) return t('inbox.waited.lessThanMinute');
+  if (minutes < 60) return t('inbox.waited.minutes', { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${String(hours)} 小时`;
-  return `${String(Math.floor(hours / 24))} 天`;
+  if (hours < 24) return t('inbox.waited.hours', { count: hours });
+  return t('inbox.waited.days', { count: Math.floor(hours / 24) });
 }
 
 function projectNameOf(realPath: string): string {
@@ -249,6 +250,7 @@ function inboxHref(projectId: string): string {
 }
 
 export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.Element {
+  const { t } = useI18n();
   const { interactions, loading, error, reload } = useInteractions(rpc, projectId);
   const { projects, error: projectsError } = useProjects(rpc);
   const { taskById, roleById } = useInteractionContext(rpc, projectId, interactions);
@@ -276,7 +278,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
 
   const visible = interactions.filter((interaction) => answered[interaction.interactionId] !== true);
   const currentProject = projects.find((project) => project.projectId === projectId);
-  const currentName = currentProject === undefined ? '当前项目' : projectNameOf(currentProject.realPath);
+  const currentName = currentProject === undefined ? t('inbox.currentProject') : projectNameOf(currentProject.realPath);
   const others = projects.filter(
     (project) => project.projectId !== projectId && (project.pendingDecisions ?? 0) > 0,
   );
@@ -304,10 +306,10 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
         { requestId: newRequestId('answer') },
       );
       setAnswered((previous) => ({ ...previous, [id]: true }));
-      setReceipt({ title: interaction.title, echo: echoOf(response) });
+      setReceipt({ title: interaction.title, echo: echoOf(response, t) });
       reload();
     } catch (cause) {
-      setErrors((previous) => ({ ...previous, [id]: answerErrorText(cause) }));
+      setErrors((previous) => ({ ...previous, [id]: answerErrorText(cause, t) }));
       // A stale revision or a raced answer is corrected by the next read; the card and its draft
       // stay exactly where they are.
       reload();
@@ -322,7 +324,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
 
   const submit = (interaction: InteractionView): void => {
     const id = interaction.interactionId;
-    const rows = rowsFor(interaction);
+    const rows = rowsFor(interaction, t);
     const customMode =
       custom[id] === true ||
       interaction.method === 'input' ||
@@ -345,18 +347,18 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
   return (
     <main className="col sp v6p-page" data-testid="v6-inbox-page">
       <div className="row v6p-page-head">
-        <span className="t20 b6">等你决定</span>
-        <span className="v6p-inbox-head-meta">{currentName} · {loading ? '读取中…' : `${String(visible.length)} 件`}</span>
+        <span className="t20 b6">{t('inbox.title')}</span>
+        <span className="v6p-inbox-head-meta">{loading ? t('inbox.meta.reading', { name: currentName }) : t('inbox.meta.count', { name: currentName, count: visible.length })}</span>
         <span className="sp" />
         {otherTotal > 0 && (
           <button type="button" className="v6p-other" onClick={() => onNavigate(otherHref)}>
             <StateGlyph kind="decide" size={12} />
             <span className="ell">
               {others.length === 1
-                ? `${projectNameOf(firstOther?.realPath ?? '')} 还有 ${String(otherTotal)} 件`
-                : `其他 ${String(others.length)} 个项目还有 ${String(otherTotal)} 件`}
+                ? t('inbox.other.one', { name: projectNameOf(firstOther?.realPath ?? ''), count: otherTotal })
+                : t('inbox.other.many', { projects: others.length, count: otherTotal })}
             </span>
-            <span className="f2">切换 ›</span>
+            <span className="f2">{t('inbox.switch')}</span>
           </button>
         )}
       </div>
@@ -365,30 +367,30 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
         <div className="v6p-banner bad" role="alert">
           <StateGlyph kind="block" size={13} />
           <span className="sp">{error}</span>
-          <button type="button" className="btn sm" onClick={reload}>重试</button>
+          <button type="button" className="btn sm" onClick={reload}>{t('common.retry')}</button>
         </div>
       )}
       {projectsError !== null && otherTotal === 0 && (
-        <span className="t12 f3">其他项目的待决定数量读取失败：{projectsError}</span>
+        <span className="t12 f3">{t('inbox.projectsError', { reason: projectsError })}</span>
       )}
 
       {receipt !== null && (
         <div className="v6p-inbox-receipt" role="status">
           <StateGlyph kind="done" size={13} />
-          <span className="ell sp">答复已收到：{receipt.echo} · {receipt.title}</span>
-          <span className="t12">执行结果会随后单独显示。</span>
+          <span className="ell sp">{t('inbox.receipt', { echo: receipt.echo, title: receipt.title })}</span>
+          <span className="t12">{t('inbox.receiptHint')}</span>
         </div>
       )}
 
-      {loading && visible.length === 0 && <div className="v6p-empty">正在读取这个项目的待答问题…</div>}
+      {loading && visible.length === 0 && <div className="v6p-empty">{t('inbox.loading')}</div>}
       {!loading && visible.length === 0 && error === null && (
-        <div className="v6p-empty">这个项目目前没有待答问题。</div>
+        <div className="v6p-empty">{t('inbox.empty')}</div>
       )}
 
       <div className="v6p-inbox-list">
         {visible.map((interaction) => {
           const id = interaction.interactionId;
-          const rows = rowsFor(interaction);
+          const rows = rowsFor(interaction, t);
           const customMode =
             custom[id] === true ||
             interaction.method === 'input' ||
@@ -401,13 +403,13 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
           const role = roleById[interaction.sourceSessionId] ?? null;
           const text = `${interaction.title} ${interaction.message ?? ''}`;
           const destructive = /删除|delete|git clean|移除|丢弃/i.test(text);
-          const label = destructive ? '删除确认' : interaction.method === 'confirm' ? '确认' : '问题';
+          const label = destructive ? t('inbox.label.deleteConfirm') : interaction.method === 'confirm' ? t('common.confirm') : t('inbox.label.question');
           const metaParts: string[] = [];
           if (task !== null && task.goal !== interaction.title) metaParts.push(task.goal);
           if (interaction.taskId !== null) metaParts.push(interaction.taskId);
           if (role !== null) metaParts.push(role);
-          const waited = waitedText(interaction.createdAt, now);
-          if (waited !== '') metaParts.push(`等了 ${waited}`);
+          const waited = waitedText(interaction.createdAt, now, t);
+          if (waited !== '') metaParts.push(t('inbox.waited', { duration: waited }));
 
           return (
             <article
@@ -467,7 +469,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
 
               {isDeferred ? (
                 <div className="row v6p-qactions">
-                  <span className="t12 f3">已稍后。问题仍保留，处理完别的再回来。</span>
+                  <span className="t12 f3">{t('inbox.deferred')}</span>
                   <span className="sp" />
                   <button
                     type="button"
@@ -478,10 +480,10 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                       return next;
                     })}
                   >
-                    现在回答
+                    {t('inbox.answerNow')}
                   </button>
                   <button type="button" className="btn gh sm" onClick={() => onNavigate(chatHrefFor(projectId, interaction.sourceSessionId))}>
-                    进入会话
+                    {t('inbox.openSession')}
                   </button>
                 </div>
               ) : (
@@ -515,7 +517,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                           onClick={() => setCustom((previous) => ({ ...previous, [id]: true }))}
                         >
                           <span className="kbd">{rows.length + 1}</span>
-                          <span className="t13 b5">自行输入…</span>
+                          <span className="t13 b5">{t('inbox.custom')}</span>
                         </button>
                       )}
                     </div>
@@ -526,8 +528,8 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                       <label className="fld">
                         <input
                           value={draft}
-                          placeholder={interaction.placeholder ?? '输入答复…'}
-                          aria-label={`答复：${interaction.title}`}
+                          placeholder={interaction.placeholder ?? t('inbox.placeholder')}
+                          aria-label={t('inbox.answerAria', { title: interaction.title })}
                           disabled={isBusy}
                           autoFocus={custom[id] === true && interaction.method === 'select'}
                           onChange={(event) => setDrafts((previous) => ({ ...previous, [id]: event.target.value }))}
@@ -561,10 +563,10 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                       disabled={isBusy || (customMode && draft.trim() === '')}
                       onClick={() => submit(interaction)}
                     >
-                      {isBusy ? '发送中…' : '确认'}
+                      {isBusy ? t('inbox.sending') : t('common.confirm')}
                     </button>
                     <button type="button" className="v6p-later" onClick={() => setDeferred((previous) => ({ ...previous, [id]: true }))}>
-                      稍后
+                      {t('inbox.later')}
                     </button>
                     <span className="sp" />
                     <button
@@ -573,7 +575,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                       style={{ border: 0, background: 'transparent', textDecoration: 'underline', textUnderlineOffset: 2 }}
                       onClick={() => onNavigate(chatHrefFor(projectId, interaction.sourceSessionId))}
                     >
-                      进入会话
+                      {t('inbox.openSession')}
                     </button>
                   </div>
                 </>
@@ -585,7 +587,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
 
       {currentProject !== undefined && (currentProject.residualCount ?? 0) > 0 && (
         <div className="v6p-inbox-look">
-          <span className="cap">也需要你看一眼</span>
+          <span className="cap">{t('inbox.alsoLook')}</span>
           <button
             type="button"
             className="row card"
@@ -594,16 +596,16 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
           >
             <StateGlyph kind="decide" size={13} />
             <span className="sp">
-              Git 工作区有 {currentProject.residualCount} 个残留
-              {(currentProject.worktreeCount ?? 0) > 0 ? ` · ${String(currentProject.worktreeCount)} 个 Worktree` : ''}
+              {t('inbox.residual', { count: currentProject.residualCount ?? 0 })}
+              {(currentProject.worktreeCount ?? 0) > 0 ? t('inbox.residualWorktrees', { count: currentProject.worktreeCount ?? 0 }) : ''}
             </span>
-            <span className="t12 f2">去处理 ›</span>
+            <span className="t12 f2">{t('inbox.review')}</span>
           </button>
         </div>
       )}
 
       <span className="v6p-inbox-foot">
-        答复直接回到提问的成员；答复已收到和执行结果会分开显示。处理完这里，工作会自己继续。
+        {t('inbox.foot')}
       </span>
     </main>
   );

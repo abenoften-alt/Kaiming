@@ -1,12 +1,14 @@
 import type { JSX } from 'react';
 import type { SessionActivity } from '../data/stream';
 import { StateGlyph } from '../design/Icon';
+import { useI18n } from '../i18n/I18nProvider';
 
 /**
  * One line for the whole turn, not only the gaps between messages. The old transcript hid it while
  * an assistant message was streaming, which is exactly when work is happening.
  */
 export function WorkingLine({ busy, subject = 'chief' }: { readonly busy: SessionActivity; readonly subject?: 'chief' | 'member' }): JSX.Element | null {
+  const { t } = useI18n();
   if (busy === 'idle') return null;
   const stopping = busy === 'stopping';
   const queued = busy === 'queued';
@@ -27,10 +29,10 @@ export function WorkingLine({ busy, subject = 'chief' }: { readonly busy: Sessio
         </span>
       )}
       <span className="b5">
-        {queued ? '已排队' : stopping ? '正在停止' : subject === 'member' ? '成员运行中' : '主管运行中'}
+        {queued ? t('chat.working.queued') : stopping ? t('chat.working.stopping') : subject === 'member' ? t('chat.working.memberRunning') : t('chat.working.chiefRunning')}
       </span>
       <span className="working-hint">
-        {queued ? '等待当前输入结束' : stopping ? '等当前输入停稳' : '等待模型或成员'}
+        {queued ? t('chat.working.queuedHint') : stopping ? t('chat.working.stoppingHint') : t('chat.working.hint')}
       </span>
     </div>
   );

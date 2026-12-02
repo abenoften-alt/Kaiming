@@ -76,7 +76,7 @@ test('pausing a Task immediately shows a disabled pending control', async ({ pag
       sessionStorage.setItem('kaiming.sessionId', value.sessionId);
       localStorage.setItem('kaiming.locale', 'en');
     }, { projectPath: harness.project?.projectPath ?? '', sessionId: harness.project?.sessionId ?? '' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     const pause = page.locator('[data-testid="task-pause"]');
     await expect(pause).toBeVisible({ timeout: 20_000 });

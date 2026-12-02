@@ -580,3 +580,14 @@
 **验证**：独立 Test 记录 `npm --prefix kaiming test` 77 文件 / 806 用例通过，定向 5 文件 66/66；typecheck、check:prompts 15/15、build 通过。一次并行负载复跑出现既有 `git-commit-gate` 的 5s 超时，该文件单跑 30/30，属测试负载问题，不计为本次行为通过。`test/session-spawn.test.ts` 覆盖取消、超限、MCP、忙会话、无 UI、非 Git 双目标、closed/claimed/not-ready/design producer、确认后竞态、第二目标写入回滚、稳定幂等/冲突、首条输入建 Task、task list；`test/session-spawn-entry.test.ts` 用真实 workbench + stub 模型确认交互、提交后会话与 `invalidate{entity:'session'}`。临时 `/v6` 实测（未碰生产数据）：登录、发送、确认卡、点击确认后左栏即时出现新会话，当前会话仍为“还没有 Task”，未刷新；独立 Test 另用两目标 Git/stub 路径观察 1→3、两输入执行。提示词 v15 文本与语言检查通过，真实模型排期行为未验证。独立 Review/Test 均 PASS，报告见 `.dev/work/parallel-chief-launch-20261202/{review,test}.md`。
 
 **边界**：真实浏览器覆盖单目标非 Git 与独立 Test 的两目标 stub 路径；两路真实合流未执行。确认到事务之间的 backlog 抢占窗口由首次 `task(op=create)` 的现有 claim 报错处理，无预占表。P3-3 `waiting_user` 恢复配额边界仍登记。
+
+### 2026-12-02 · v6 默认入口、稳定项目标签与多语言
+
+**问题**：v6 的顶栏项目标签按当前/运行/最近活动重排，点击项目后标签会跳到最前，用户看到“飘来飘去”；根地址仍挂 classic；v6 文案全是硬编码中文， Appearance 语言/密度按钮只读。
+
+**实现**：`main.tsx` 将 `/` 默认挂载 v6，classic 保留 `/classic` 及旧业务路由；classic router 在 `/classic` 下保留前缀，reload 不会被规范回 `/`。`TopBar` 删除活动排序，项目标签改为稳定用户集合（最多 4）；`+` 打开切换器并追加，`−` 收起一个非当前标签（不删除项目/会话/数据），切换只改高亮与 `aria-current`，不改变宽度/位置。新增 `webapp/src/v6/i18n/`：浏览器语言检测、`localStorage['kaiming.locale']`、`<html lang>`、模块化 en/zh-CN catalog、`{name}` 插值、`checkCatalog`/`diffCatalogs`；Appearance 语言按钮启用并即时切换；v6 shell、登录、聊天、项目/Inbox/文件/工作区、设置/欢迎全部用户可见文案迁移；技术事实不翻译。共享阶段/状态/角色/成员标签改为显式 `Translate`。
+
+**验证**：`npm --prefix webapp run typecheck`、`build` 通过；webapp `30 文件 / 189 用例` 通过。`browser/v6-html.spec.ts` 14/14，包含 `/` 默认 v6、两项目标签 bounding box 不变、`+/-`、`−` 后的 count/移除/恢复、reload 后标签不塌缩、英文 shell + 项目页断言；classic `smoke/project/project-per-tab` 16/16 通过 `/classic` 入口、旧业务路由与 reload。全量浏览器 90 跑为 85/90：2 个失败是 classic 文件画布仍断言旧根 URL，改为 `/classic` 后单跑 2/2；3 个失败是已登记的 classic 既有债务（task-strip、status-bar model width、report md-body，见 `.dev/work/v6-ui-refactor-20261128/test.md`），不归因本次。全量服务端 `77 文件` 为 76/77，仅 `test/git-commit-gate.test.ts` 在并行负载下 2 个 5s 超时，单跑 30/30；`test/web-i18n-keys.test.ts` 4/4（含 v6 catalog key/placeholder 对齐）；`test/v6-i18n.test.ts` 覆盖浏览器语言检测、无效存储、抛异常的 localStorage。`App` 初始化取前 4 + 当前项目，active effect 等初始化完成后再追加，reload 不塌缩为单标签。
+独立 Test `PASS`：`webapp` typecheck、30 文件 / 189 用例、build、`browser/v6-html.spec.ts` 14/14、classic smoke/project 14/14、`test/web-i18n-keys.test.ts` 4/4；独立浏览器/catalog harness 56/56，覆盖 reload 保留首四+当前、第五项目 cap、失败打开不改标签、`−` 非当前移除与恢复、en-US/zh-CN 默认与持久化、blocked localStorage、技术事实不翻译、320/390 无横向溢出、删除/额外 key 负向控制。独立 Review 最终 `PASS`：reload 竞态已修复，前轮 P1/P2 全部关闭；剩余仅 P3 未阻断（少量 count=1 英文语法、project.list 失败时的标签降级、未提交 320 英文断言、合成 catalog 负向控制）。报告见 `.dev/work/v6-nav-default-i18n-20261202/{test,review}.md`。
+
+**边界**：`− 项目` 只收起顶栏标签，不是删除项目；项目标签集合不落服务端；classic 仍保留兼容入口，不删除 classic 代码。密度仍只有舒适档，未在本轮扩展。

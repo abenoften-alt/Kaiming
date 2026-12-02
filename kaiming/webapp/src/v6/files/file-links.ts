@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { toast } from '../data/toast';
+import { useI18n } from '../i18n/I18nProvider';
 import { fileHref, resolveLink } from './link-target';
 
 /**
@@ -14,6 +15,7 @@ export function useMarkdownFileLinks(
   taskId: string | null,
   onNavigate: (path: string) => void,
 ): (href: string) => boolean {
+  const { t } = useI18n();
   return useCallback(
     (href: string): boolean => {
       const target = resolveLink(href, projectRoot);
@@ -23,12 +25,12 @@ export function useMarkdownFileLinks(
         return true;
       }
       if (target.kind === 'outside') {
-        toast(`该路径不在当前项目内：${target.path}`, 'error');
+        toast(t('files.outside', { path: target.path }), 'error');
         return true;
       }
       onNavigate(fileHref(projectId, target.path, target.line, taskId));
       return true;
     },
-    [projectId, projectRoot, taskId, onNavigate],
+    [projectId, projectRoot, taskId, onNavigate, t],
   );
 }

@@ -6,6 +6,7 @@ import { rosterGroupsOf } from './roster';
 import { phaseLabel, taskStatusLabel } from './labels';
 import { Elapsed } from './Elapsed';
 import { flowMembersOf, isTerminalStatus, statusKindOf, taskEndedAt } from './task-view';
+import { useI18n } from '../i18n/I18nProvider';
 
 export interface TaskStripProps {
   readonly detail: TaskDetail;
@@ -22,6 +23,7 @@ export interface TaskStripProps {
  * ledger holds the detail; this strip is the always-visible outline.
  */
 export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume, pending }: TaskStripProps): JSX.Element | null {
+  const { t } = useI18n();
   const { task, members } = detail;
   if (isTerminalStatus(task.status)) return null;
 
@@ -33,15 +35,15 @@ export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume,
   const running = members.filter((member) => member.activity === 'processing').length;
   const statusKind = statusKindOf(task.status);
   const state =
-    pending === 'cancel' ? { kind: 'dec' as const, label: '取消中' }
-      : pending === 'pause' ? { kind: 'run' as const, label: '暂停中' }
-      : pending === 'resume' ? { kind: 'run' as const, label: '继续中' }
-        : task.status === 'pausing' ? { kind: 'run' as const, label: '暂停中' }
-          : task.status === 'cancelling' ? { kind: 'dec' as const, label: '取消中' }
-            : task.status === 'waiting' ? { kind: 'dec' as const, label: pendingQuestions > 0 ? '等你回答' : '等待中' }
-              : task.status === 'paused' ? { kind: 'dec' as const, label: taskStatusLabel(task.status) }
-                : pendingQuestions > 0 ? { kind: 'dec' as const, label: '等你回答' }
-                  : { kind: 'run' as const, label: running > 0 ? `${running} 名成员运行中` : '主管正在推进' };
+    pending === 'cancel' ? { kind: 'dec' as const, label: t('chat.control.cancelling') }
+      : pending === 'pause' ? { kind: 'run' as const, label: t('chat.control.pausing') }
+      : pending === 'resume' ? { kind: 'run' as const, label: t('chat.control.resuming') }
+        : task.status === 'pausing' ? { kind: 'run' as const, label: t('common.status.pausing') }
+          : task.status === 'cancelling' ? { kind: 'dec' as const, label: t('common.status.cancelling') }
+            : task.status === 'waiting' ? { kind: 'dec' as const, label: pendingQuestions > 0 ? t('common.taskStatus.waiting') : t('task.state.waiting') }
+              : task.status === 'paused' ? { kind: 'dec' as const, label: taskStatusLabel(task.status, t) }
+                : pendingQuestions > 0 ? { kind: 'dec' as const, label: t('common.taskStatus.waiting') }
+                  : { kind: 'run' as const, label: running > 0 ? t('chat.taskLive.membersRunning', { count: running }) : t('chat.taskLive.chiefWorking') };
 
   return (
     <div className="task-strip" data-testid="v6-task-strip">
@@ -62,7 +64,7 @@ export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume,
                 {...(here ? { 'aria-current': 'step' } : {})}
               >
                 <span className="v6-phase-dot" aria-hidden="true">{step.done ? '✓' : undefined}</span>
-                <span className="v6-phase-name">{phaseLabel(step.phase)}{step.round > 1 ? <span className="v6-phase-round"> ×{step.round}</span> : null}</span>
+                <span className="v6-phase-name">{phaseLabel(step.phase, t)}{step.round > 1 ? <span className="v6-phase-round"> ×{step.round}</span> : null}</span>
               </li>
             );
           })}
@@ -76,11 +78,11 @@ export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume,
         <span className={`st ${state.kind === 'dec' ? 'dec' : statusKind}`}>{state.label}</span>
         {pending === 'cancel' || task.status === 'cancelling' ? null : task.status === 'paused' ? (
           <button type="button" className="btn sm" disabled={pending !== null} onClick={onResume} data-testid="v6-task-resume">
-            {pending === 'resume' ? '继续中' : '继续'}
+            {pending === 'resume' ? t('chat.control.resuming') : t('chat.control.resume')}
           </button>
         ) : (
           <button type="button" className="btn sm" disabled={pending !== null || task.status === 'pausing'} onClick={onPause} data-testid="v6-task-pause">
-            {pending === 'pause' || task.status === 'pausing' ? '暂停中' : '暂停'}
+            {pending === 'pause' || task.status === 'pausing' ? t('chat.control.pausing') : t('chat.control.pause')}
           </button>
         )}
       </div>

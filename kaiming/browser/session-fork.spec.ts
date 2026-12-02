@@ -15,7 +15,7 @@ test('forks the open conversation and selects the copy', async ({ page }) => {
       sessionStorage.setItem('kaiming.sessionId', seed.sessionId);
       localStorage.setItem('kaiming.locale', 'en');
     }, { projectPath: project.projectPath, sessionId: project.sessionId });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 

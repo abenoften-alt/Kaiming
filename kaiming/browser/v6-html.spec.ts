@@ -1,8 +1,14 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { loginThroughUi, startHarness, type Harness } from './harness.ts';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loginThroughUi, seedProjectSession, startHarness, type Harness } from './harness.ts';
 
 async function boot(page: Page, harness: Harness): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('kaiming.locale', 'zh-CN');
+  });
   const project = harness.project;
   if (project === null) throw new Error('the v6 browser suite needs a seeded project');
   await page.goto(`${harness.baseUrl}/v6?project=${encodeURIComponent(project.projectId)}`, { waitUntil: 'domcontentloaded' });
@@ -10,6 +16,97 @@ async function boot(page: Page, harness: Harness): Promise<void> {
   await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('[data-testid="v6-rail"]')).toBeVisible({ timeout: 20_000 });
 }
+
+test('v6 is the default at / and switching projects never moves their tabs', async ({ page }) => {
+  const harness = await startHarness();
+  const secondDir = mkdtempSync(join(tmpdir(), 'kaiming-v6-tabs-'));
+  try {
+    if (harness.project === null) throw new Error('the v6 tab test needs a seeded project');
+    mkdirSync(secondDir, { recursive: true });
+    const second = await seedProjectSession(harness.baseUrl, harness.accessPassword, secondDir);
+
+    // The bare root is v6 now; the classic shell lives at /classic.
+    await page.addInitScript(() => {
+      localStorage.setItem('kaiming.locale', 'zh-CN');
+    });
+    await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await loginThroughUi(page, harness.accessPassword);
+    await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/v6/);
+
+    const tabs = page.locator('[data-testid="v6-top"] .project-tab');
+    await expect(tabs).toHaveCount(2);
+    const before = await tabs.evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return { x: Math.round(box.x), width: Math.round(box.width) };
+    }));
+    await page.locator(`[data-project-id="${second.projectId}"]`).click();
+    await expect(page.locator(`[data-project-id="${second.projectId}"]`)).toHaveClass(/on/);
+    const after = await tabs.evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return { x: Math.round(box.x), width: Math.round(box.width) };
+    }));
+    expect(after).toEqual(before);
+
+    // + opens the add/switch surface; − removes a non-current tab without deleting the project.
+    await page.locator('[data-testid="v6-add-project-tab"]').click();
+    await expect(page.getByRole('dialog', { name: '切换项目' })).toBeVisible();
+    await page.locator('.dialog-backdrop').click({ position: { x: 1, y: 1 } });
+    await expect(page.getByRole('dialog', { name: '切换项目' })).toHaveCount(0);
+    await page.locator('[data-testid="v6-remove-project-tab"]').click();
+    await expect(tabs).toHaveCount(1);
+    await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-project-id="${second.projectId}"]`)).toHaveClass(/on/);
+    const secondName = second.projectPath.split('/').filter(Boolean).pop() ?? '';
+    await expect(page.locator('[data-testid="v6-rail"]')).toContainText(secondName);
+    const originalName = harness.project.projectPath.split('/').filter(Boolean).pop() ?? '';
+    await page.locator('[data-testid="v6-add-project-tab"]').click();
+    await page.locator('.switcher-row').filter({ hasText: originalName }).first().click();
+    await expect(tabs).toHaveCount(2);
+    await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveClass(/on/);
+
+    // A reload must keep the remembered project and both tabs, not collapse to the active one.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
+    await expect(tabs).toHaveCount(2);
+    await expect(page.locator(`[data-project-id="${harness.project.projectId}"]`)).toHaveClass(/on/);
+  } finally {
+    await harness.close();
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+});
+
+test('language switches the whole v6 shell without a reload', async ({ page }) => {
+  const harness = await startHarness();
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('kaiming.locale', 'en');
+    });
+    if (harness.project === null) throw new Error('the language test needs a seeded project');
+    await page.goto(`${harness.baseUrl}/v6?project=${encodeURIComponent(harness.project.projectId)}`, { waitUntil: 'domcontentloaded' });
+    await loginThroughUi(page, harness.accessPassword);
+    await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-testid="v6-rail"]')).toContainText('Chat');
+
+    await page.locator('[data-testid="v6-settings-button"]').click();
+    await page.locator('[data-testid="settings-tab-appearance"]').click();
+    await page.locator('[data-testid="language-zh"]').click();
+    await expect(page.locator('[data-testid="appearance"]')).toContainText('外观');
+    await page.locator('[data-testid="settings-back"]').click();
+    await expect(page.locator('[data-testid="v6-rail"]')).toContainText('对话');
+    await page.locator('[data-testid="v6-settings-button"]').click();
+    await page.locator('[data-testid="settings-tab-appearance"]').click();
+    await page.locator('[data-testid="language-en"]').click();
+    await page.locator('[data-testid="settings-back"]').click();
+    await expect(page.locator('[data-testid="v6-rail"]')).toContainText('Chat');
+    if (harness.project === null) throw new Error('the language test needs a seeded project');
+    await page.goto(`${harness.baseUrl}/v6/project?tab=board&project=${encodeURIComponent(harness.project.projectId)}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="v6-project-page"]')).toContainText('Project');
+    await expect(page.locator('[data-testid="v6-project-page"]')).toContainText('No backlog items yet');
+  } finally {
+    await harness.close();
+  }
+});
 
 test('v6 renders every page from the real project', async ({ page }) => {
   const harness = await startHarness();
@@ -41,7 +138,7 @@ test('v6 renders every page from the real project', async ({ page }) => {
     await page.goto(`${harness.baseUrl}/v6/settings/providers?project=${harness.project?.projectId ?? ''}`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-testid="v6-settings"]')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('[data-testid="providers"]')).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('[data-testid="providers"]')).toContainText('Providers');
+    await expect(page.locator('[data-testid="providers"]')).toContainText('服务商');
 
     await page.goto(`${harness.baseUrl}/v6/welcome`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-testid="v6-welcome"]')).toBeVisible({ timeout: 20_000 });

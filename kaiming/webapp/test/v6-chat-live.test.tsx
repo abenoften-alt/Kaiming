@@ -2,14 +2,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { TaskDetail } from '../src/v6/data/slot';
+import { I18nProvider } from '../src/v6/i18n/I18nProvider';
 import { ThinkingBlock } from '../src/v6/chat/ThinkingBlock';
 import { WorkingLine } from '../src/v6/chat/WorkingLine';
 import { TaskStrip } from '../src/v6/chat/TaskStrip';
 import { TaskLive } from '../src/v6/chat/TaskLive';
 import { TaskLedger } from '../src/v6/chat/TaskLedger';
 
-function render(node: ReactNode): string {
-  return renderToStaticMarkup(<div className="v6"><div className="km">{node}</div></div>);
+function render(node: ReactNode, locale: 'en' | 'zh-CN' = 'zh-CN'): string {
+  return renderToStaticMarkup(
+    <I18nProvider locale={locale} onLocale={() => undefined}>
+      <div className="v6"><div className="km">{node}</div></div>
+    </I18nProvider>,
+  );
 }
 
 function detail(overrides: { status?: string; phase?: string; members?: TaskDetail['members']; results?: TaskDetail['results'] } = {}): TaskDetail {
@@ -57,6 +62,10 @@ describe('v6 chat live surfaces', () => {
     const done = render(<ThinkingBlock text="先确认状态" live={false} />);
     expect(done).toContain('思考 · 5 字');
     expect(done).not.toContain('think live');
+
+    const english = render(<ThinkingBlock text="先确认状态" live={false} />, 'en');
+    expect(english).toContain('Thinking · 5 chars');
+    expect(english).not.toContain('思考');
   });
 
   it('shows three animated dots for the whole running turn and a still line while stopping', () => {

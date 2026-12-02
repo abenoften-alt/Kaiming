@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 import type { ChiefSessionApi } from '../data/useSession';
 import { ContextMeter } from './ContextMeter';
 import type { WorkspaceApi } from '../data/useWorkspace';
@@ -44,8 +45,9 @@ interface AnswerState {
 }
 
 export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNavigate }: ChatScreenProps): JSX.Element {
+  const { t } = useI18n();
   const row = workspace.sessions.find((entry) => entry.sessionId === sessionId) ?? null;
-  const title = row?.title ?? titleOf(session);
+  const title = row?.title ?? titleOf(session, t);
   const revision = row?.revision ?? null;
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -162,7 +164,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
     return () => { cancelled = true; };
   }, [rpc, projectId, sessionId, session.slot.busy]);
 
-  const rows = useMemo(() => buildChatRows(session.slot.items), [session.slot.items]);
+  const rows = useMemo(() => buildChatRows(session.slot.items, t), [session.slot.items, t]);
   const pending = session.slot.pending.filter((interaction) => interaction.resolved !== true);
   const activeInteraction = pending[0] ?? null;
   const answer = activeInteraction === null ? undefined : answers[activeInteraction.interactionId];
@@ -178,7 +180,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
 
   const retryFailedInput = async (): Promise<void> => {
     if (lastUserText === null) {
-      session.notify('这次失败没有可重试的文本输入，请重新输入。', 'error');
+      session.notify(t('chat.retryNoText'), 'error');
       return;
     }
     try {
@@ -210,7 +212,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const openTask = async (taskId: string): Promise<void> => {
     const detail = await session.refreshTask(taskId);
     if (detail === null) {
-      session.notify('这个 Task 读取不到。', 'error');
+      session.notify(t('chat.taskUnreadable'), 'error');
       return;
     }
     setLedgerOpen(true);
@@ -222,7 +224,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
     const result = detail.results.find((entry) => entry.resultId === resultId);
     try {
       const read = await rpc.call<{ text: string }>('task.report.get', { projectId, taskId: detail.task.taskId, resultId });
-      setReport({ title: result?.summary ?? result?.label ?? result?.kind ?? '报告', text: read.text });
+      setReport({ title: result?.summary ?? result?.label ?? result?.kind ?? t('task.report'), text: read.text });
     } catch (error) {
       session.notify(error instanceof Error ? error.message : String(error), 'error');
     }
@@ -246,7 +248,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
     try {
       await session.respond(interaction, response);
       setAnswers((current) => ({ ...current, [interaction.interactionId]: { busy: false, echo: echoOf(response), error: null } }));
-      session.notify('答复已收到。', 'success');
+      session.notify(t('chat.answerReceived'), 'success');
     } catch (error) {
       setAnswers((current) => ({ ...current, [interaction.interactionId]: { busy: false, echo: null, error: error instanceof Error ? error.message : String(error) } }));
     }
@@ -280,7 +282,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
 
   const empty = rows.length === 0 && session.slot.items.length === 0 && session.slot.pendingEcho === null && session.status === 'connected';
   const context = session.slot.context;
-  const model = session.config?.modelId ?? '未知模型';
+  const model = session.config?.modelId ?? t('chat.unknownModel');
   const terminal = task !== null && isTerminalStatus(task.task.status);
   const memberChatMember = memberChat === null
     ? undefined
@@ -298,7 +300,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             autoFocus
             value={titleDraft}
             maxLength={60}
-            aria-label="会话名称"
+            aria-label={t('chat.sessionName')}
             onChange={(event) => setTitleDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -311,11 +313,11 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           <span className="b6 ell">{title}</span>
         )}
         {!editingTitle && (
-          <button type="button" className="btn gh ic sm" aria-label="改名" title="改名" onClick={() => { setTitleDraft(title); setEditingTitle(true); }}>
+          <button type="button" className="btn gh ic sm" aria-label={t('chat.rename')} title={t('chat.rename')} onClick={() => { setTitleDraft(title); setEditingTitle(true); }}>
             <Icon name="edit" size={13} />
           </button>
         )}
-        <button type="button" className="btn gh ic sm" aria-label="分支这个会话" title="分支" onClick={() => void fork()}>
+        <button type="button" className="btn gh ic sm" aria-label={t('chat.forkAria')} title={t('chat.fork')} onClick={() => void fork()}>
           <Icon name="branch" size={13} />
         </button>
         <span className="sp" />
@@ -329,7 +331,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         />
         <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)} data-testid="v6-ledger-button">
           <Icon name="ledger" size={14} />
-          账本
+          {t('task.ledgerShort')}
         </button>
       </header>
 
@@ -337,32 +339,32 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         <div className="chat-banner" data-testid="v6-connection-banner">
           <StateGlyph kind="paused" />
           <div className="col sp" style={{ gap: 2 }}>
-            <span className="b6">{session.status === 'offline' ? '连接断开' : '正在重连'}</span>
-            <span className="t12 f2">{session.status === 'offline' ? '工作可能仍在继续，重新连接后以服务端状态为准。' : '正在重新读取会话与事件。'}</span>
+            <span className="b6">{session.status === 'offline' ? t('chat.connection.lost') : t('chat.connection.reconnecting')}</span>
+            <span className="t12 f2">{session.status === 'offline' ? t('chat.connection.offlineNote') : t('chat.connection.reconnectNote')}</span>
           </div>
-          <button type="button" className="btn sm" onClick={session.retry}>重连</button>
+          <button type="button" className="btn sm" onClick={session.retry}>{t('chat.connection.retry')}</button>
         </div>
       )}
       {recoveryFor === sessionId && !recoveryDismissed && (interrupted.length > 0 || pendingRecovery.length > 0) && (
         <div className="chat-banner dec" data-testid="v6-interrupted-banner">
           <StateGlyph kind="paused" />
           <div className="col sp" style={{ gap: 2 }}>
-            <span className="b6">恢复检查</span>
+            <span className="b6">{t('chat.recovery.title')}</span>
             <span className="t12 f2">
-              {recoveryTaskId !== null ? `关联 ${recoveryTaskId}。` : ''}
-              {interrupted.length > 0 ? `${interrupted.length} 条输入已中断：${interrupted.map((entry) => entry.inputId).join(', ')}。` : ''}
-              {pendingRecovery.length > 0 ? `${pendingRecovery.length} 条输入未停稳：${pendingRecovery.join(', ')}。` : ''}
-              关闭页面不会丢失记录；继续工作前请先让主管核对状态。
+              {recoveryTaskId !== null ? t('chat.recovery.task', { id: recoveryTaskId }) : ''}
+              {interrupted.length > 0 ? (interrupted.length === 1 ? t('chat.recovery.interruptedOne', { ids: interrupted[0]?.inputId ?? '' }) : t('chat.recovery.interrupted', { count: interrupted.length, ids: interrupted.map((entry) => entry.inputId).join(', ') })) : ''}
+              {pendingRecovery.length > 0 ? (pendingRecovery.length === 1 ? t('chat.recovery.pendingOne', { ids: pendingRecovery[0] ?? '' }) : t('chat.recovery.pending', { count: pendingRecovery.length, ids: pendingRecovery.join(', ') })) : ''}
+              {t('chat.recovery.note')}
             </span>
           </div>
           <button
             type="button"
             className="btn pri sm"
-            onClick={() => setSeed(`请先核对以下恢复状态，再继续：${recoveryTaskId !== null ? `Task ${recoveryTaskId}；` : ''}${interrupted.map((entry) => entry.inputId).join(', ')}${pendingRecovery.length > 0 ? `；未停稳 ${pendingRecovery.join(', ')}` : ''}`)}
+            onClick={() => setSeed(t('chat.recovery.seed', { details: `${recoveryTaskId !== null ? t('chat.recovery.seedTask', { id: recoveryTaskId }) : ''}${interrupted.map((entry) => entry.inputId).join(', ')}${pendingRecovery.length > 0 ? t('chat.recovery.seedPending', { ids: pendingRecovery.join(', ') }) : ''}` }))}
           >
-            让主管核对
+            {t('chat.recovery.askChief')}
           </button>
-          <button type="button" className="btn sm" onClick={() => setRecoveryDismissed(true)}>知道了</button>
+          <button type="button" className="btn sm" onClick={() => setRecoveryDismissed(true)}>{t('chat.dismiss')}</button>
         </div>
       )}
       {session.slot.inputError !== null && (
@@ -375,15 +377,15 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             <span className="b6 c-dec">{session.blocked.code}</span>
             <span className="t12 f2">{session.blocked.detail}</span>
           </div>
-          <button type="button" className="btn sm" onClick={session.dismissBlocked}>知道了</button>
+          <button type="button" className="btn sm" onClick={session.dismissBlocked}>{t('chat.dismiss')}</button>
         </div>
       )}
       {session.historyProblems.length > 0 && (
         <div className="chat-banner" data-testid="v6-history-problems">
           <StateGlyph kind="paused" />
           <div className="col sp">
-            <span className="b6">历史读取有警告</span>
-            <span className="t12 f2">{session.historyProblems.join('；')}</span>
+            <span className="b6">{t('chat.historyProblems')}</span>
+            <span className="t12 f2">{session.historyProblems.join(t('chat.sentenceSeparator'))}</span>
           </div>
         </div>
       )}
@@ -407,7 +409,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         }}>
           <div className="transcript-inner">
             {session.slot.hasEarlier && (
-              <button type="button" className="btn sm" onClick={() => void loadEarlier()}>加载更早</button>
+              <button type="button" className="btn sm" onClick={() => void loadEarlier()}>{t('chat.loadEarlier')}</button>
             )}
             {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} onLink={openChatLink} />}
             {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
@@ -416,7 +418,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
               <button type="button" className="scroll-latest" onClick={() => {
                 setAtBottom(true);
                 transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
-              }}>回到最新</button>
+              }}>{t('chat.backToLatest')}</button>
             )}
             <div />
           </div>
@@ -427,8 +429,8 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             <div className="composer-inner">
               <button type="button" className="card row" style={{ padding: '9px 12px', width: '100%', textAlign: 'left' }} onClick={() => setQuestionsHidden(false)}>
                 <StateGlyph kind="decide" />
-                <span className="t13 f2 sp">{pending.length} 个问题需要你回答，工作暂停在这里。</span>
-                <span className="t12 f3">展开</span>
+                <span className="t13 f2 sp">{pending.length === 1 ? t('chat.questions.hiddenOne') : t('chat.questions.hidden', { count: pending.length })}</span>
+                <span className="t12 f3">{t('chat.questions.expand')}</span>
               </button>
             </div>
           </div>
@@ -437,14 +439,14 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             <div className="composer-inner" data-testid="question-panel-wrap">
               <InteractionCard
                 interaction={activeInteraction}
-                sourceLabel={activeInteraction.taskId === null ? '来自主管' : `来自成员 · ${activeInteraction.taskId}`}
+                sourceLabel={activeInteraction.taskId === null ? t('chat.fromChief') : t('chat.fromMember', { taskId: activeInteraction.taskId })}
                 busy={answer?.busy === true}
                 doneEcho={answer?.echo ?? null}
                 onAnswer={answerQuestion}
                 onLater={() => setQuestionsHidden(true)}
               />
               {answer?.error !== null && answer?.error !== undefined && <div className="err t12" style={{ marginTop: 4 }}>{answer.error}</div>}
-              {pending.length > 1 && <div className="t12 f3" style={{ marginTop: 4 }}>还有 {pending.length - 1} 个问题，先回答上面的。</div>}
+              {pending.length > 1 && <div className="t12 f3" style={{ marginTop: 4 }}>{t('chat.questions.more', { count: pending.length - 1 })}</div>}
             </div>
           </div>
         ) : null}
@@ -457,7 +459,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
               seed={seed}
               onSeed={(inserted) => {
                 setSeed(null);
-                session.notify(inserted ? '已放入输入框，未发送。' : '输入框已有内容，未覆盖。', inserted ? 'success' : 'info');
+                session.notify(inserted ? t('chat.seed.inserted') : t('chat.seed.kept'), inserted ? 'success' : 'info');
               }}
               onSubmit={async (text, attachments) => {
                 setAtBottom(true);
@@ -522,66 +524,70 @@ async function loadPlan(rpc: RpcClient, projectId: string, task: TaskDetail, set
   }
 }
 
-function titleOf(session: ChiefSessionApi): string {
+function titleOf(session: ChiefSessionApi, t: Translate): string {
   for (const message of session.slot.items) {
     if (message.role !== 'user') continue;
     const text = message.content.map((block) => (block.type === 'text' ? block.text : '')).join('').trim();
     if (text !== '') return text.length > 60 ? `${text.slice(0, 59)}…` : text;
   }
-  return '新会话';
+  return t('chat.newSession');
 }
 
 function InputErrorBanner({ error, onSettings, onRetry }: { error: NonNullable<ChiefSessionApi['slot']['inputError']>; onSettings: () => void; onRetry: () => void }): JSX.Element {
-  const kind = classifyError(error.code);
+  const { t } = useI18n();
+  const kind = classifyError(error.code, t);
   return (
     <div className="chat-banner err" data-testid="v6-input-error">
       <StateGlyph kind="block" />
       <div className="col sp" style={{ gap: 3 }}>
-        <span className="b6 c-bad">运行失败 · {kind.title}</span>
+        <span className="b6 c-bad">{t('chat.runFailed', { title: kind.title })}</span>
         <span className="t13">{kind.copy}</span>
-        {'message' in error && error.message !== '' && <span className="t12 f2 ell" title={error.message}>服务商原文：{error.message}</span>}
+        {'message' in error && error.message !== '' && <span className="t12 f2 ell" title={error.message}>{t('chat.providerRaw')}{error.message}</span>}
       </div>
-      <button type="button" className="btn sm" onClick={onSettings}>去模型设置</button>
-      <button type="button" className="btn pri sm" onClick={onRetry}>重试</button>
+      <button type="button" className="btn sm" onClick={onSettings}>{t('chat.modelSettings')}</button>
+      <button type="button" className="btn pri sm" onClick={onRetry}>{t('common.retry')}</button>
     </div>
   );
 }
 
-function classifyError(code: string): { title: string; copy: string } {
+function classifyError(code: string, t: Translate): { title: string; copy: string } {
   switch (code) {
-    case 'MODEL_UNAVAILABLE': return { title: '当前模型不可用', copy: '请检查服务商余额，或在设置里换一个模型。' };
-    case 'MODEL_RATE_LIMITED': return { title: '模型额度或限流', copy: '请稍后重试，或在设置里换一个模型。这条消息没有被执行。' };
-    case 'MODEL_ERROR': return { title: '模型运行失败', copy: '请检查服务商余额，或在设置里换一个模型。' };
-    case 'INVALID_ARGUMENT': return { title: '请求参数不合法', copy: '请检查输入或重试。' };
-    case 'TASK_BUSY': return { title: '当前 Task 仍在推进', copy: '请等待或暂停后继续。' };
-    default: return { title: '运行没有完成', copy: '这条消息没有被执行，重试不会重复执行任何操作。' };
+    case 'MODEL_UNAVAILABLE': return { title: t('chat.error.modelUnavailable.title'), copy: t('chat.error.modelUnavailable.copy') };
+    case 'MODEL_RATE_LIMITED': return { title: t('chat.error.rateLimited.title'), copy: t('chat.error.rateLimited.copy') };
+    case 'MODEL_ERROR': return { title: t('chat.error.modelFailed.title'), copy: t('chat.error.modelFailed.copy') };
+    case 'INVALID_ARGUMENT': return { title: t('chat.error.invalidArgument.title'), copy: t('chat.error.invalidArgument.copy') };
+    case 'TASK_BUSY': return { title: t('chat.error.taskBusy.title'), copy: t('chat.error.taskBusy.copy') };
+    default: return { title: t('chat.error.incomplete.title'), copy: t('chat.error.incomplete.copy') };
   }
 }
 
 function EmptyLedger({ onClose }: { onClose?: () => void }): JSX.Element {
+  const { t } = useI18n();
   return (
-    <aside className="ledger" aria-label="Task 账本">
-      {onClose !== undefined && <button type="button" className="btn gh sm ledger-close" onClick={onClose} aria-label="关闭 Task 账本"><Icon name="close" size={13} /></button>}
+    <aside className="ledger" aria-label={t('task.ledger')}>
+      {onClose !== undefined && <button type="button" className="btn gh sm ledger-close" onClick={onClose} aria-label={t('task.ledgerClose')}><Icon name="close" size={13} /></button>}
       <div className="col" style={{ alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, padding: 24, textAlign: 'center' }}>
-        <span className="t20 b6">还没有 Task</span>
-        <span className="t13 f2" style={{ maxWidth: 260 }}>讨论不产生 Task。开始实施或设计后，Task 的进展、Plan 和报告会出现在这里。</span>
+        <span className="t20 b6">{t('task.empty.title')}</span>
+        <span className="t13 f2" style={{ maxWidth: 260 }}>{t('task.empty.copy')}</span>
       </div>
     </aside>
   );
 }
 
 function EmptyChat({ backlog, taskBusy, onSeed }: { backlog: readonly BacklogLite[]; taskBusy: boolean; onSeed: (value: string) => void }): JSX.Element {
+  const { t } = useI18n();
+  const examples: ReadonlyArray<readonly [string, string]> = [
+    [t('chat.empty.discussExample'), t('chat.empty.discussNote')],
+    [t('chat.empty.noteExample'), t('chat.empty.noteNote')],
+    [t('chat.empty.designExample'), t('chat.empty.designNote')],
+    [t('chat.empty.implementExample'), t('chat.empty.implementNote')],
+  ];
   return (
     <div className="col" style={{ gap: 18, maxWidth: 560, paddingBottom: 20 }}>
-      <span className="t28 b6">想到哪说到哪。</span>
-      <span className="f2">主管先陪你讨论。只有你明确开口，它才会记待办或开始交付。</span>
+      <span className="t28 b6">{t('chat.empty.title')}</span>
+      <span className="f2">{t('chat.empty.copy')}</span>
       <div className="col" style={{ gap: 8 }}>
-        {[
-          ['“先聊聊有没有必要”', '只讨论'],
-          ['“记下来”', '记一条待办，不开工'],
-          ['“先设计”', '建设计 Task，出规格和切片'],
-          ['“实施 B-41”', '建实施 Task，进入交付'],
-        ].map(([text, note]) => (
+        {examples.map(([text, note]) => (
           <div key={text} className="row card" style={{ padding: '11px 14px', gap: 12 }}>
             <StateGlyph kind="idle" size={14} />
             <span className="b5 sp">{text}</span>
@@ -591,17 +597,17 @@ function EmptyChat({ backlog, taskBusy, onSeed }: { backlog: readonly BacklogLit
       </div>
       {backlog.length > 0 && (
         <div className="col" style={{ gap: 6 }}>
-          <span className="cap">就绪的待办</span>
+          <span className="cap">{t('chat.empty.readyBacklog')}</span>
           {backlog.map((item) => (
-            <button key={item.id} type="button" className="row card t13" style={{ padding: '8px 12px', width: '100%', textAlign: 'left' }} onClick={() => onSeed(`实施 ${item.id}`)}>
+            <button key={item.id} type="button" className="row card t13" style={{ padding: '8px 12px', width: '100%', textAlign: 'left' }} onClick={() => onSeed(t('chat.seed.implement', { id: item.id }))}>
               <span className="mono t11">{item.id}</span>
               <span className="sp ell">{item.title}</span>
-              <span className="t12 f2">预填“实施 {item.id}”</span>
+              <span className="t12 f2">{t('chat.empty.prefill', { id: item.id })}</span>
             </button>
           ))}
         </div>
       )}
-      {taskBusy && <span className="t12 f3">主区已被进行中的 Task 占用；这个会话如果开始写代码，会自动在新的 Worktree 里进行。</span>}
+      {taskBusy && <span className="t12 f3">{t('chat.empty.busy')}</span>}
     </div>
   );
 }

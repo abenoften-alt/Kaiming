@@ -6,8 +6,20 @@ import { AppErrorBoundary } from './app/ErrorBoundary';
 import './theme/tokens.css';
 import './theme/base.css';
 
-const v6 = window.location.pathname === '/v6' || window.location.pathname.startsWith('/v6/');
-const Root = v6 ? V6App : App;
+const pathname = window.location.pathname;
+// v6 is the default shell at `/`. The classic shell stays reachable at `/classic` and on its own
+// business routes so old bookmarks keep working; it is no longer what a fresh visit lands on.
+const classic =
+  pathname === '/classic' ||
+  pathname.startsWith('/classic/') ||
+  pathname === '/project' ||
+  pathname.startsWith('/project/') ||
+  pathname === '/requirements' ||
+  pathname.startsWith('/requirements/') ||
+  pathname === '/settings' ||
+  pathname.startsWith('/settings/') ||
+  pathname === '/files';
+const Root = classic ? App : V6App;
 
 const rootElement = document.getElementById('root');
 if (rootElement === null) {

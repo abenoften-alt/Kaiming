@@ -7,6 +7,7 @@ import { rosterGroupsOf } from './roster';
 import { phaseLabel, taskStatusLabel } from './labels';
 import { Elapsed } from './Elapsed';
 import { flowMembersOf, isTerminalStatus, memberGlyph, roleLabel, statusKindOf, taskEndedAt } from './task-view';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 export interface TaskLedgerProps {
   readonly detail: TaskDetail;
@@ -25,6 +26,7 @@ export interface TaskLedgerProps {
 type Tab = 'progress' | 'plan' | 'report';
 
 export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, onOpenMember, onLoadPlan, onLoadReport, onControl, controlBusy, onLink }: TaskLedgerProps): JSX.Element {
+  const { t } = useI18n();
   const [tab, setTab] = useState<Tab>('progress');
   const { task } = detail;
 
@@ -110,63 +112,63 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
 
   const conditions = task.type === 'read'
     ? [
-        { label: 'Plan 有目标与范围', state: plan === null ? 'plan' as const : plan.current ? 'done' as const : 'block' as const, note: plan === null ? '读取中' : plan.current ? undefined : '文件已变化' },
-        { label: '调查报告已提交', state: investigations.length > 0 ? 'done' as const : 'plan' as const, note: investigations.length > 0 ? undefined : '待执行' },
-        { label: '结算报告已保存', state: settlements.length > 0 ? 'done' as const : 'plan' as const, note: settlements.length > 0 ? undefined : '待执行' },
+        { label: t('task.condition.planRead'), state: plan === null ? 'plan' as const : plan.current ? 'done' as const : 'block' as const, note: plan === null ? t('task.condition.reading') : plan.current ? undefined : t('task.condition.fileChanged') },
+        { label: t('task.condition.investigation'), state: investigations.length > 0 ? 'done' as const : 'plan' as const, note: investigations.length > 0 ? undefined : t('task.condition.pending') },
+        { label: t('task.condition.settlement'), state: settlements.length > 0 ? 'done' as const : 'plan' as const, note: settlements.length > 0 ? undefined : t('task.condition.pending') },
       ]
     : [
-        { label: 'Plan 有验收与范围', state: plan === null ? 'plan' as const : plan.current ? 'done' as const : 'block' as const, note: plan === null ? '读取中' : plan.current ? undefined : '文件已变化' },
-        { label: '独立审核通过', state: reviewPassed ? 'done' as const : reviewFailed ? 'block' as const : 'plan' as const, note: reviewPassed ? undefined : reviewFailed ? '未通过' : '未开始' },
-        { label: '独立测试通过', state: task.requiresTest === false ? 'plan' as const : testPassed ? 'done' as const : testFailed ? 'block' as const : 'plan' as const, note: task.requiresTest === false ? '不适用' : testPassed ? undefined : testFailed ? '未通过' : '未开始' },
-        { label: '结算报告与规格、待办更新', state: settlements.length > 0 ? 'done' as const : 'plan' as const, note: settlements.length > 0 ? undefined : '未开始' },
-        { label: '交付文件已提交', state: task.status === 'completed' ? 'done' as const : 'plan' as const, note: task.status === 'completed' ? undefined : '收口时核对' },
+        { label: t('task.condition.planWrite'), state: plan === null ? 'plan' as const : plan.current ? 'done' as const : 'block' as const, note: plan === null ? t('task.condition.reading') : plan.current ? undefined : t('task.condition.fileChanged') },
+        { label: t('task.condition.review'), state: reviewPassed ? 'done' as const : reviewFailed ? 'block' as const : 'plan' as const, note: reviewPassed ? undefined : reviewFailed ? t('common.member.notPassed') : t('common.member.notStarted') },
+        { label: t('task.condition.test'), state: task.requiresTest === false ? 'plan' as const : testPassed ? 'done' as const : testFailed ? 'block' as const : 'plan' as const, note: task.requiresTest === false ? t('task.condition.notApplicable') : testPassed ? undefined : testFailed ? t('common.member.notPassed') : t('common.member.notStarted') },
+        { label: t('task.condition.settlementDocs'), state: settlements.length > 0 ? 'done' as const : 'plan' as const, note: settlements.length > 0 ? undefined : t('common.member.notStarted') },
+        { label: t('task.condition.delivery'), state: task.status === 'completed' ? 'done' as const : 'plan' as const, note: task.status === 'completed' ? undefined : t('task.condition.checkAtClose') },
       ];
 
   const endedAt = taskEndedAt(task);
 
   return (
-    <aside className="ledger" aria-label="Task 账本" data-testid="v6-task-ledger">
+    <aside className="ledger" aria-label={t('task.ledger')} data-testid="v6-task-ledger">
       {onClose !== undefined && (
-        <button type="button" className="btn gh sm ledger-close" onClick={onClose} aria-label="关闭 Task 账本">
+        <button type="button" className="btn gh sm ledger-close" onClick={onClose} aria-label={t('task.ledgerClose')}>
           <Icon name="close" size={13} />
         </button>
       )}
       <div className="col" style={{ padding: '16px 16px 14px', gap: 8 }}>
         <div className="row">
           <span className="mono t13 b6">{task.taskId}</span>
-          <span className={`st ${statusKind}`} data-testid="v6-task-status">{taskStatusLabel(task.status)}</span>
+          <span className={`st ${statusKind}`} data-testid="v6-task-status">{taskStatusLabel(task.status, t)}</span>
           <span className="sp" />
           <Elapsed className="mono t11 f3" testId="v6-task-elapsed" startedAt={task.createdAt} endedAt={endedAt} />
           <span className="mono t11 f3">{timeOf(task.updatedAt ?? task.createdAt)}</span>
         </div>
         <div className="b6 ledger-goal" title={task.goal}>{task.goal}</div>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <span className="tag">{workKindLabel(task.workKind, task.type)}</span>
-          {task.verificationProfile !== null && task.verificationProfile !== undefined && <span className="tag">验证档 {task.verificationProfile}</span>}
+          <span className="tag">{workKindLabel(task.workKind, task.type, t)}</span>
+          {task.verificationProfile !== null && task.verificationProfile !== undefined && <span className="tag">{t('task.verificationProfile', { profile: task.verificationProfile })}</span>}
           {scopeRef(task) !== null && <span className="tag new">{scopeRef(task)}</span>}
         </div>
         {(task.status === 'active' || task.status === 'waiting' || task.status === 'paused' || task.status === 'pausing') && (
           <div className="row" style={{ gap: 8, marginTop: 2 }}>
             {task.status === 'paused' || task.status === 'pausing' ? (
               <button type="button" className="btn sm" disabled={controlBusy !== null} onClick={() => onControl('resume')}>
-                <Icon name="play" size={13} />{controlBusy === 'resume' ? '继续中' : '继续'}
+                <Icon name="play" size={13} />{controlBusy === 'resume' ? t('chat.control.resuming') : t('chat.control.resume')}
               </button>
             ) : (
               <button type="button" className="btn sm" disabled={controlBusy !== null} onClick={() => onControl('pause')}>
-                <Icon name="pause" size={13} />{controlBusy === 'pause' ? '暂停中' : '暂停'}
+                <Icon name="pause" size={13} />{controlBusy === 'pause' ? t('chat.control.pausing') : t('chat.control.pause')}
               </button>
             )}
             <button type="button" className="btn sm" disabled={controlBusy !== null} onClick={() => onControl('cancel')}>
-              {controlBusy === 'cancel' ? '取消中' : '取消 Task'}
+              {controlBusy === 'cancel' ? t('chat.control.cancelling') : t('chat.control.cancelTask')}
             </button>
           </div>
         )}
-        {terminal && <div className="t12 f3" data-testid="v6-task-ended">Task 已结束 · 账本保留为记录</div>}
+        {terminal && <div className="t12 f3" data-testid="v6-task-ended">{t('task.endedNote')}</div>}
       </div>
       <div className="row" style={{ padding: '0 16px', borderBottom: '1px solid var(--ln)', flex: 'none' }}>
-        <button type="button" className={`tab${tab === 'progress' ? ' on' : ''}`} onClick={() => setTab('progress')}>进展</button>
+        <button type="button" className={`tab${tab === 'progress' ? ' on' : ''}`} onClick={() => setTab('progress')}>{t('task.tab.progress')}</button>
         <button type="button" className={`tab${tab === 'plan' ? ' on' : ''}`} onClick={() => { setTab('plan'); if (plan === null) onLoadPlan(); }}>Plan</button>
-        <button type="button" className={`tab${tab === 'report' ? ' on' : ''}`} onClick={() => setTab('report')}>报告{detail.results.length > 0 ? ` · ${detail.results.length}` : ''}</button>
+        <button type="button" className={`tab${tab === 'report' ? ' on' : ''}`} onClick={() => setTab('report')}>{t('task.tab.report')}{detail.results.length > 0 ? ` · ${detail.results.length}` : ''}</button>
       </div>
       {tab === 'progress' && (
         <div className="ledger-progress">
@@ -182,9 +184,9 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
                   </div>
                   <div className="col sp" style={{ gap: 4, paddingBottom: 12 }}>
                     <div className="row" style={{ gap: 6 }}>
-                      <span className={`t13${step.done ? ' b6' : ''}`}>{phaseLabel(step.phase)}{step.round > 1 ? ` · 第 ${step.round} 轮` : ''}</span>
-                      {step.kind === 'plan' ? <span className="t12 f3">计划内</span> : <span className="t12 f3">{step.members} 名成员</span>}
-                      {step.kind === 'plan' && <span className="t12 f3">未开始</span>}
+                      <span className={`t13${step.done ? ' b6' : ''}`}>{phaseLabel(step.phase, t)}{step.round > 1 ? t('task.roundSuffix', { round: step.round }) : ''}</span>
+                      {step.kind === 'plan' ? <span className="t12 f3">{t('task.step.planned')}</span> : <span className="t12 f3">{t('task.step.members', { count: step.members })}</span>}
+                      {step.kind === 'plan' && <span className="t12 f3">{t('common.member.notStarted')}</span>}
                     </div>
                     {group?.rows.map((member) => {
                       const result = memberResults.get(member.sessionId);
@@ -195,21 +197,21 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
                             type="button"
                             className="row member-open"
                             onClick={() => onOpenMember(member.sessionId)}
-                            title="打开成员会话"
+                            title={t('member.open')}
                             style={{ gap: 6, minWidth: 0, flex: 1, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', padding: 0 }}
                           >
                             <span className={glyph === 'run' ? 'state-live' : undefined}><StateGlyph kind={glyph} size={12} /></span>
-                            <span className="mono f3" style={{ width: 62 }}>{roleLabel(member.roleId)}</span>
+                            <span className="mono f3 ell" style={{ width: 62 }} title={roleLabel(member.roleId, t)}>{roleLabel(member.roleId, t)}</span>
                             <span className="ell sp">{member.label}</span>
                           </button>
                           <Elapsed className="mono t11 f3" testId="v6-member-elapsed" startedAt={member.executionStartedAt} endedAt={member.executionEndedAt} />
                           {result !== undefined && result !== null && (
-                            <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { setTab('report'); onLoadReport(result.resultId); }}>报告</button>
+                            <button type="button" className="t12 f2" style={{ border: 0, background: 'transparent', textDecoration: 'underline', padding: 0 }} onClick={() => { setTab('report'); onLoadReport(result.resultId); }}>{t('task.report')}</button>
                           )}
                         </div>
                       );
                     })}
-                    {step.kind === 'plan' && <span className="t12 f3" style={{ paddingLeft: 0 }}>主管尚未走到这一步</span>}
+                    {step.kind === 'plan' && <span className="t12 f3" style={{ paddingLeft: 0 }}>{t('task.step.notReached')}</span>}
                   </div>
                 </div>
               );
@@ -219,20 +221,20 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
           {!followCurrent && activeIndex >= 0 && (
             <button type="button" className="btn sm ledger-current-jump" onClick={resumeFollow} data-testid="v6-ledger-current">
               <Icon name="chevronDown" size={12} />
-              回到当前
+              {t('task.backToCurrent')}
             </button>
           )}
         </div>
       )}
       {tab === 'plan' && (
         <div className="col" style={{ overflow: 'auto', minHeight: 0, flex: 1, padding: '14px 16px' }}>
-          {plan === null ? <div className="t13 f3">正在读取 Plan…</div> : <Markdown text={plan.markdown} onLink={onLink} />}
+          {plan === null ? <div className="t13 f3">{t('task.planLoading')}</div> : <Markdown text={plan.markdown} onLink={onLink} />}
         </div>
       )}
       {tab === 'report' && (
         <div className="col" style={{ overflow: 'auto', minHeight: 0, flex: 1, padding: '14px 16px', gap: 8 }}>
           {report === null ? (
-            detail.results.length === 0 ? <div className="t13 f3">还没有报告。</div> : detail.results.map((result) => (
+            detail.results.length === 0 ? <div className="t13 f3">{t('task.noReports')}</div> : detail.results.map((result) => (
               <button key={result.resultId} type="button" className="card row" style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid var(--ln)' }} onClick={() => onLoadReport(result.resultId)}>
                 <StateGlyph kind={result.verdict === 'failed' ? 'block' : result.verdict === 'passed' ? 'done' : 'idle'} size={12} />
                 <span className="t13 b5">{result.kind}</span>
@@ -249,7 +251,7 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
         </div>
       )}
       <div className="col" style={{ borderTop: '1px solid var(--ln)', padding: '12px 16px 14px', gap: 6, flex: 'none' }}>
-        <div className="row"><span className="cap sp">完成条件 · 程序核对</span><span className="mono t11 f3">{conditions.filter((condition) => condition.state === 'done').length} / {conditions.length}</span></div>
+        <div className="row"><span className="cap sp">{t('task.conditions')}</span><span className="mono t11 f3">{conditions.filter((condition) => condition.state === 'done').length} / {conditions.length}</span></div>
         {conditions.map((condition) => (
           <div key={condition.label} className="row t13" style={{ gap: 6 }}>
             <StateGlyph kind={condition.state} size={13} />
@@ -261,22 +263,22 @@ export function TaskLedger({ detail, pendingQuestions, plan, report, onClose, on
         {detail.scopeCheck !== undefined && (
           <div className="row t12 f2" style={{ marginTop: 4 }}>
             <StateGlyph kind={detail.scopeCheck.outOfScope.length === 0 ? 'done' : 'block'} size={12} />
-            <span>范围检查：声明 {detail.scopeCheck.declared === null ? 0 : detail.scopeCheck.declared.length} 个路径，越界 {detail.scopeCheck.outOfScope.length}</span>
+            <span>{t('task.condition.scopeCheck', { declared: detail.scopeCheck.declared === null ? 0 : detail.scopeCheck.declared.length, outOfScope: detail.scopeCheck.outOfScope.length })}</span>
           </div>
         )}
-        <div className="row t12 f3" style={{ marginTop: 2 }}>结算 · {settled} / {detail.members.length} 名成员已停稳</div>
+        <div className="row t12 f3" style={{ marginTop: 2 }}>{t('task.condition.settled', { settled, total: detail.members.length })}</div>
       </div>
     </aside>
   );
 }
 
 
-function workKindLabel(workKind: string | undefined, type: string): string {
-  if (workKind === 'implement') return '实施';
-  if (workKind === 'design') return '设计';
-  if (workKind === 'document') return '文档';
-  if (type === 'write') return '实施';
-  return '只读';
+function workKindLabel(workKind: string | undefined, type: string, t: Translate): string {
+  if (workKind === 'implement') return t('task.workKind.implement');
+  if (workKind === 'design') return t('task.workKind.design');
+  if (workKind === 'document') return t('task.workKind.document');
+  if (type === 'write') return t('task.workKind.implement');
+  return t('task.workKind.read');
 }
 
 function scopeRef(task: { readonly goal: string; readonly scope: string }): string | null {

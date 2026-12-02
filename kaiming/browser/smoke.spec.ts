@@ -40,7 +40,7 @@ test('a first run with no project boots: login screen, then the empty shell', as
   const harness: Harness = await startHarness({ seedProject: false });
   try {
     await pinStorage(page, { locale: 'en' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
 
     // The login screen is the first thing a new user sees.
     await expect(page.locator('[data-testid="password"]')).toBeVisible();
@@ -80,7 +80,7 @@ test('a stale stored session id does not leave the empty shell in "reconnecting"
   try {
     // What a wiped database or a cleaned-up session leaves behind: the browser still remembers an
     // id the server no longer has. It must be dropped, not fed to session.stream.prepare forever.
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => {
       sessionStorage.setItem('kaiming.projectPath', '/tmp/kaiming-missing-project');
       sessionStorage.setItem('kaiming.sessionId', 's-gone');
@@ -101,7 +101,7 @@ test('the project path can be picked from the host filesystem instead of typed',
   const harness: Harness = await startHarness({ seedProject: false });
   try {
     await pinStorage(page, { locale: 'en' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
 
     // The path field offers a picker: the browser cannot reach the host's filesystem, so it
@@ -144,7 +144,7 @@ test('a seeded project renders the shell from real server data', async ({ page }
     }
     await pinStorage(page, { project, locale: 'en' });
 
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
 
     // The seeded project really reached the shell (painted from the RPC response, not the mock).
@@ -185,7 +185,7 @@ test('a phone can reach every control, and nothing is clipped off the header', a
     for (const width of [390, 320] as const) {
       await page.setViewportSize({ width, height: 780 });
       await pinStorage(page, { project, locale: 'en' });
-      await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
       await loginThroughUi(page, harness.accessPassword);
 
       // Every header control is inside the viewport and has a real hit area.
@@ -231,7 +231,7 @@ test('five viewports render without a horizontal overflow', async ({ page }) => 
     await pinStorage(page, { project, locale: 'en' });
     for (const [width, height] of [[1440, 900], [1024, 768], [860, 700], [390, 844], [320, 700]] as const) {
       await page.setViewportSize({ width, height });
-      await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
       await loginThroughUi(page, harness.accessPassword);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${width}px wide`).toBeLessThanOrEqual(1);
@@ -292,7 +292,7 @@ test('a long code fence scrolls inside its own box and never widens the transcri
     if (project === null) throw new Error('the harness did not seed a project');
     await page.setViewportSize({ width: 390, height: 844 });
     await pinStorage(page, { project, locale: 'en' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
     const composer = page.locator('[data-testid="composer"]');
@@ -374,7 +374,7 @@ test('the task strip renders the coordinated Task and polls it', async ({ page }
       };
     });
     await pinStorage(page, { project, locale: 'en' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
 
     const strip = page.locator('[data-testid="task-strip"]');
@@ -430,7 +430,7 @@ test('a Task the chief creates mid-run appears without a reload', async ({ page 
     const project = harness.project;
     if (project === null) throw new Error('the harness did not seed a project');
     await pinStorage(page, { project, locale: 'en' });
-    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
     await loginThroughUi(page, harness.accessPassword);
     await waitForConnected(page);
 

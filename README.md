@@ -152,7 +152,7 @@ cd <repository-directory>
 
 ### 3. 登录与配置模型
 
-1. 浏览器打开 **`http://127.0.0.1:4173`**，输入终端打印的访问口令（也可在实际加载的 `.env` 中查看 `KAIMING_ACCESS_PASSWORD`）。
+1. 浏览器打开 **`http://127.0.0.1:4173`**，输入终端打印的访问口令（也可在实际加载的 `.env` 中查看 `KAIMING_ACCESS_PASSWORD`）。根地址默认进入 v6 工作台；旧界面保留在 `/classic`，`/project`、`/settings/*` 等旧地址仍可用。
 2. 进入右上角 **Settings → Models**，添加模型服务商（Base URL、协议类型、API Key 与模型 ID）并设为默认模型；你也可以按角色分别指定不同模型与思考等级。
 3. 选择或接入你的本地项目目录，即可与主管开始对话。
 

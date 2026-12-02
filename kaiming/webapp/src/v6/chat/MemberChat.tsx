@@ -8,6 +8,7 @@ import { phaseLabel } from './labels';
 import { TranscriptView } from './TranscriptView';
 import { buildChatRows } from './transcript';
 import { WorkingLine } from './WorkingLine';
+import { useI18n } from '../i18n/I18nProvider';
 
 export interface MemberChatProps {
   readonly rpc: RpcClient;
@@ -27,11 +28,12 @@ export interface MemberChatProps {
  * same affordance; v6 kept the Task state but had no way to inspect the member that produced it.
  */
 export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKind, member, onClose, onLink }: MemberChatProps): JSX.Element {
+  const { t } = useI18n();
   const [slot, dispatch] = useReducer(slotReducer, undefined, emptySlot);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting');
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const atBottom = useRef(true);
-  const rows = useMemo(() => buildChatRows(slot.items), [slot.items]);
+  const rows = useMemo(() => buildChatRows(slot.items, t), [slot.items, t]);
 
   useEffect(() => {
     setStatus('connecting');
@@ -56,18 +58,18 @@ export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKi
 
   return (
     <div className="member-backdrop" onClick={onClose}>
-      <aside className="member-drawer" onClick={(event) => event.stopPropagation()} aria-label="成员会话" data-testid="v6-member-chat">
+      <aside className="member-drawer" onClick={(event) => event.stopPropagation()} aria-label={t('member.drawer')} data-testid="v6-member-chat">
         <header className="member-head">
           <StateGlyph kind={slot.busy === 'processing' ? 'run' : 'idle'} />
           <div className="col sp" style={{ gap: 1, minWidth: 0 }}>
             <span className="b6 ell">{label}</span>
             <span className="t12 f3 ell">
-              {phaseLabel(phase)} · {expectedKind} · {sessionId}
+              {phaseLabel(phase, t)} · {expectedKind} · {sessionId}
             </span>
           </div>
-          {status !== 'connected' && <span className="t12 f3">{status === 'reconnecting' ? '重连中' : '读取中'}</span>}
+          {status !== 'connected' && <span className="t12 f3">{status === 'reconnecting' ? t('member.reconnecting') : t('member.reading')}</span>}
           <Elapsed className="mono t11 f3" testId="v6-member-chat-elapsed" startedAt={member?.executionStartedAt} endedAt={member?.executionEndedAt} />
-          <button type="button" className="btn gh ic sm" aria-label="关闭成员会话" title="关闭" onClick={onClose} data-testid="v6-member-chat-close">
+          <button type="button" className="btn gh ic sm" aria-label={t('member.close')} title={t('common.close')} onClick={onClose} data-testid="v6-member-chat-close">
             <Icon name="close" size={13} />
           </button>
         </header>
@@ -91,7 +93,7 @@ export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKi
               </div>
             )}
             {slot.items.length === 0 ? (
-              <div className="member-empty">{status === 'connected' ? '这个成员还没有会话消息。' : '正在读取成员会话…'}</div>
+              <div className="member-empty">{status === 'connected' ? t('member.empty') : t('member.loading')}</div>
             ) : (
               <TranscriptView
                 rows={rows}
@@ -105,7 +107,7 @@ export function MemberChat({ rpc, projectId, sessionId, label, phase, expectedKi
             <WorkingLine busy={slot.busy} subject="member" />
           </div>
         </div>
-        <footer className="member-foot">只读 · 成员会话</footer>
+        <footer className="member-foot">{t('member.footer')}</footer>
       </aside>
     </div>
   );

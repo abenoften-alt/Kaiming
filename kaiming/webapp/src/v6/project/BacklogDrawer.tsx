@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { RpcError } from '../data/rpc';
 import { toast } from '../data/toast';
 import { Icon, StateGlyph } from '../design/Icon';
+import { useI18n } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/I18nProvider';
 
 /** One Task reference the backlog entry carries; the server's compact projection. */
 export interface BacklogTaskRefView {
@@ -97,23 +99,23 @@ function activeWork(item: BacklogItemView): BacklogTaskRefView | undefined {
   );
 }
 
-function stateChip(item: BacklogItemView): { label: string; kind: 'run' | 'dec' | 'ok' | 'idle' } | null {
-  if (item.state === 'done') return { label: '已完成', kind: 'ok' };
-  if (item.state === 'dropped') return { label: '已放弃', kind: 'idle' };
+function stateChip(item: BacklogItemView, t: Translate): { label: string; kind: 'run' | 'dec' | 'ok' | 'idle' } | null {
+  if (item.state === 'done') return { label: t('project.backlog.chip.done'), kind: 'ok' };
+  if (item.state === 'dropped') return { label: t('project.backlog.chip.dropped'), kind: 'idle' };
   const active = activeWork(item);
   if (active !== undefined) {
-    if (active.status === 'waiting') return { label: '等你回答', kind: 'dec' };
-    if (active.status === 'paused' || active.status === 'pausing') return { label: '已暂停', kind: 'dec' };
-    return { label: active.workKind === 'design' ? '设计中' : '实施中', kind: 'run' };
+    if (active.status === 'waiting') return { label: t('common.taskStatus.waiting'), kind: 'dec' };
+    if (active.status === 'paused' || active.status === 'pausing') return { label: t('common.status.paused'), kind: 'dec' };
+    return { label: active.workKind === 'design' ? t('project.backlog.chip.designing') : t('project.backlog.chip.implementing'), kind: 'run' };
   }
-  return item.ready ? { label: '就绪', kind: 'idle' } : { label: '想法', kind: 'idle' };
+  return item.ready ? { label: t('project.backlog.chip.ready'), kind: 'idle' } : { label: t('project.backlog.chip.idea'), kind: 'idle' };
 }
 
-function kindLabel(task: BacklogTaskRefView): string {
-  if (task.workKind === 'design') return '设计';
-  if (task.workKind === 'document') return '文档';
-  if (task.workKind === 'investigate') return '只读';
-  return '实施';
+function kindLabel(task: BacklogTaskRefView, t: Translate): string {
+  if (task.workKind === 'design') return t('project.kind.design');
+  if (task.workKind === 'document') return t('project.kind.document');
+  if (task.workKind === 'investigate') return t('project.kind.investigate');
+  return t('project.kind.implement');
 }
 
 function conflictDetails(error: unknown): { title?: string; digest?: string; message: string } | null {
@@ -149,6 +151,7 @@ export function BacklogDrawer({
   onOpenTask,
   onOpenItem,
 }: BacklogDrawerProps): JSX.Element {
+  const { t } = useI18n();
   const [title, setTitle] = useState(item.title);
   const [body, setBody] = useState(item.body);
   const [specText, setSpecText] = useState(item.specRefs.join('\n'));
@@ -205,7 +208,7 @@ export function BacklogDrawer({
   const dirty =
     open &&
     (title !== base.title || body !== base.body || specText !== base.specs);
-  const chip = stateChip(item);
+  const chip = stateChip(item, t);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const busyRef = useRef(busy);
@@ -231,8 +234,8 @@ export function BacklogDrawer({
     if (detail === null) return false;
     setConflict(
       detail.title === undefined || detail.title === ''
-        ? `${detail.message}。你的草稿仍在；确认最新内容后可再次保存。`
-        : `${detail.message}；现在文件里是「${detail.title}」。你的草稿仍在。`,
+        ? t('project.backlog.conflictNoTitle', { message: detail.message })
+        : t('project.backlog.conflictTitle', { message: detail.message, title: detail.title }),
     );
     if (detail.digest !== undefined && detail.digest !== '') {
       setBase((previous) => ({ ...previous, digest: detail.digest as string }));
@@ -262,7 +265,7 @@ export function BacklogDrawer({
       setBody(savedBody);
       setSpecText(savedSpecs);
       setBase({ title: savedTitle, body: savedBody, specs: savedSpecs, digest: savedDigest });
-      toast(`已保存 ${item.id}`, 'success');
+      toast(t('project.backlog.toast.saved', { id: item.id }), 'success');
     } catch (cause) {
       if (!applyConflict(cause)) setError(errorText(cause));
     } finally {
@@ -276,7 +279,7 @@ export function BacklogDrawer({
     setError(null);
     try {
       await onCloseItem(item.id, base.digest, mode, note.trim());
-      toast(`已${mode === 'done' ? '完成' : '放弃'} ${item.id}`, 'success');
+      toast(t(mode === 'done' ? 'project.backlog.toast.done' : 'project.backlog.toast.dropped', { id: item.id }), 'success');
       onClose();
     } catch (cause) {
       if (!applyConflict(cause)) setError(errorText(cause));
@@ -291,7 +294,7 @@ export function BacklogDrawer({
     setError(null);
     try {
       await onReopen(item.id, base.digest, note.trim());
-      toast(`已重新打开 ${item.id}`, 'success');
+      toast(t('project.backlog.toast.reopened', { id: item.id }), 'success');
       onClose();
     } catch (cause) {
       if (!applyConflict(cause)) setError(errorText(cause));
@@ -313,7 +316,7 @@ export function BacklogDrawer({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <aside className="v6p-drawer" role="dialog" aria-modal="true" aria-label={`${item.id} 待办详情`}>
+      <aside className="v6p-drawer" role="dialog" aria-modal="true" aria-label={t('project.backlog.detailAria', { id: item.id })}>
         <header className="hd" style={{ padding: '0 18px' }}>
           <span className="mono b6">{item.id}</span>
           {chip !== null && (
@@ -323,7 +326,7 @@ export function BacklogDrawer({
             </span>
           )}
           <span className="sp" />
-          <button type="button" className="btn gh ic sm" aria-label="关闭待办详情" onClick={onClose}>
+          <button type="button" className="btn gh ic sm" aria-label={t('project.backlog.closeAria')} onClick={onClose}>
             <Icon name="close" size={14} />
           </button>
         </header>
@@ -339,7 +342,7 @@ export function BacklogDrawer({
             <div className="v6p-banner bad" role="alert">
               <StateGlyph kind="block" size={13} />
               <span className="sp">{error}</span>
-              <button type="button" className="btn sm" onClick={() => setError(null)}>关闭</button>
+              <button type="button" className="btn sm" onClick={() => setError(null)}>{t('common.close')}</button>
             </div>
           )}
 
@@ -347,7 +350,9 @@ export function BacklogDrawer({
             <div className="v6p-banner dec">
               <StateGlyph kind="decide" size={13} />
               <span className="sp">
-                {item.problems.map((problem) => `${problem.line === 0 ? '文件' : `第 ${String(problem.line)} 行`}：${problem.reason}`).join('；')}
+                {item.problems.map((problem) => problem.line === 0
+                  ? t('project.backlog.fileProblem', { reason: problem.reason })
+                  : t('project.backlog.lineProblem', { line: problem.line, reason: problem.reason })).join(t('project.backlog.issueJoin'))}
               </span>
             </div>
           )}
@@ -355,38 +360,40 @@ export function BacklogDrawer({
             <div className="v6p-banner dec">
               <StateGlyph kind="decide" size={13} />
               <span className="sp">
-                {item.warnings.map((warning) => `${warning.line === 0 ? '文件' : `第 ${String(warning.line)} 行`}：${warning.reason}`).join('；')}
+                {item.warnings.map((warning) => warning.line === 0
+                  ? t('project.backlog.fileProblem', { reason: warning.reason })
+                  : t('project.backlog.lineProblem', { line: warning.line, reason: warning.reason })).join(t('project.backlog.issueJoin'))}
               </span>
             </div>
           )}
 
           <label className="col" style={{ gap: 6 }}>
-            <span className="cap">标题</span>
+            <span className="cap">{t('project.backlog.title')}</span>
             <input
               className="v6p-drawer-title"
               value={title}
               disabled={!open}
-              aria-label="待办标题"
+              aria-label={t('project.backlog.titleAria')}
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
 
           <div className="col" style={{ gap: 6 }}>
-            <span className="cap">正文 · 可直接编辑</span>
+            <span className="cap">{t('project.backlog.body')}</span>
             <textarea
               className="v6p-drawer-body-input"
               rows={7}
               value={body}
               disabled={!open}
-              placeholder="待办正文"
+              placeholder={t('project.backlog.bodyPlaceholder')}
               onChange={(event) => setBody(event.target.value)}
             />
-            <span className="t12 f3">写回 .dev/backlog.md；文件被别人改过时保留你的草稿并显示冲突。</span>
+            <span className="t12 f3">{t('project.backlog.writeHint')}</span>
           </div>
 
           <div className="col" style={{ gap: 6 }}>
-            <span className="cap">规格</span>
-            {item.specRefs.length === 0 && <span className="t13 f3">未引用规格。</span>}
+            <span className="cap">{t('project.backlog.specs')}</span>
+            {item.specRefs.length === 0 && <span className="t13 f3">{t('project.backlog.noSpecs')}</span>}
             {item.specRefs.map((ref) => (
               <button
                 key={ref}
@@ -399,7 +406,7 @@ export function BacklogDrawer({
             ))}
             {open && (
               <details className="v6p-fold">
-                <summary className="t12 f3">编辑规格引用（一行一个）</summary>
+                <summary className="t12 f3">{t('project.backlog.editSpecs')}</summary>
                 <textarea
                   className="v6p-drawer-body-input"
                   rows={3}
@@ -413,21 +420,21 @@ export function BacklogDrawer({
 
           {sourceLine !== '' && (
             <div className="v6p-detail-row">
-              <span className="f2">来源</span>
+              <span className="f2">{t('project.backlog.source')}</span>
               <span className="sp">{sourceLine}</span>
             </div>
           )}
           {item.createdBy !== undefined && item.createdBy !== '' && (
             <div className="v6p-detail-row">
-              <span className="f2">记录人</span>
+              <span className="f2">{t('project.backlog.createdBy')}</span>
               <span className="sp">{item.createdBy}</span>
             </div>
           )}
 
           <div className="v6p-detail-row">
-            <span className="f2">交付 Task</span>
+            <span className="f2">{t('project.backlog.deliveryTask')}</span>
             <span className="sp col" style={{ gap: 4 }}>
-              {delivered === undefined && <span className="f3">还没有关联 Task。</span>}
+              {delivered === undefined && <span className="f3">{t('project.backlog.noTask')}</span>}
               {(item.openTasks.length > 0 ? item.openTasks : delivered === undefined ? [] : [delivered]).map((task) => (
                 <button
                   key={task.taskId}
@@ -441,10 +448,10 @@ export function BacklogDrawer({
                   <StateGlyph kind={OPEN_TASK[task.status] === true ? 'run' : 'done'} size={12} />
                   <span className="mono t11">{task.taskId}</span>
                   <span className="ell">
-                    {kindLabel(task)}
+                    {kindLabel(task, t)}
                     {task.phase === undefined ? '' : ` · ${task.phase}`}
-                    {task.status === 'cancelled' ? ' · 已取消' : ''}
-                    {(task.reworkCount ?? 0) > 0 ? ` · 返工 ${String(task.reworkCount)} 次` : ''}
+                    {task.status === 'cancelled' ? t('project.backlog.cancelledSuffix') : ''}
+                    {(task.reworkCount ?? 0) > 0 ? t('project.backlog.reworkSuffix', { count: task.reworkCount ?? 0 }) : ''}
                   </span>
                 </button>
               ))}
@@ -453,7 +460,7 @@ export function BacklogDrawer({
 
           {(item.splitInto ?? []).length > 0 && (
             <div className="v6p-detail-row">
-              <span className="f2">拆分去向</span>
+              <span className="f2">{t('project.backlog.splitInto')}</span>
               <span className="sp row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 {(item.splitInto ?? []).map((id) => (
                   <button key={id} type="button" className="v6p-file-link mono" onClick={() => onOpenItem(id)}>{id}</button>
@@ -464,14 +471,14 @@ export function BacklogDrawer({
 
           {delivered !== undefined && (
             <div className="v6p-detail-row">
-              <span className="f2">工作区</span>
-              <span className="sp mono t12 f2">{workspace ?? '未记录'}</span>
+              <span className="f2">{t('project.backlog.workspace')}</span>
+              <span className="sp mono t12 f2">{workspace ?? t('project.backlog.notRecorded')}</span>
             </div>
           )}
 
           {(item.relatedTasks ?? []).length > 0 && (
             <div className="col" style={{ gap: 6 }}>
-              <span className="cap">关联 Task</span>
+              <span className="cap">{t('project.backlog.relatedTasks')}</span>
               {(item.relatedTasks ?? []).map((task) => (
                 <button
                   key={task.taskId}
@@ -483,7 +490,7 @@ export function BacklogDrawer({
                   }}
                 >
                   <span className="mono t11">{task.taskId}</span>
-                  <span className="ell">{kindLabel(task)} · {task.status}{task.phase === undefined ? '' : ` · ${task.phase}`}</span>
+                  <span className="ell">{kindLabel(task, t)} · {task.status}{task.phase === undefined ? '' : ` · ${task.phase}`}</span>
                 </button>
               ))}
             </div>
@@ -491,7 +498,7 @@ export function BacklogDrawer({
 
           {(item.note !== undefined || item.closedBy !== undefined || item.closedAt !== undefined) && (
             <div className="v6p-detail-row">
-              <span className="f2">收口记录</span>
+              <span className="f2">{t('project.backlog.closureRecord')}</span>
               <span className="sp">
                 {[item.note, item.closedBy, dateText(item.closedAt)].filter((part) => part !== undefined && part !== '').join(' · ')}
               </span>
@@ -506,16 +513,16 @@ export function BacklogDrawer({
                 disabled={!dirty || busy || title.trim() === ''}
                 onClick={() => void save()}
               >
-                {busy ? '保存中…' : '保存'}
+                {busy ? t('common.saving') : t('common.save')}
               </button>
-              {!dirty && <span className="t12 f3">没有未保存的修改。</span>}
-              {dirty && <span className="t12 f3">草稿尚未写回。</span>}
+              {!dirty && <span className="t12 f3">{t('project.backlog.noUnsaved')}</span>}
+              {dirty && <span className="t12 f3">{t('project.backlog.draftPending')}</span>}
             </div>
           )}
 
           <div className="hr" />
 
-          <span className="cap">操作</span>
+          <span className="cap">{t('project.backlog.actions')}</span>
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
             <button
               type="button"
@@ -523,69 +530,69 @@ export function BacklogDrawer({
               disabled={!open || busy || active !== undefined || waitingDesign}
               title={
                 active !== undefined
-                  ? `${active.taskId} 正在交付它，所以“实施”不可用。`
+                  ? t('project.backlog.implementDisabledActive', { taskId: active.taskId })
                   : waitingDesign
-                    ? '设计 Task 还没收口，所以“实施”不可用。'
+                    ? t('project.backlog.implementDisabledDesign')
                     : undefined
               }
-              onClick={() => handOff(`实施 ${item.id}`)}
+              onClick={() => handOff(t('project.backlog.handOffImplement', { id: item.id }))}
             >
-              实施
+              {t('project.backlog.implement')}
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => handOff(`讨论 ${item.id}：`)}>
-              讨论
+            <button type="button" className="btn" disabled={busy} onClick={() => handOff(t('project.backlog.handOffDiscuss', { id: item.id }))}>
+              {t('project.backlog.discuss')}
             </button>
             {open ? (
               <>
                 <button type="button" className="btn" disabled={busy} onClick={() => { setMode('done'); setNote(''); setError(null); setConflict(null); }}>
-                  完成…
+                  {t('project.backlog.complete')}
                 </button>
                 <button type="button" className="btn gh" disabled={busy} onClick={() => { setMode('dropped'); setNote(''); setError(null); setConflict(null); }}>
-                  放弃…
+                  {t('project.backlog.drop')}
                 </button>
               </>
             ) : (
               <button type="button" className="btn" disabled={busy} onClick={() => { setMode('reopen'); setNote(''); setError(null); setConflict(null); }}>
-                重新打开…
+                {t('project.backlog.reopen')}
               </button>
             )}
           </div>
           <span className="t12 f2">
             {active !== undefined
-              ? `${active.taskId} 正在交付它，所以“实施”不可用。`
-              : '“实施”“讨论”只会把一句话交给主管输入框，不替你发送。'}
+              ? t('project.backlog.implementDisabledActive', { taskId: active.taskId })
+              : t('project.backlog.handOffHint')}
           </span>
 
           {mode !== null && (
             <div className="v6p-action-panel col" style={{ gap: 8 }}>
               <span className="b6">
-                {mode === 'done' ? `完成 ${item.id}` : mode === 'dropped' ? `放弃 ${item.id}` : `重新打开 ${item.id}`}
+                {mode === 'done' ? t('project.backlog.completeTitle', { id: item.id }) : mode === 'dropped' ? t('project.backlog.dropTitle', { id: item.id }) : t('project.backlog.reopenTitle', { id: item.id })}
               </span>
               <textarea
                 className="v6p-drawer-body-input"
                 rows={3}
                 value={note}
-                placeholder="收口说明（必填）"
+                placeholder={t('project.backlog.notePlaceholder')}
                 onChange={(event) => setNote(event.target.value)}
               />
               <span className="t12 f3">
                 {mode === 'done'
-                  ? '完成会写回 .dev/backlog.md，并记录这一句说明。'
+                  ? t('project.backlog.doneHint')
                   : mode === 'dropped'
-                    ? '放弃会保留记录，并写上原因。'
-                    : '重新打开会回到待办看板，并记录这一句说明。'}
+                    ? t('project.backlog.droppedHint')
+                    : t('project.backlog.reopenHint')}
               </span>
               <div className="row" style={{ gap: 8 }}>
                 {mode === 'reopen' ? (
                   <button type="button" className="btn pri" disabled={busy || note.trim() === ''} onClick={() => void reopen()}>
-                    {busy ? '打开中…' : '确认重新打开'}
+                    {busy ? t('project.backlog.reopening') : t('project.backlog.confirmReopen')}
                   </button>
                 ) : (
                   <button type="button" className="btn pri" disabled={busy || note.trim() === ''} onClick={() => void closeItem()}>
-                    {busy ? '写回中…' : mode === 'done' ? '确认完成' : '确认放弃'}
+                    {busy ? t('project.backlog.writingBack') : mode === 'done' ? t('project.backlog.confirmDone') : t('project.backlog.confirmDrop')}
                   </button>
                 )}
-                <button type="button" className="btn gh" disabled={busy} onClick={() => setMode(null)}>取消</button>
+                <button type="button" className="btn gh" disabled={busy} onClick={() => setMode(null)}>{t('common.cancel')}</button>
               </div>
             </div>
           )}

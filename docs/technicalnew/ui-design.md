@@ -210,18 +210,19 @@
 
 ## U12 第六版双壳（v6，2026-11-29 重写，2026-11-30 完善波次）
 
-第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 与几何权威；经典页面仍保留在 `/`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。2026-11-29 起 v6 UI 从零重建：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；v6 有自己的 RPC/SSE 客户端、类型、令牌与测试。
+第六版原型在根目录 `workbench-v6/`，是**新页面**的 UI/UX 与几何权威；v6 是默认入口 `/`，经典页面保留在 `/classic`、`/project`、`/settings/*`。v6 不替代 U1–U11 的行为契约，而是在相同 RPC/SSE 上重排信息架构。2026-11-29 起 v6 UI 从零重建：`webapp/src/v6/**` 不 import classic/old-v6 组件、hooks、状态或样式；v6 有自己的 RPC/SSE 客户端、类型、令牌与测试。
 
-2026-11-30 起按整层重做契约实施：[v6 重构契约](v6-rebuild.md)。2026-12-01 已按 `workbench-v6/*.html` 删除旧 v6 并重建；本节记录实现面。v6 v1 文案按原型保留中文，`i18n/catalog.ts` 统一迁移与语言/密度切换为后续。
+2026-11-30 起按整层重做契约实施：[v6 重构契约](v6-rebuild.md)。2026-12-01 已按 `workbench-v6/*.html` 删除旧 v6 并重建；本节记录实现面。2026-12-02 起 v6 成为默认前端，全部用户可见文案进入 `webapp/src/v6/i18n/`，语言切换、浏览器语言检测与目录 key 对齐检查已启用。
 
 | 项 | 规则 |
 |---|---|
-| 入口 | `/v6`、`/v6/inbox`、`/v6/project?tab=board|tasks|modules`、`/v6/files`、`/v6/workspace`、`/v6/settings/providers|models|usage|appearance`、`/v6/welcome` |
-| 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6`，并由 `webapp/test/v6-isolation.test.ts` 拒绝越界 import |
+| 入口 | `/` 默认挂载 v6 并规范到 `/v6?...`；`/v6`、`/v6/inbox`、`/v6/project?tab=board|tasks|modules`、`/v6/files`、`/v6/workspace`、`/v6/settings/providers|models|usage|appearance`、`/v6/welcome`。`/classic` 是 classic 兼容入口；`/project`、`/settings/*`、`/requirements` 仍由 classic 路由处理 |
+| 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6`，并由 `webapp/test/v6-isolation.test.ts` 拒绝越界 import。classic 在 `/classic` 下保留前缀，reload 不会被规范回 `/` |
 | 主题 | v6 首版浅色令牌来自 `HANDOFF.md`；设置外观提供深色/浅色/跟随切换，深色复用原型 `.km.dark` 令牌 |
 | 外壳 | 48px 顶栏 + 248px 项目左栏（设置页设置栏 264px）+ 主区；对话右侧 364px Task 账本，`<1280px` 收为抽屉并默认收起 |
 | 会话 | 左栏行悬停/键盘聚焦展开改名、分支、归档/恢复、清理；清理二次确认；对话页选择时读 `session.recovery.inspect` 并显示中断/未停稳提示；标题优先使用存储标题，再回退首条用户消息 |
-| 导航 | 点击任何左栏会话行必须同时选中 session 并导航到 `/v6` 对话页（从项目/文件/工作区页也要回到对话）；左栏 `等你决定/对话/项目/文件/Git 工作区` 当前页统一 `.on` + `aria-current=page`；顶栏最多 3 个项目 tab：当前项目第一，运行中/待决定优先，剩余槽位按最近活动补最近项目，其他项目进入“其他 N 个项目”切换器；当前项 `.project-tab.on` + 2px run 底边；键盘 `:focus-visible` 统一 2px run 外框 |
+| 导航 | 点击任何左栏会话行必须同时选中 session 并导航到 `/v6` 对话页（从项目/文件/工作区页也要回到对话）；左栏 `等你决定/对话/项目/文件/Git 工作区` 当前页统一 `.on` + `aria-current=page`。顶栏项目标签是用户集合（最多 4 个），顺序稳定；切换项目只改高亮，不重排、不移动。`+ 项目` 打开切换器并追加标签，`− 项目` 收起一个非当前标签（不删除项目/会话/数据），其他项目进入“其他 N 个项目”切换器。当前项 `.project-tab.on` + 2px run 底边；键盘 `:focus-visible` 统一 2px run 外框 |
+| i18n | v6 文案全部走 `webapp/src/v6/i18n/catalog.ts` 的模块化 en / zh-CN key；浏览器语言决定首次语言，`localStorage['kaiming.locale']` 记忆，Appearance 切换即时生效；项目名、路径、Task/分支/模型标识和服务端错误原文不翻译；两语 key 集合由 `checkCatalog()` 与负向控制测试守护 |
 | 对话 | 转录内容最大宽 840、左右 48（`≥1600px` 最大宽 960）；会话标题栏 52；composer 与正文同宽同左右边缘；快照 + SSE；Pi `message_update` 按 `text/thinking/toolcall` 增量合并，终帧替换权威数据；`confirm` 交互发 `{confirmed:boolean}`；历史用 `session.messages.list` 的 `before/previousCursor` 反向翻页；多问题卡只有活动卡响应键盘。**Composer 只在 SSE reader 真正打开后启用**（`session.streamReady`）：快照到达不等于订阅已建立，否则首轮 `task` invalidate 会在连接前丢失，Task 条与账本永远不出现 |
 | Chat 流 | 竖向节奏固定：转录外层 gap 10px，assistant 内块 gap 8px；段落/引用/表格/pre 不再各带底部 margin。思考流式一行 `● 思考中` + 末 50 字预览；完成折叠为 `✻ 思考 · N 字`，默认关闭，展开用虚线左边线，不再是整块卡片。工具/Task 事件/派发/更新为安静单行（无边框、hover 底色），只有 running 行加 run tint；展开才显示原始参数/输出。`task(op=create|dispatch|update|continue|control|end|adopt|recover)` 都走 Task 业务事件行，`task(op=get)` 不是事件；待答卡、排队行、发送回显、连接/错误横幅沿用原语义 |
 | Task 条 / TaskLive | 对话 header 下方 `v6-task-strip` 只在 active/waiting/pausing/paused/cancelling 出现：Task 号（点击开账本）· `flowOf` 横向阶段轨（done ✓ / 当前呼吸点 / plan 虚线圈）· 真实步骤进度 · Task 耗时 · 当前状态 · 暂停/继续；pausing 显示暂停中，cancelling 或 cancel 请求在途（`controlBusy='cancel'`）显示取消中且不提供暂停/继续；完成/失败/取消后消失。当前步骤由 `task.phase`（最后一轮）决定，pending question 不会把第一个阶段误当当前；`flowOf` 接收带 latest verdict 的成员视图。转录末尾 `v6-task-live`：active 时显示当前阶段与当前步骤成员（运行行 run 底 + 呼吸状态符号；失败/缺报告 block；完成 done），它是 Chat 里实时成员状态的唯一来源；terminal 时同一位置变 `v6-task-ended` 摘要卡（完成/取消/失败、用时、最终审核/测试结论、报告数、最后一步成员），并明确写「右侧账本保留为记录」。Task 不再由 `currentTaskId` 单独决定：直播中保留最后 detail，刷新后从历史最后一个真实 Task 事件取 id 并 `task.get`，所以结束后账本不会被清空 |
@@ -243,4 +244,4 @@
 | `runtime.status` | `specialists{used,max}` 与实时 `sandbox`；无模型调用 |
 | `project.worktrees` | main / worktrees / residual、ahead/behind、dirty、changedPaths、overlaps、expected；按需读 Git |
 
-验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import，并用真实 `__negctl__.ts` 文件做父级 import 负向控制；`v6-transcript.test.ts` 覆盖工具聚合、Task 事件与 `task op=get` 非事件负向控制；`browser/v6-html.spec.ts` 覆盖 18 页路由、390px 无横向溢出、流式、首次引导、问题卡、会话改名/归档/恢复、附件上限、设置页与 Provider 弹框、模型失败横幅；经典 `browser/smoke.spec.ts` 继续覆盖旧界面；服务端 `test/backlog-store.test.ts` 覆盖 backlog 缓存与规格引用警告失效，`test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。
+验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import，并用真实 `__negctl__.ts` 文件做父级 import 负向控制；`v6-transcript.test.ts` 覆盖工具聚合、Task 事件与 `task op=get` 非事件负向控制；`browser/v6-html.spec.ts` 覆盖 18 页路由、390px 无横向溢出、流式、首次引导、问题卡、会话改名/归档/恢复、附件上限、设置页与 Provider 弹框、模型失败横幅；2026-12-02 新增 `/` 默认 v6、两项目标签 bounding box 稳定、`+/-`、英文 shell + 项目页断言。经典 `browser/smoke.spec.ts`、`project.spec.ts` 与 `project-per-tab.spec.ts` 覆盖 `/classic` 入口、旧业务路由与 reload；服务端 `test/backlog-store.test.ts` 覆盖 backlog 缓存与规格引用警告失效，`test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。

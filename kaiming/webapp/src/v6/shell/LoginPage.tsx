@@ -1,8 +1,10 @@
 import { useState, type JSX } from 'react';
 import type { RpcClient } from '../data/rpc';
+import { useI18n } from '../i18n/I18nProvider';
 
 /** The access gate. The prototype has no login page, so it follows the same cards/buttons/ink. */
 export function LoginPage({ rpc, onSuccess }: { rpc: RpcClient; onSuccess: () => void }): JSX.Element {
+  const { t } = useI18n();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -15,7 +17,7 @@ export function LoginPage({ rpc, onSuccess }: { rpc: RpcClient; onSuccess: () =>
       await rpc.login(password);
       onSuccess();
     } catch {
-      setError('口令不正确。');
+      setError(t('login.failed'));
       setPassword('');
     } finally {
       setBusy(false);
@@ -34,17 +36,17 @@ export function LoginPage({ rpc, onSuccess }: { rpc: RpcClient; onSuccess: () =>
             }}
           >
             <div className="row" style={{ gap: 10 }}>
-              <span style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>开</span>
-              <span className="b6 t16">开明</span>
+              <span style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>{t('brand.mark')}</span>
+              <span className="b6 t16">{t('login.title')}</span>
             </div>
-            <div className="t13 f2">输入访问口令，进入工作台。</div>
+            <div className="t13 f2">{t('login.intro')}</div>
             <input
               className="inp"
               type="password"
               autoFocus
               autoComplete="current-password"
-              placeholder="访问口令"
-              aria-label="访问口令"
+              placeholder={t('login.password')}
+              aria-label={t('login.password')}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               data-testid="password"
@@ -52,7 +54,7 @@ export function LoginPage({ rpc, onSuccess }: { rpc: RpcClient; onSuccess: () =>
             {error !== null && <div className="err">{error}</div>}
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button type="submit" className="btn pri" disabled={busy || password === ''} data-testid="login">
-                进入
+                {busy ? t('login.checking') : t('login.enter')}
               </button>
             </div>
           </form>

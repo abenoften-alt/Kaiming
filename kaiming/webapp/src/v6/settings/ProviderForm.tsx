@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import { newRequestId, RpcError, type RpcClient } from '../data/rpc';
 import { Icon } from '../design/Icon';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 /**
  * The protocols this workbench offers, in the order they are shown. Values are Pi's own `api`
@@ -17,8 +18,8 @@ const API_LABELS: Record<ProviderApi, string> = {
 };
 
 /** A protocol the editor can name; an older saved provider may have none. */
-export function apiLabel(api: string | null | undefined): string {
-  if (api === null || api === undefined || api === '') return '未设置';
+export function apiLabel(api: string | null | undefined, t: Translate): string {
+  if (api === null || api === undefined || api === '') return t('providers.apiUnset');
   return API_LABELS[api as ProviderApi] ?? api;
 }
 
@@ -64,9 +65,9 @@ export interface ProviderView {
 }
 
 /** Server errors already carry a user-facing message; keep it verbatim. */
-export function providerErrorText(error: unknown): string {
+export function providerErrorText(error: unknown, t: Translate): string {
   if (error instanceof RpcError) {
-    return error.message !== '' ? error.message : `请求失败（${error.code}）`;
+    return error.message !== '' ? error.message : t('providers.requestFailed', { code: error.code });
   }
   if (error instanceof Error) return error.message !== '' ? error.message : String(error);
   return String(error);
@@ -163,8 +164,13 @@ function size(value: number): string {
   return String(value);
 }
 
-function factsLine(model: CatalogModel): string {
-  return `${model.providerId} · ${model.thinkingLevels.join(' / ')} · 上下文 ${size(model.contextWindow)} · 输出 ${size(model.maxTokens)}`;
+function factsLine(model: CatalogModel, t: Translate): string {
+  return t('providers.factsLine', {
+    provider: model.providerId,
+    levels: model.thinkingLevels.join(' / '),
+    context: size(model.contextWindow),
+    output: size(model.maxTokens),
+  });
 }
 
 /**
@@ -203,6 +209,7 @@ export function ProviderForm({
   onConflict: () => Promise<void> | void;
   onClose: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<Draft>(() => draftFor(provider));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -321,7 +328,7 @@ export function ProviderForm({
       await onSaved();
     } catch (error) {
       // The dialog stays open with the reason inline: the form is the only place the fix can happen.
-      setSaveError(providerErrorText(error));
+      setSaveError(providerErrorText(error, t));
       const stale = isConflictError(error);
       setConflict(stale);
       if (stale) void onConflict();
@@ -352,7 +359,7 @@ export function ProviderForm({
       );
       setTestResult({ ok: read.available, detail: read.detail ?? '' });
     } catch (error) {
-      setTestResult({ ok: false, detail: providerErrorText(error) });
+      setTestResult({ ok: false, detail: providerErrorText(error, t) });
     } finally {
       setTesting(false);
     }
@@ -378,13 +385,13 @@ export function ProviderForm({
       >
         <div className="row stg-dialog-head">
           <span className="b6 t16 sp" id="provider-form-title">
-            {adding ? '添加 Provider' : '修改 Provider'}
+            {adding ? t('providers.addTitle') : t('providers.editTitle')}
             {!adding && <> · <span className="stg-mono t12 f2">{draft.providerId}</span></>}
           </span>
           <button
             type="button"
             className="btn gh ic sm"
-            aria-label="关闭"
+            aria-label={t('common.close')}
             disabled={saving}
             onClick={onClose}
           >
@@ -395,7 +402,7 @@ export function ProviderForm({
           <div className="stg-form-grid">
             <div className="col stg-field">
               <label className="t12 f2" htmlFor="provider-form-name">
-                名称
+                {t('providers.name')}
               </label>
               <input
                 id="provider-form-name"
@@ -405,11 +412,11 @@ export function ProviderForm({
                 placeholder={draft.providerId === '' ? 'DeepSeek' : draft.providerId}
                 data-testid="provider-name"
               />
-              <span className="t11 f3">工作台里显示的名字</span>
+              <span className="t11 f3">{t('providers.nameHint')}</span>
             </div>
             <div className="col stg-field">
               <label className="t12 f2" htmlFor="provider-form-id">
-                provider 标识
+                {t('providers.id')}
               </label>
               <input
                 id="provider-form-id"
@@ -422,13 +429,13 @@ export function ProviderForm({
                 readOnly={!adding}
                 data-testid="provider-id"
               />
-              <span className="t11 f3">技术身份，创建后不再改变</span>
+              <span className="t11 f3">{t('providers.idHint')}</span>
             </div>
           </div>
           <div className="stg-form-protocol">
             <div className="col stg-field stg-field-protocol">
               <label className="t12 f2" htmlFor="provider-form-api">
-                协议 · 必选
+                {t('providers.protocolRequired')}
               </label>
               <select
                 id="provider-form-api"
@@ -437,18 +444,18 @@ export function ProviderForm({
                 onChange={(event) => update({ api: event.target.value })}
                 data-testid="provider-api"
               >
-                {draft.api === '' && <option value="">请选择协议</option>}
+                {draft.api === '' && <option value="">{t('providers.chooseProtocol')}</option>}
                 {APIS.map((api) => (
                   <option key={api} value={api}>
-                    {apiLabel(api)}
+                    {apiLabel(api, t)}
                   </option>
                 ))}
               </select>
-              <span className="t11 f3">按端点实际支持的协议选择；不根据地址推断</span>
+              <span className="t11 f3">{t('providers.protocolHint')}</span>
             </div>
             <div className="col stg-field sp">
               <label className="t12 f2" htmlFor="provider-form-base">
-                地址
+                {t('providers.baseUrl')}
               </label>
               <input
                 id="provider-form-base"
@@ -462,7 +469,7 @@ export function ProviderForm({
           </div>
           <div className="col stg-field">
             <label className="t12 f2" htmlFor="provider-form-key">
-              密钥
+              {t('providers.key')}
             </label>
             <input
               id="provider-form-key"
@@ -474,30 +481,30 @@ export function ProviderForm({
                 adding
                   ? ''
                   : provider?.credentialConfigured === true
-                    ? '已配置 · 留空表示不变'
-                    : '未配置 · 留空表示不变'
+                    ? t('providers.keyConfiguredPlaceholder')
+                    : t('providers.keyMissingPlaceholder')
               }
               autoComplete="off"
               data-testid="provider-key"
             />
-            <span className="t11 f3">保存在服务端，不会再次显示</span>
+            <span className="t11 f3">{t('providers.keyHint')}</span>
           </div>
           <div className="col stg-models-block">
             <div className="row stg-models-head">
-              <span className="t12 f2 b6">模型 · {draft.models.length}</span>
+              <span className="t12 f2 b6">{t('providers.modelsCount', { count: draft.models.length })}</span>
               <span className="sp" />
-              {catalogLoading && <span className="t11 f3">读取模型目录…</span>}
+              {catalogLoading && <span className="t11 f3">{t('providers.catalogLoading')}</span>}
               {!catalogLoading && catalogFailed && (
                 <span className="row t11 c-dec">
-                  模型目录读取失败
+                  {t('providers.catalogFailed')}
                   <button type="button" className="stg-link" onClick={onRetryCatalog}>
-                    重试
+                    {t('common.retry')}
                   </button>
                 </span>
               )}
-              {!catalogLoading && !catalogFailed && catalog.length === 0 && <span className="t11 f3">模型目录为空</span>}
+              {!catalogLoading && !catalogFailed && catalog.length === 0 && <span className="t11 f3">{t('providers.catalogEmpty')}</span>}
             </div>
-            <span className="t11 f3">端点 id 留空即用目录模型原名；能力事实随目录项一起写入</span>
+            <span className="t11 f3">{t('providers.modelsHint')}</span>
             <div className="col stg-model-rows" data-testid="provider-models">
               {draft.models.map((model, index) => {
                 const facts =
@@ -511,9 +518,9 @@ export function ProviderForm({
                         className={`inp stg-mono stg-model-id${model.picked ? ' stg-readonly' : ''}`}
                         readOnly={model.picked}
                         value={model.id}
-                        placeholder="端点模型 id"
-                        aria-label="模型 id"
-                        title={model.picked ? '来自模型目录；点此可改成端点自己的 id' : undefined}
+                        placeholder={t('providers.modelIdPlaceholder')}
+                        aria-label={t('providers.modelIdAria')}
+                        title={model.picked ? t('providers.modelIdFromCatalog') : undefined}
                         onChange={(event) => setModel(index, { id: event.target.value, picked: false })}
                         onFocus={() => {
                           if (model.picked) setModel(index, { picked: false });
@@ -545,28 +552,28 @@ export function ProviderForm({
                         onClick={() =>
                           update({ models: draft.models.filter((_, position) => position !== index) })
                         }
-                        aria-label="移除模型"
+                        aria-label={t('providers.removeModel')}
                         data-testid="provider-model-remove"
                       >
-                        移除
+                        {t('providers.remove')}
                       </button>
                     </div>
                     {facts !== undefined ? (
-                      <span className="stg-mono t12 f2">{factsLine(facts)}</span>
+                      <span className="stg-mono t12 f2">{factsLine(facts, t)}</span>
                     ) : catalogLoading ? (
-                      <span className="stg-mono t12 f3">正在读取模型目录…</span>
+                      <span className="stg-mono t12 f3">{t('providers.catalogReading')}</span>
                     ) : catalogFailed ? (
                       <span className="stg-mono t12 c-dec">
                         {model.baseModel.trim() !== ''
-                          ? `${model.baseModel}：模型目录读取失败；保存时由服务端校验`
-                          : '模型目录读取失败：只以端点 id 运行，没有推理与窗口事实'}
+                          ? t('providers.catalogFailedForModel', { model: model.baseModel })
+                          : t('providers.catalogFailedNoFacts')}
                       </span>
                     ) : model.baseModel.trim() !== '' ? (
                       <span className="stg-mono t12 c-dec">
-                        {model.baseModel} 不在模型目录里；保存时服务端会拒绝并给出原因
+                        {t('providers.modelNotInCatalog', { model: model.baseModel })}
                       </span>
                     ) : (
-                      <span className="stg-mono t12 f3">未选择目录模型：只以端点 id 运行，没有推理与窗口事实</span>
+                      <span className="stg-mono t12 f3">{t('providers.noCatalogModel')}</span>
                     )}
                   </div>
                 );
@@ -578,7 +585,7 @@ export function ProviderForm({
                 onClick={() => update({ models: [...draft.models, BLANK_MODEL] })}
                 data-testid="provider-model-add"
               >
-                ＋ 添加模型
+                {t('providers.addModel')}
               </button>
             </div>
           </div>
@@ -588,9 +595,9 @@ export function ProviderForm({
                 <span>{saveError}</span>
                 {conflict && (
                   <span className="row t12">
-                    该接入点已在别处修改；关闭后重新打开编辑，再保存。
+                    {t('providers.conflictHint')}
                     <button type="button" className="stg-link" onClick={onClose}>
-                      关闭
+                      {t('common.close')}
                     </button>
                   </span>
                 )}
@@ -605,15 +612,15 @@ export function ProviderForm({
                 type="button"
                 className="btn"
                 disabled={!canTest}
-                title={dirty ? '保存后可试连' : savedModelId === '' ? '没有可试连的模型' : undefined}
+                title={dirty ? t('providers.testAfterSave') : savedModelId === '' ? t('providers.testNoModel') : undefined}
                 onClick={() => void test()}
               >
-                {testing ? '试连中…' : '试连'}
+                {testing ? t('providers.testing') : t('providers.test')}
               </button>
-              {dirty && <span className="t12 f3">保存后可试连</span>}
+              {dirty && <span className="t12 f3">{t('providers.testAfterSave')}</span>}
               {testResult !== null && (
                 <span className={testResult.ok ? 'row t12 c-ok' : 'row t12 c-bad'}>
-                  {testResult.ok ? '可达' : '不可达'}
+                  {testResult.ok ? t('providers.reachable') : t('providers.unreachable')}
                   {testResult.detail !== '' && <span className="f3">· {testResult.detail}</span>}
                 </span>
               )}
@@ -621,7 +628,7 @@ export function ProviderForm({
           )}
           <span className="sp" />
           <button type="button" className="btn" onClick={onClose} disabled={saving}>
-            取消
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -630,7 +637,7 @@ export function ProviderForm({
             disabled={draft.api === '' || saving || conflict}
             data-testid="provider-save"
           >
-            {saving ? '保存中…' : '保存'}
+            {saving ? t('common.saving') : t('common.save')}
           </button>
         </div>
       </div>
@@ -654,6 +661,7 @@ function ModelPicker({
   excludeProvider: string;
   onChange: (model: CatalogModel | null) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -705,7 +713,7 @@ function ModelPicker({
     selected !== undefined
       ? `${keyOf(selected)} · ${selected.name}`
       : value !== ''
-        ? `${value}（不在模型目录里）`
+        ? t('providers.pickerMissing', { value })
         : '';
   const activeIndex = Math.min(active, Math.max(0, visible.length - 1));
 
@@ -729,7 +737,7 @@ function ModelPicker({
           aria-controls={listboxId}
           aria-autocomplete="list"
           aria-activedescendant={open && visible[activeIndex] !== undefined ? `${listId}-${activeIndex}` : undefined}
-          placeholder="从模型目录选择…"
+          placeholder={t('providers.pickerPlaceholder')}
           value={open ? query : selectedLabel}
           onChange={(event) => {
             setOpen(true);
@@ -778,7 +786,7 @@ function ModelPicker({
           type="button"
           className="btn gh ic sm stg-picker-toggle"
           tabIndex={-1}
-          aria-label={open ? '收起模型目录' : '展开模型目录'}
+          aria-label={open ? t('providers.pickerCollapse') : t('providers.pickerExpand')}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             setOpen((current) => !current);
@@ -790,9 +798,9 @@ function ModelPicker({
         </button>
       </div>
       {open && (
-        <div className="col stg-picker-pop" id={listboxId} role="listbox" aria-label="模型目录">
+        <div className="col stg-picker-pop" id={listboxId} role="listbox" aria-label={t('providers.catalogTitle')}>
           <button type="button" tabIndex={-1} className="stg-picker-option" onMouseDown={(event) => event.preventDefault()} onClick={() => choose(null)}>
-            <span className="t12 f3">不使用目录模型（只填端点 id）</span>
+            <span className="t12 f3">{t('providers.pickerNoCatalog')}</span>
           </button>
           {visible.map((entry, index) => (
             <button
@@ -810,14 +818,14 @@ function ModelPicker({
               <span className="col sp" style={{ gap: 0, minWidth: 0 }}>
                 <span className="stg-mono t12 ell">{keyOf(entry.model)}</span>
                 <span className="t11 f3 ell">
-                  {entry.model.name} · {factsLine(entry.model)}
+                  {entry.model.name} · {factsLine(entry.model, t)}
                 </span>
               </span>
             </button>
           ))}
-          {visible.length === 0 && <span className="t12 f3 stg-picker-empty">目录中没有匹配的模型。</span>}
+          {visible.length === 0 && <span className="t12 f3 stg-picker-empty">{t('providers.pickerNoMatch')}</span>}
           {candidates.length > visible.length && (
-            <span className="t11 f3 stg-picker-empty">仅显示前 50 项；继续输入以缩小范围。</span>
+            <span className="t11 f3 stg-picker-empty">{t('providers.pickerLimit')}</span>
           )}
         </div>
       )}

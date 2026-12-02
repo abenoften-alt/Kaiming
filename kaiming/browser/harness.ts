@@ -42,12 +42,15 @@ export interface SeededProject {
 }
 
 export interface Harness {
+  /** The server origin: RPC calls and direct classic business routes are addressed from it. */
   readonly baseUrl: string;
   readonly accessPassword: string;
   /** The seeded project, or null when the run models a first-time user with no project yet. */
   readonly project: SeededProject | null;
-  /** The absolute URL a spec navigates to (the port is dynamic). */
+  /** The classic shell entry (`<origin>/classic`): `/` serves the V6 workspace. */
   readonly url: string;
+  /** The same classic shell entry, spelled out for specs whose `baseUrl` reads as the page. */
+  readonly classicUrl: string;
   /** The temp data directory: a spec can seed Task rows through a second Store connection. */
   readonly dataDir: string;
   /**
@@ -192,8 +195,18 @@ export async function startHarness(
     })) as { readonly inputId: string };
     return accepted.inputId;
   };
+  const classicUrl = `${running.origin}/classic`;
   try {
-    return { baseUrl: running.origin, url: `${running.origin}/`, accessPassword, project, dataDir, submitInput, close };
+    return {
+      baseUrl: running.origin,
+      url: classicUrl,
+      classicUrl,
+      accessPassword,
+      project,
+      dataDir,
+      submitInput,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;

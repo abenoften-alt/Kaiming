@@ -2,6 +2,7 @@ import { useRef, useState, type JSX } from 'react';
 import type { RpcClient } from '../data/rpc';
 import type { ProjectRow } from '../data/useWorkspace';
 import { StateGlyph, Icon } from '../design/Icon';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 interface BrowseEntry {
   readonly path: string;
@@ -19,6 +20,7 @@ export interface ProjectSwitcherProps {
 }
 
 export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject, onAdd, onClose }: ProjectSwitcherProps): JSX.Element {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [path, setPath] = useState('');
@@ -48,7 +50,7 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
       setBrowse(read);
     } catch (cause) {
       if (browseSeq.current !== sequence) return;
-      setBrowseError(`读取目录失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      setBrowseError(t('switcher.dirFailed', { reason: cause instanceof Error ? cause.message : String(cause) }));
     } finally {
       if (browseSeq.current === sequence) setBrowseBusy(false);
     }
@@ -89,12 +91,12 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
         <span className="col sp" style={{ gap: 1, textAlign: 'left' }}>
           <span className="row" style={{ gap: 6 }}>
             <span className="t13 b5 ell">{baseName(project.realPath)}</span>
-            {!project.directoryExists && <span className="t11 c-bad">目录不存在</span>}
+            {!project.directoryExists && <span className="t11 c-bad">{t('switcher.directoryMissing')}</span>}
           </span>
           <span className="t12 f3 ell">{displayPath(project.realPath)}</span>
         </span>
-        {project.directoryExists && (waiting > 0 ? <span className="t12 f2">{waiting} 件等你</span> : live > 0 ? <span className="t12 f2">{live} 在跑</span> : null)}
-        <span className="t12 f3" style={{ minWidth: 64, textAlign: 'right' }}>{relativeTime(project.lastActivityAt ?? project.updatedAt)}</span>
+        {project.directoryExists && (waiting > 0 ? <span className="t12 f2">{t('switcher.waitingCount', { count: waiting })}</span> : live > 0 ? <span className="t12 f2">{t('switcher.runningCount', { count: live })}</span> : null)}
+        <span className="t12 f3" style={{ minWidth: 64, textAlign: 'right' }}>{relativeTime(project.lastActivityAt ?? project.updatedAt, t)}</span>
         <Icon name="chevron" size={12} />
       </button>
     );
@@ -102,35 +104,35 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog switcher" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="切换项目">
+      <div className="dialog switcher" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('switcher.title')}>
         <div className="row" style={{ padding: '12px 14px', borderBottom: '1px solid var(--ln)' }}>
-          <span className="b6">切换项目</span>
+          <span className="b6">{t('switcher.title')}</span>
           <span className="sp" />
-          <button type="button" className="btn gh ic sm" aria-label="关闭" onClick={onClose}><Icon name="close" size={13} /></button>
+          <button type="button" className="btn gh ic sm" aria-label={t('common.close')} onClick={onClose}><Icon name="close" size={13} /></button>
         </div>
         <div className="col" style={{ padding: 12, gap: 8, minHeight: 0, overflow: 'auto' }}>
-          <input className="inp" autoFocus placeholder="搜索项目名或路径" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input className="inp" autoFocus placeholder={t('switcher.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
           {running.length > 0 && (
             <div className="col" style={{ gap: 2 }}>
-              <span className="cap" style={{ padding: '6px 2px 2px' }}>运行中 · {running.length}</span>
+              <span className="cap" style={{ padding: '6px 2px 2px' }}>{t('switcher.running', { count: running.length })}</span>
               {running.map(row)}
             </div>
           )}
           {others.length > 0 && (
             <div className="col" style={{ gap: 2 }}>
-              <span className="cap" style={{ padding: '6px 2px 2px' }}>其他项目 · {others.length}</span>
+              <span className="cap" style={{ padding: '6px 2px 2px' }}>{t('switcher.other', { count: others.length })}</span>
               {others.map(row)}
             </div>
           )}
-          {visible.length === 0 && <span className="t12 f3">没有匹配的项目。</span>}
+          {visible.length === 0 && <span className="t12 f3">{t('switcher.noMatch')}</span>}
         </div>
         <div className="col" style={{ borderTop: '1px solid var(--ln)', padding: 12, gap: 8 }}>
           {adding ? (
             <div className="col" style={{ gap: 6 }}>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <input className="inp sp" style={{ minWidth: 180 }} placeholder="/path/to/project" value={path} onChange={(event) => setPath(event.target.value)} />
+                <input className="inp sp" style={{ minWidth: 180 }} placeholder={t('switcher.pathPlaceholder')} value={path} onChange={(event) => setPath(event.target.value)} />
                 <button type="button" className="btn gh sm" disabled={browseBusy} onClick={() => void openBrowser(path.trim() === '' ? undefined : path.trim())}>
-                  {browseBusy ? '读取中…' : '浏览…'}
+                  {browseBusy ? t('switcher.reading') : t('common.browse')}
                 </button>
                 <button
                   type="button"
@@ -145,19 +147,19 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
                       .finally(() => setBusy(false));
                   }}
                 >
-                  {busy ? '添加中…' : '添加'}
+                  {busy ? t('switcher.adding') : t('common.add')}
                 </button>
-                <button type="button" className="btn gh sm" onClick={stopAdding}>取消</button>
+                <button type="button" className="btn gh sm" onClick={stopAdding}>{t('common.cancel')}</button>
               </div>
               {browseError !== null && <span className="err t12">{browseError}</span>}
               {browse !== null && (
-                <div className="card col switcher-picker" role="group" aria-label="选择项目目录">
+                <div className="card col switcher-picker" role="group" aria-label={t('switcher.pickDirectory')}>
                   <div className="row" style={{ gap: 8 }}>
                     <span className="mono t12 f2 ell sp" title={browse.path}>{browse.path}</span>
-                    <button type="button" className="btn sm" disabled={browseBusy || browse.parent === null} onClick={() => void openBrowser(browse.parent ?? undefined)}>上一级</button>
+                    <button type="button" className="btn sm" disabled={browseBusy || browse.parent === null} onClick={() => void openBrowser(browse.parent ?? undefined)}>{t('common.up')}</button>
                   </div>
                   <div className="col switcher-dirs">
-                    {browse.directories.length === 0 && <span className="t12 f3">这个目录下没有子目录。</span>}
+                    {browse.directories.length === 0 && <span className="t12 f3">{t('switcher.noSubdirectories')}</span>}
                     {browse.directories.map((child) => (
                       <button key={child} type="button" className="switcher-dir" disabled={browseBusy} onClick={() => enterDirectory(browse, child)}>
                         <Icon name="folder" size={13} />
@@ -166,9 +168,9 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
                     ))}
                   </div>
                   <div className="row">
-                    <button type="button" className="btn gh sm" onClick={closeBrowser}>返回</button>
+                    <button type="button" className="btn gh sm" onClick={closeBrowser}>{t('common.back')}</button>
                     <span className="sp" />
-                    <button type="button" className="btn pri sm" disabled={browseBusy} onClick={() => { setPath(browse.path); closeBrowser(); }}>使用此目录</button>
+                    <button type="button" className="btn pri sm" disabled={browseBusy} onClick={() => { setPath(browse.path); closeBrowser(); }}>{t('switcher.useDirectory')}</button>
                   </div>
                 </div>
               )}
@@ -176,9 +178,9 @@ export function ProjectSwitcher({ rpc, projects, activeProjectId, onOpenProject,
             </div>
           ) : (
             <div className="row">
-              <span className="t12 f3 sp">选中项目后在当前页切换；添加目录不会复制文件。</span>
+              <span className="t12 f3 sp">{t('switcher.addHint')}</span>
               <button type="button" className="btn sm" onClick={() => setAdding(true)}>
-                <Icon name="plus" size={13} />添加项目
+                <Icon name="plus" size={13} />{t('switcher.add')}
               </button>
             </div>
           )}
@@ -198,16 +200,20 @@ function displayPath(path: string): string {
   return path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~');
 }
 
-function relativeTime(iso: string | null | undefined): string {
+function relativeTime(iso: string | null | undefined, t: Translate): string {
   if (iso === null || iso === undefined || iso === '') return '';
   const time = new Date(iso).getTime();
   if (Number.isNaN(time)) return '';
   const delta = Date.now() - time;
-  if (delta < 60_000) return '现在';
-  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)} 分钟前`;
-  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)} 小时前`;
-  if (delta < 172_800_000) return '昨天';
-  if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)} 天前`;
-  if (delta < 30 * 86_400_000) return '上周';
-  return `${Math.max(1, Math.floor(delta / (30 * 86_400_000)))} 个月前`;
+  if (delta < 60_000) return t('common.justNow');
+  const minutes = Math.floor(delta / 60_000);
+  if (delta < 3_600_000) return minutes === 1 ? t('common.minuteAgo') : t('common.minutesAgo', { count: minutes });
+  const hours = Math.floor(delta / 3_600_000);
+  if (delta < 86_400_000) return hours === 1 ? t('common.hourAgo') : t('common.hoursAgo', { count: hours });
+  if (delta < 172_800_000) return t('common.yesterday');
+  const days = Math.floor(delta / 86_400_000);
+  if (delta < 7 * 86_400_000) return days === 1 ? t('common.dayAgo') : t('common.daysAgo', { count: days });
+  if (delta < 30 * 86_400_000) return t('common.lastWeek');
+  const months = Math.max(1, Math.floor(delta / (30 * 86_400_000)));
+  return months === 1 ? t('common.monthAgo') : t('common.monthsAgo', { count: months });
 }

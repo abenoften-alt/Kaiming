@@ -10,6 +10,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CATALOG, MESSAGE_KEYS, checkCatalog } from '../webapp/src/i18n/catalog.ts';
+import { CATALOG as V6_CATALOG, MESSAGE_KEYS as V6_MESSAGE_KEYS, checkCatalog as checkV6Catalog } from '../webapp/src/v6/i18n/catalog.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -71,31 +72,34 @@ function referencedKeys(): Set<string> {
 
 describe('interface catalog', () => {
   it('describes exactly the same keys in both languages', () => {
-    const diff = checkCatalog();
-    expect(diff.missing).toEqual([]);
-    expect(diff.extra).toEqual([]);
+    expect(checkCatalog()).toEqual({ missing: [], extra: [] });
+    expect(checkV6Catalog()).toEqual({ missing: [], extra: [] });
   });
 
   it('every key the shell names exists in the catalog', () => {
-    const known = new Set<string>(MESSAGE_KEYS);
+    const known = new Set<string>([...MESSAGE_KEYS, ...V6_MESSAGE_KEYS]);
     const missing = [...referencedKeys()].filter((key) => !known.has(key)).sort();
     expect(missing).toEqual([]);
   });
 
   it('has no untranslated key: no empty string and no key echoed back as its own text', () => {
-    for (const locale of ['en', 'zh-CN'] as const) {
-      for (const key of MESSAGE_KEYS) {
-        const value = CATALOG[locale][key];
-        expect(value.trim(), `${locale}:${key}`).not.toBe('');
-        expect(value, `${locale}:${key}`).not.toBe(key);
+    for (const [catalog, keys] of [[CATALOG, MESSAGE_KEYS], [V6_CATALOG, V6_MESSAGE_KEYS]] as const) {
+      for (const locale of ['en', 'zh-CN'] as const) {
+        for (const key of keys) {
+          const value = catalog[locale][key];
+          expect(value.trim(), `${locale}:${key}`).not.toBe('');
+          expect(value, `${locale}:${key}`).not.toBe(key);
+        }
       }
     }
   });
 
   it('keeps the placeholder set identical across languages for the same key', () => {
     const placeholders = (value: string): string[] => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? '').sort();
-    for (const key of MESSAGE_KEYS) {
-      expect(placeholders(CATALOG['zh-CN'][key]), key).toEqual(placeholders(CATALOG.en[key]));
+    for (const [catalog, keys] of [[CATALOG, MESSAGE_KEYS], [V6_CATALOG, V6_MESSAGE_KEYS]] as const) {
+      for (const key of keys) {
+        expect(placeholders(catalog['zh-CN'][key]), key).toEqual(placeholders(catalog.en[key]));
+      }
     }
   });
 });

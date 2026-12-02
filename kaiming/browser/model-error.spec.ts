@@ -8,7 +8,7 @@ async function boot(page: Page, harness: Harness): Promise<void> {
     sessionStorage.setItem('kaiming.sessionId', p.sessionId);
     localStorage.setItem('kaiming.locale', 'en');
   }, project);
-  await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.goto(harness.classicUrl, { waitUntil: 'domcontentloaded' });
   await loginThroughUi(page, harness.accessPassword);
   await waitForConnected(page);
 }

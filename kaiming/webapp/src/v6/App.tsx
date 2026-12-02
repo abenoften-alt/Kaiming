@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { RpcClient, RpcError } from './data/rpc';
+import { I18nProvider, persistLocale, storedLocale, useI18n } from './i18n/I18nProvider';
 import { useWorkspace, type ProjectRow, type WorkspaceApi } from './data/useWorkspace';
 import { useSession } from './data/useSession';
 import { useRuntimeStatus } from './data/runtime';
 import { useTheme } from './data/theme';
 import { toast } from './data/toast';
 import { hrefOf, navigate, projectIdOf, useRoute, type V6Route } from './router';
-import { TopBar } from './shell/TopBar';
+import { TopBar, addProjectTab, removeProjectTab as removeProjectTabFromSet } from './shell/TopBar';
 import { ProjectRail } from './shell/ProjectRail';
 import { ProjectSwitcher } from './shell/ProjectSwitcher';
 import { LoginPage } from './shell/LoginPage';
@@ -24,6 +25,22 @@ import './styles.css';
 type Auth = 'unknown' | 'ready' | 'required';
 
 export function V6App(): JSX.Element {
+  const [locale, setLocaleState] = useState(() => storedLocale());
+  const setLocale = useCallback((next: typeof locale): void => {
+    setLocaleState(next);
+    persistLocale(next);
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+  return (
+    <I18nProvider locale={locale} onLocale={setLocale}>
+      <AuthenticatedShell />
+    </I18nProvider>
+  );
+}
+
+function AuthenticatedShell(): JSX.Element {
   const [rpc] = useState(() => new RpcClient());
   const theme = useTheme();
   const [auth, setAuth] = useState<Auth>('unknown');
@@ -55,6 +72,11 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
   const workspace = useWorkspace(rpc);
   const route = useRoute();
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  /**
+   * The visible project tabs are a user-owned set, not a function of activity. `null` means the
+   * first paint has not chosen the initial rows yet; an empty list is a real user choice.
+   */
+  const [projectTabIds, setProjectTabIds] = useState<readonly string[] | null>(null);
   const runtime = useRuntimeStatus(rpc, workspace.sessions.length + workspace.projects.length);
   const sessionRef = useMemo(
     () => workspace.projectId === '' || workspace.sessionId === '' ? null : { projectId: workspace.projectId, sessionId: workspace.sessionId },
@@ -94,7 +116,21 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
     window.history.replaceState({}, '', `${url.pathname}${url.search}`);
   }, [workspace.projectId]);
 
+  useEffect(() => {
+    if (workspace.loading || projectTabIds !== null || workspace.projects.length === 0) return;
+    setProjectTabIds(addProjectTab(workspace.projects.slice(0, 4).map((project) => project.projectId), workspace.projectId));
+  }, [workspace.loading, workspace.projects, projectTabIds]);
+
+  // A project opened from storage may be outside the first four rows, and a project read can fail
+  // after the open succeeded. The active id is the authority: append it without moving any tab.
+  useEffect(() => {
+    if (projectTabIds === null || workspace.projectId === '' || projectTabIds.includes(workspace.projectId)) return;
+    setProjectTabIds((current) => current === null ? current : addProjectTab(current, workspace.projectId));
+  }, [projectTabIds, workspace.projectId]);
+
   const openProject = (project: ProjectRow): void => {
+    // The tab set is only changed by the active-project effect after `project.open` succeeds. Doing
+    // it here would leave a tab behind (and evict another) when a missing directory is rejected.
     // Move the URL before opening the directory: the query effect must not see the old project
     // while the new state is already applied, or it opens the old one and the two race forever.
     const previousHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -107,6 +143,10 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
         navigate(previousHref, { replace: true });
       })
       .finally(() => { opening.current = null; });
+  };
+
+  const removeProjectTab = (): void => {
+    setProjectTabIds((current) => current === null ? current : removeProjectTabFromSet(current, workspace.projectId));
   };
 
   const page = route.view === 'welcome' || workspace.project === null
@@ -127,7 +167,6 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
 
   const fullWidth = route.view === 'settings' || route.view === 'welcome' || workspace.project === null;
   const railActive = route.view === 'chat' || route.view === 'inbox' || route.view === 'project' || route.view === 'files' || route.view === 'workspace' ? route.view : null;
-
   return (
     <div className="v6">
       <div className={`km${theme.mode === 'dark' ? ' dark' : ''}`}>
@@ -135,9 +174,12 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
           <TopBar
             projects={workspace.projects}
             activeProjectId={workspace.projectId === '' ? null : workspace.projectId}
+            projectTabIds={projectTabIds ?? []}
             runtime={runtime}
             onOpenProject={openProject}
             onOpenSwitcher={() => setSwitcherOpen(true)}
+            onAddProjectTab={() => setSwitcherOpen(true)}
+            onRemoveProjectTab={removeProjectTab}
             onHome={() => navigate(hrefOf({ view: 'chat' }, workspace.projectId === '' ? null : workspace.projectId))}
             onSettings={() => navigate(`/v6/settings/providers${workspace.projectId === '' ? '' : `?project=${encodeURIComponent(workspace.projectId)}`}`)}
           />
@@ -165,24 +207,25 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
 }
 
 function NoSession({ workspace }: { workspace: WorkspaceApi }): JSX.Element {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   return (
     <main className="col sp" style={{ padding: '42px 48px', gap: 14, minWidth: 0 }} data-testid="v6-no-session">
-      <span className="t28 b6">新会话</span>
-      <span className="f2">主管先陪你讨论。只有你明确开口，它才会记待办或开始交付。</span>
+      <span className="t28 b6">{t('noSession.title')}</span>
+      <span className="f2">{t('noSession.body')}</span>
       <div className="col" style={{ gap: 8, maxWidth: 560 }}>
-        {['“先聊聊有没有必要”', '“记下来”', '“先设计”', '“实施 B-41”'].map((text) => (
-          <div key={text} className="row card" style={{ padding: '11px 14px', gap: 12 }}>
+        {(['noSession.example1', 'noSession.example2', 'noSession.example3', 'noSession.example4'] as const).map((key) => (
+          <div key={key} className="row card" style={{ padding: '11px 14px', gap: 12 }}>
             <StateGlyph kind="idle" size={14} />
-            <span className="b5 sp">{text}</span>
+            <span className="b5 sp">{t(key)}</span>
           </div>
         ))}
       </div>
       <div className="row" style={{ gap: 8 }}>
         <button type="button" className="btn pri" disabled={busy} onClick={() => { setBusy(true); void workspace.createSession().catch((error: unknown) => { toast(error instanceof Error ? error.message : String(error), 'error'); }).finally(() => setBusy(false)); }}>
-          {busy ? '新建中…' : '新建会话'}
+          {busy ? t('noSession.creating') : t('noSession.newSession')}
         </button>
-        <span className="t12 f3">主区空闲时，写代码会自动在新的 Worktree 里进行。</span>
+        <span className="t12 f3">{t('noSession.hint')}</span>
       </div>
     </main>
   );

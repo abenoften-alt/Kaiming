@@ -543,7 +543,7 @@ test('a business refusal does not break writing, and no screen shows a raw trans
       ['/settings/providers', '[data-testid="providers"]'],
       ['/settings/models', '[data-testid="models"]'],
       ['/settings/appearance', '[data-testid="appearance"]'],
-      ['/', '[data-testid="composer"]'],
+      ['/classic', '[data-testid="composer"]'],
     ];
     for (const [path, ready] of panes) {
       await page.goto(`${harness.baseUrl}${path}`);
@@ -1248,7 +1248,7 @@ test('the Files label is a place: it shows as current, and any other label close
     await expect(chatLabel).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('[data-testid="composer"]')).toBeVisible();
     // And the canvas is not a route: the address bar never left the chat screen.
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/classic$/);
   } finally {
     await harness.close();
   }
@@ -1585,7 +1585,7 @@ test('the global compaction threshold is editable and survives a reload', async 
   try {
     await page.goto(harness.url);
     await loginThroughUi(page, harness.accessPassword);
-    await page.goto(`${harness.url}settings/models`);
+    await page.goto(`${harness.baseUrl}/settings/models`);
     const card = page.locator('[data-testid="compaction-settings"]');
     await expect(card).toBeVisible();
     const threshold = card.locator('[data-testid="compaction-threshold"]');
@@ -2491,14 +2491,14 @@ test('a link in a message opens the file it names, never a route that does not e
     await expect(page.locator('[data-testid="file-path"]')).toHaveText('.dev/work/t-frames/shots/frame.png');
     await expect(viewer.locator('.fv-media img')).toBeVisible();
     // The shell never left the screen it was on.
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/classic$/);
 
     // 2. A path outside the project says so; it never navigates to a dead address.
     await page.locator('[data-testid="file-close"]').click();
     await page.locator('.md a', { hasText: 'secret' }).click();
     await expect(page.locator('.toast').last()).toContainText(/outside this project|不在当前项目内/);
     await expect(viewer).toHaveCount(0);
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/classic$/);
 
     // 3. A markdown document is read formatted, and its source is one click away.
     await page.locator('[data-testid="nav-files"]').click();

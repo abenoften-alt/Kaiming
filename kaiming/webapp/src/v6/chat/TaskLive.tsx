@@ -6,6 +6,7 @@ import { rosterGroupsOf } from './roster';
 import { phaseLabel, taskStatusLabel } from './labels';
 import { Elapsed } from './Elapsed';
 import { flowMembersOf, isTerminalStatus, memberGlyph, memberNote, resultFor, roleLabel, statusKindOf, taskEndedAt } from './task-view';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 export interface TaskLiveProps {
   readonly detail: TaskDetail;
@@ -20,6 +21,7 @@ export interface TaskLiveProps {
  * "the right rail is still open" has an answer the reader can see in the transcript.
  */
 export function TaskLive({ detail, pendingQuestions, onOpen, onOpenMember }: TaskLiveProps): JSX.Element {
+  const { t } = useI18n();
   const { task, members } = detail;
   const terminal = isTerminalStatus(task.status);
   const flow = flowOf({ task, members: flowMembersOf(detail), pendingQuestions });
@@ -32,13 +34,13 @@ export function TaskLive({ detail, pendingQuestions, onOpen, onOpenMember }: Tas
   ).length;
   const stateKind = statusKindOf(task.status);
   const stateLabel =
-    terminal ? taskStatusLabel(task.status)
-      : pendingQuestions > 0 ? `${pendingQuestions} 个问题等你回答`
-        : task.status === 'waiting' ? '等待中'
-          : task.status === 'paused' ? '已暂停'
-            : task.status === 'pausing' ? '暂停中'
-              : task.status === 'cancelling' ? '取消中'
-                : running > 0 ? `${running} 名成员运行中` : '主管正在推进';
+    terminal ? taskStatusLabel(task.status, t)
+      : pendingQuestions > 0 ? t('chat.taskLive.questions', { count: pendingQuestions })
+        : task.status === 'waiting' ? t('task.state.waiting')
+          : task.status === 'paused' ? t('common.status.paused')
+            : task.status === 'pausing' ? t('common.status.pausing')
+              : task.status === 'cancelling' ? t('common.status.cancelling')
+                : running > 0 ? t('chat.taskLive.membersRunning', { count: running }) : t('chat.taskLive.chiefWorking');
   const currentRows = current?.rows ?? [];
   const showMembers = currentRows.length > 0;
 
@@ -50,23 +52,23 @@ export function TaskLive({ detail, pendingQuestions, onOpen, onOpenMember }: Tas
         </button>
         <span className={`st ${terminal ? stateKind : pendingQuestions > 0 || task.status === 'waiting' || task.status === 'paused' || task.status === 'cancelling' ? 'dec' : 'run'}`}>{stateLabel}</span>
         <span className="t12 f3">
-          {phaseLabel(task.phase)}
-          {!terminal && current !== undefined && current.round > 1 ? ` · 第 ${current.round} 轮` : ''}
+          {phaseLabel(task.phase, t)}
+          {!terminal && current !== undefined && current.round > 1 ? t('task.roundSuffix', { round: current.round }) : ''}
         </span>
-        <span className="t12 f3">{settled}/{members.length} 已结束</span>
+        <span className="t12 f3">{t('chat.taskLive.settled', { settled, total: members.length })}</span>
         <span className="sp" />
         <Elapsed className="mono t11 f3" testId="v6-task-elapsed" startedAt={task.createdAt} endedAt={taskEndedAt(task)} />
-        <button type="button" className="btn gh sm" onClick={onOpen}>账本</button>
+        <button type="button" className="btn gh sm" onClick={onOpen}>{t('task.ledgerShort')}</button>
       </div>
       {terminal ? (
         <>
           <div className="task-live-summary" data-testid="v6-task-ended">
             <span className="b5">
-              {task.status === 'completed' ? 'Task 已完成' : task.status === 'cancelled' ? 'Task 已取消' : 'Task 失败'}
+              {task.status === 'completed' ? t('task.terminal.completed') : task.status === 'cancelled' ? t('task.terminal.cancelled') : t('task.terminal.failed')}
             </span>
-            <span className="f3">右侧账本保留为记录；新 Task 建立后自动切换。</span>
+            <span className="f3">{t('task.terminalNote')}</span>
             <span className="sp" />
-            <span className="t12 f2">{resultSummary(detail)}</span>
+            <span className="t12 f2">{resultSummary(detail, t)}</span>
           </div>
           {showMembers && (
             <div className="task-live-members" data-testid="v6-task-live-members">
@@ -81,7 +83,7 @@ export function TaskLive({ detail, pendingQuestions, onOpen, onOpenMember }: Tas
       ) : (
         <div className="task-live-empty" data-testid="v6-task-live-empty">
           <StateGlyph kind="wait" size={12} />
-          <span>{current === undefined ? '等待主管建立步骤' : `等待主管派发「${phaseLabel(current.phase)}」`}</span>
+          <span>{current === undefined ? t('chat.taskLive.waitingSteps') : t('chat.taskLive.waitingDispatch', { phase: phaseLabel(current.phase, t) })}</span>
         </div>
       )}
     </div>
@@ -89,13 +91,15 @@ export function TaskLive({ detail, pendingQuestions, onOpen, onOpenMember }: Tas
 }
 
 function MemberRow({ detail, member, onOpen }: { readonly detail: TaskDetail; readonly member: TaskDetail['members'][number]; readonly onOpen: (sessionId: string) => void }): JSX.Element {
+  const { t } = useI18n();
   const result = resultFor(detail, member.sessionId);
-  const state = memberNote(member, result?.verdict ?? null);
+  const state = memberNote(member, result?.verdict ?? null, t);
   const glyph = memberGlyph(member, result?.verdict ?? null);
+  const role = roleLabel(member.roleId, t);
   return (
-    <button type="button" className={`task-live-member ${state.kind}`} data-testid="v6-task-member-row" onClick={() => onOpen(member.sessionId)} title="打开成员会话">
+    <button type="button" className={`task-live-member ${state.kind}`} data-testid="v6-task-member-row" onClick={() => onOpen(member.sessionId)} title={t('member.open')}>
       <span className={glyph === 'run' ? 'state-live' : undefined}><StateGlyph kind={glyph} size={12} /></span>
-      <span className="v6-member-role mono t11 f3">{roleLabel(member.roleId)}</span>
+      <span className="v6-member-role mono t11 f3 ell" title={role}>{role}</span>
       <span className="v6-member-label ell">{member.label}</span>
       <Elapsed className="mono t11 f3" testId="v6-member-elapsed" startedAt={member.executionStartedAt} endedAt={member.executionEndedAt} />
       <span className={`v6-member-note ${state.kind}`}>{state.note}</span>
@@ -103,7 +107,7 @@ function MemberRow({ detail, member, onOpen }: { readonly detail: TaskDetail; re
   );
 }
 
-function resultSummary(detail: TaskDetail): string {
+function resultSummary(detail: TaskDetail, t: Translate): string {
   const reviews = detail.results.filter((result) => result.kind === 'review');
   const tests = detail.results.filter((result) => result.kind === 'test');
   const settlements = detail.results.filter((result) => result.kind === 'settlement');
@@ -111,12 +115,16 @@ function resultSummary(detail: TaskDetail): string {
   const lastReview = reviews[reviews.length - 1];
   const lastTest = tests[tests.length - 1];
   if (lastReview !== undefined) {
-    parts.push(lastReview.verdict === 'failed' ? '审核未通过' : lastReview.verdict === 'passed' ? '审核通过' : '审核已提交');
+    parts.push(lastReview.verdict === 'failed'
+      ? t('task.summary.reviewFailed')
+      : lastReview.verdict === 'passed' ? t('task.summary.reviewPassed') : t('task.summary.reviewSubmitted'));
   }
   if (lastTest !== undefined) {
-    parts.push(lastTest.verdict === 'failed' ? '测试未通过' : lastTest.verdict === 'passed' ? '测试通过' : '测试已提交');
+    parts.push(lastTest.verdict === 'failed'
+      ? t('task.summary.testFailed')
+      : lastTest.verdict === 'passed' ? t('task.summary.testPassed') : t('task.summary.testSubmitted'));
   }
-  if (settlements.length > 0) parts.push(`结算 ${settlements.length} 份`);
-  parts.push(`报告 ${detail.results.length} 份`);
+  if (settlements.length > 0) parts.push(t('task.summary.settlements', { count: settlements.length }));
+  parts.push(t('task.summary.reports', { count: detail.results.length }));
   return parts.join(' · ');
 }

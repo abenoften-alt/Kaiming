@@ -4,6 +4,7 @@ import type { SessionRow, WorkspaceApi } from '../data/useWorkspace';
 import { toast } from '../data/toast';
 import { StateGlyph, Icon } from '../design/Icon';
 import { sessionStatusLine } from '../chat/labels';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 export interface ProjectRailProps {
   readonly rpc: RpcClient;
@@ -16,6 +17,7 @@ export interface ProjectRailProps {
 const OPEN_TASK = new Set(['active', 'waiting', 'pausing', 'paused', 'cancelling']);
 
 export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectSwitcher }: ProjectRailProps): JSX.Element {
+  const { t } = useI18n();
   const [renaming, setRenaming] = useState<{ sessionId: string; revision: number; draft: string } | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -57,12 +59,12 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
     return (
       <nav className="rail" data-testid="v6-rail">
         <div className="col" style={{ padding: '6px 10px 14px', gap: 2 }}>
-          <span className="b6">开明</span>
-          <span className="t12 f3">尚未打开项目</span>
+          <span className="b6">{t('brand.name')}</span>
+          <span className="t12 f3">{t('rail.noProject')}</span>
         </div>
         <button type="button" className="ri" onClick={onOpenProjectSwitcher}>
           <Icon name="plus" size={16} />
-          <span className="sp">添加项目</span>
+          <span className="sp">{t('rail.addProject')}</span>
         </button>
       </nav>
     );
@@ -77,37 +79,37 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
       </div>
       <a className={`ri${active === 'inbox' ? ' on' : ''}`} href={`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/inbox?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'inbox' ? 'page' : undefined}>
         <Icon name="inbox" size={16} />
-        <span className="sp">等你决定</span>
+        <span className="sp">{t('rail.inbox')}</span>
         {pending > 0 && <span className="st dec">{pending}</span>}
       </a>
       <a className={`ri${active === 'chat' ? ' on' : ''}`} href={`/v6?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'chat' ? 'page' : undefined}>
         <Icon name="chat" size={16} />
-        <span className="sp">对话</span>
+        <span className="sp">{t('rail.chat')}</span>
       </a>
       <a className={`ri${active === 'project' ? ' on' : ''}`} href={`/v6/project?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/project?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'project' ? 'page' : undefined}>
         <Icon name="project" size={16} />
-        <span className="sp">项目</span>
+        <span className="sp">{t('rail.project')}</span>
       </a>
       <a className={`ri${active === 'files' ? ' on' : ''}`} href={`/v6/files?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/files?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'files' ? 'page' : undefined}>
         <Icon name="files" size={16} />
-        <span className="sp">文件</span>
+        <span className="sp">{t('rail.files')}</span>
       </a>
 
       <div className="row" style={{ padding: '12px 10px 4px' }}>
-        <span className="cap sp">运行中 · {live.length}</span>
-        <button type="button" className="btn gh ic sm" aria-label="新建会话" title="新建会话" onClick={() => void run(async () => { const id = await workspace.createSession(); if (id !== null) openSession(id); })} data-testid="v6-new-session">
+        <span className="cap sp">{t('rail.running', { count: live.length })}</span>
+        <button type="button" className="btn gh ic sm" aria-label={t('rail.newSession')} title={t('rail.newSession')} onClick={() => void run(async () => { const id = await workspace.createSession(); if (id !== null) openSession(id); })} data-testid="v6-new-session">
           <Icon name="plus" size={14} />
         </button>
       </div>
-      {live.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
-      {live.length === 0 && <div className="t12 f3" style={{ padding: '4px 10px 8px' }}>没有运行中的会话</div>}
+      {live.map((row) => renderRow(row, workspace, t, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
+      {live.length === 0 && <div className="t12 f3" style={{ padding: '4px 10px 8px' }}>{t('rail.noRunningSessions')}</div>}
 
-      {others.length > 0 && <div className="row" style={{ padding: '12px 10px 4px' }}><span className="cap sp">其他会话 · {others.length}</span></div>}
-      {others.map((row) => renderRow(row, workspace, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
+      {others.length > 0 && <div className="row" style={{ padding: '12px 10px 4px' }}><span className="cap sp">{t('rail.otherSessions', { count: others.length })}</span></div>}
+      {others.map((row) => renderRow(row, workspace, t, renaming, setRenaming, armed, setArmed, commitRename, run, rpc, openSession))}
 
       {archived.length > 0 && (
         <button type="button" className="ri f3" style={{ marginTop: 4 }} onClick={() => setArchivedOpen((open) => !open)}>
-          <span className="sp">已归档 · {archived.length}</span>
+          <span className="sp">{t('rail.archived', { count: archived.length })}</span>
           <Icon name={archivedOpen ? 'chevronDown' : 'chevron'} size={12} />
         </button>
       )}
@@ -116,27 +118,27 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
           <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => openSession(row.sessionId)} aria-current={row.sessionId === workspace.sessionId ? 'true' : undefined}>
             <StateGlyph kind="idle" />
             <span className="col sp">
-              <span className="t13 ell">{row.title ?? '未命名会话'}</span>
-              <span className="row t12 f3"><span className="ell">已归档</span><span className="sp" /></span>
+              <span className="t13 ell">{row.title ?? t('rail.unnamedSession')}</span>
+              <span className="row t12 f3"><span className="ell">{t('rail.archivedLabel')}</span><span className="sp" /></span>
             </span>
           </button>
           <span className="ss-actions">
-            <button type="button" className="sx" aria-label="恢复" title="恢复" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: false }); await workspace.refreshSessions(); })}><Icon name="restore" size={12} /></button>
+            <button type="button" className="sx" aria-label={t('rail.restore')} title={t('rail.restore')} onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: false }); await workspace.refreshSessions(); })}><Icon name="restore" size={12} /></button>
           </span>
         </div>
       ))}
 
-      {workspace.hasMoreSessions && <button type="button" className="ri f3" onClick={() => void workspace.loadMoreSessions()}>加载更多</button>}
+      {workspace.hasMoreSessions && <button type="button" className="ri f3" onClick={() => void workspace.loadMoreSessions()}>{t('rail.loadMore')}</button>}
       <div className="sp" />
       {currentProject !== null && (
         <div className="rail-footer">
           <a className={`row${active === 'workspace' ? ' on' : ''}`} href={`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`} onClick={(event) => { event.preventDefault(); onNavigate(`/v6/workspace?project=${encodeURIComponent(workspace.projectId)}`); }} aria-current={active === 'workspace' ? 'page' : undefined}>
             <span className="mono" style={{ fontSize: 12, color: 'var(--fg)' }}>⎇</span>
             <span className="col sp" style={{ gap: 0 }}>
-              <span className="t13 b5">Git 工作区</span>
-              <span className="t12 f2 ell">main + {currentProject.worktreeCount ?? 0} 个 Worktree</span>
+              <span className="t13 b5">{t('rail.gitWorkspace')}</span>
+              <span className="t12 f2 ell">{t('rail.worktrees', { count: currentProject.worktreeCount ?? 0 })}</span>
             </span>
-            {(currentProject.residualCount ?? 0) > 0 && <span className="st dec">残留 {currentProject.residualCount ?? 0}</span>}
+            {(currentProject.residualCount ?? 0) > 0 && <span className="st dec">{t('rail.residual', { count: currentProject.residualCount ?? 0 })}</span>}
             <Icon name="chevron" size={12} />
           </a>
         </div>
@@ -161,6 +163,7 @@ function glyphFor(row: SessionRow): 'run' | 'decide' | 'paused' | 'wait' | 'idle
 function renderRow(
   row: SessionRow,
   workspace: WorkspaceApi,
+  t: Translate,
   renaming: { sessionId: string; revision: number; draft: string } | null,
   setRenaming: (value: { sessionId: string; revision: number; draft: string } | null) => void,
   armed: string | null,
@@ -171,7 +174,7 @@ function renderRow(
   openSession: (sessionId: string) => void,
 ): JSX.Element {
   const task = row.task ?? null;
-  const status = sessionStatusLine(task, row.channel);
+  const status = sessionStatusLine(task, row.channel, t);
   const branch = task?.branchName !== null && task?.branchName !== undefined ? `⎇ ${task.branchName}` : task !== null ? 'main' : '';
   if (renaming !== null && renaming.sessionId === row.sessionId) {
     return (
@@ -181,7 +184,7 @@ function renderRow(
           autoFocus
           value={renaming.draft}
           maxLength={60}
-          aria-label="会话名称"
+          aria-label={t('rail.sessionName')}
           onChange={(event) => setRenaming({ ...renaming, draft: event.target.value })}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
@@ -198,7 +201,7 @@ function renderRow(
       <button type="button" className={`ss${row.sessionId === workspace.sessionId ? ' on' : ''}`} onClick={() => openSession(row.sessionId)} data-testid="session-row" aria-current={row.sessionId === workspace.sessionId ? 'true' : undefined}>
         <StateGlyph kind={glyphFor(row)} />
         <span className="col sp" style={{ gap: 1 }}>
-          <span className={`t13${row.sessionId === workspace.sessionId ? ' b6' : ''} ell`}>{row.title ?? '未命名会话'}</span>
+          <span className={`t13${row.sessionId === workspace.sessionId ? ' b6' : ''} ell`}>{row.title ?? t('rail.unnamedSession')}</span>
           <span className="row t12 f3" style={{ gap: 4, minWidth: 0, flexWrap: 'nowrap' }}>
             {task !== null && <span className="mono ell" style={{ flex: '0 0 auto', maxWidth: 72 }} title={task.taskId}>{task.taskId}</span>}
             <span className="ell">{status.replace(`${task?.taskId ?? ''} `, '')}</span>
@@ -208,15 +211,15 @@ function renderRow(
         </span>
       </button>
       <span className="ss-actions">
-        <button type="button" className="sx" aria-label="改名" title="改名" data-testid="session-rename" onClick={() => setRenaming({ sessionId: row.sessionId, revision: row.revision, draft: row.title ?? '' })}><Icon name="edit" size={12} /></button>
-        <button type="button" className="sx" aria-label="分支" title="分支" data-testid="session-fork" onClick={() => void run(async () => { const forked = await rpc.call<{ sessionId: string }>('session.fork', { projectId: workspace.projectId, sessionId: row.sessionId }); await workspace.refreshSessions(); openSession(forked.sessionId); })}><Icon name="branch" size={12} /></button>
-        <button type="button" className="sx" aria-label={row.archivedAt === null ? '归档' : '恢复'} title={row.archivedAt === null ? '归档' : '恢复'} data-testid="session-archive" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: row.archivedAt === null }); await workspace.refreshSessions(); })}><Icon name={row.archivedAt === null ? 'archive' : 'restore'} size={12} /></button>
+        <button type="button" className="sx" aria-label={t('rail.rename')} title={t('rail.rename')} data-testid="session-rename" onClick={() => setRenaming({ sessionId: row.sessionId, revision: row.revision, draft: row.title ?? '' })}><Icon name="edit" size={12} /></button>
+        <button type="button" className="sx" aria-label={t('rail.fork')} title={t('rail.fork')} data-testid="session-fork" onClick={() => void run(async () => { const forked = await rpc.call<{ sessionId: string }>('session.fork', { projectId: workspace.projectId, sessionId: row.sessionId }); await workspace.refreshSessions(); openSession(forked.sessionId); })}><Icon name="branch" size={12} /></button>
+        <button type="button" className="sx" aria-label={row.archivedAt === null ? t('rail.archive') : t('rail.unarchive')} title={row.archivedAt === null ? t('rail.archive') : t('rail.unarchive')} data-testid="session-archive" onClick={() => void run(async () => { await rpc.call('session.archive', { projectId: workspace.projectId, sessionId: row.sessionId, expectedRevision: row.revision, archived: row.archivedAt === null }); await workspace.refreshSessions(); })}><Icon name={row.archivedAt === null ? 'archive' : 'restore'} size={12} /></button>
         {row.sessionId !== workspace.sessionId && (
           <button
             type="button"
             className="sx"
-            aria-label={armed === row.sessionId ? '确认清理' : '清理'}
-            title={armed === row.sessionId ? '确认清理' : '清理'}
+            aria-label={armed === row.sessionId ? t('rail.cleanupConfirm') : t('rail.cleanup')}
+            title={armed === row.sessionId ? t('rail.cleanupConfirm') : t('rail.cleanup')}
             data-testid="session-cleanup"
             onClick={() => {
               if (armed !== row.sessionId) { setArmed(row.sessionId); return; }

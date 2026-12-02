@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectRow } from '../src/v6/data/useWorkspace';
-import { pickProjectTabs } from '../src/v6/shell/TopBar';
+import { addProjectTab, removeProjectTab, stableProjectTabs } from '../src/v6/shell/TopBar';
 
 function project(projectId: string, overrides: Partial<ProjectRow> = {}): ProjectRow {
   return {
@@ -16,36 +16,52 @@ function project(projectId: string, overrides: Partial<ProjectRow> = {}): Projec
   };
 }
 
-describe('pickProjectTabs', () => {
-  it('keeps the current project first, then running/pending, then recent, capped at three', () => {
+describe('stableProjectTabs', () => {
+  it('keeps the stored order when the active project changes', () => {
     const projects = [
-      project('current', { lastActivityAt: '2026-11-30T10:00:00.000Z' }),
-      project('running', { lastActivityAt: '2026-11-29T10:00:00.000Z', runningSessions: 2 }),
-      project('waiting', { lastActivityAt: '2026-12-01T09:00:00.000Z', pendingDecisions: 1 }),
-      project('recent', { lastActivityAt: '2026-12-01T11:00:00.000Z' }),
-      project('older', { lastActivityAt: '2026-11-01T10:00:00.000Z' }),
+      project('first'),
+      project('second'),
+      project('third'),
     ];
-    expect(pickProjectTabs(projects, 'current').map((row) => row.projectId))
-      .toEqual(['current', 'waiting', 'running']);
+    expect(stableProjectTabs(projects, ['first', 'second', 'third']).map((row) => row.projectId))
+      .toEqual(['first', 'second', 'third']);
+    // The resolver has no active-project parameter: a highlight cannot reorder the list.
+    expect(stableProjectTabs(projects, ['first', 'second', 'third'])).toHaveLength(3);
   });
 
-  it('fills idle slots with recent projects even when none are running', () => {
-    const projects = [
-      project('old', { lastActivityAt: '2026-11-01T10:00:00.000Z' }),
-      project('new', { lastActivityAt: '2026-12-02T10:00:00.000Z' }),
-      project('current', { lastActivityAt: '2026-11-20T10:00:00.000Z' }),
-      project('middle', { lastActivityAt: '2026-11-15T10:00:00.000Z' }),
-    ];
-    expect(pickProjectTabs(projects, 'current').map((row) => row.projectId))
-      .toEqual(['current', 'new', 'middle']);
+  it('resolves ids in the given order, ignores missing rows and never invents rows', () => {
+    const projects = [project('a'), project('b')];
+    expect(stableProjectTabs(projects, ['b', 'gone', 'a']).map((row) => row.projectId)).toEqual(['b', 'a']);
+    expect(stableProjectTabs(projects, []).map((row) => row.projectId)).toEqual([]);
   });
 
-  it('works without an open project and does not duplicate input rows', () => {
+  it('does not de-duplicate by activity or running state', () => {
     const projects = [
-      project('same', { runningSessions: 1 }),
-      project('same', { runningSessions: 1 }),
-      project('other'),
+      project('idle', { runningSessions: 0, pendingDecisions: 0, lastActivityAt: '2026-11-01T10:00:00.000Z' }),
+      project('busy', { runningSessions: 3, pendingDecisions: 2, lastActivityAt: '2026-12-02T10:00:00.000Z' }),
     ];
-    expect(pickProjectTabs(projects, null, 2).map((row) => row.projectId)).toEqual(['same', 'other']);
+    expect(stableProjectTabs(projects, ['idle', 'busy']).map((row) => row.projectId)).toEqual(['idle', 'busy']);
+  });
+});
+
+describe('project tab set changes', () => {
+  it('appends a new active project without moving any existing tab', () => {
+    expect(addProjectTab(['a', 'b', 'c'], 'd')).toEqual(['a', 'b', 'c', 'd']);
+    expect(addProjectTab(['a', 'b', 'c', 'd'], 'e')).toEqual(['a', 'b', 'c', 'e']);
+    expect(addProjectTab(['a', 'b', 'c', 'd'], 'a')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('keeps the current tab while removing the rightmost non-current one', () => {
+    expect(removeProjectTab(['a', 'b', 'c'], 'b')).toEqual(['a', 'b']);
+    expect(removeProjectTab(['a'], 'a')).toEqual(['a']);
+    expect(removeProjectTab(['a', 'b'], 'outside')).toEqual(['a']);
+  });
+
+  it('never moves the active project when the set is full', () => {
+    const next = addProjectTab(['a', 'b', 'c', 'd'], 'e');
+    expect(next.indexOf('a')).toBe(0);
+    expect(next.indexOf('b')).toBe(1);
+    expect(next.indexOf('c')).toBe(2);
+    expect(next).toContain('e');
   });
 });
