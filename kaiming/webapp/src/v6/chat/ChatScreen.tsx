@@ -412,8 +412,8 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
               <button type="button" className="btn sm" onClick={() => void loadEarlier()}>{t('chat.loadEarlier')}</button>
             )}
             {empty ? <EmptyChat backlog={backlog} taskBusy={task !== null} onSeed={setSeed} /> : <TranscriptView rows={rows} queued={session.slot.queuedInputs} pendingEcho={session.slot.pendingEcho} onCancelQueued={(inputId) => void session.cancelQueuedInput(inputId)} onOpenTask={(taskId) => void openTask(taskId)} onLink={openChatLink} />}
-            {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
             <WorkingLine busy={session.slot.busy} />
+            {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
             {!atBottom && (
               <button type="button" className="scroll-latest" onClick={() => {
                 setAtBottom(true);

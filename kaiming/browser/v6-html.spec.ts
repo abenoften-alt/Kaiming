@@ -378,6 +378,11 @@ test('v6 keeps the running Task in the strip and the conversation', async ({ pag
 
     const live = page.locator('[data-testid="v6-task-live"]');
     await expect(live).toBeVisible();
+    const workingBox = await page.locator('[data-testid="v6-chief-working"]').boundingBox();
+    const liveBox = await live.boundingBox();
+    expect(workingBox).not.toBeNull();
+    expect(liveBox).not.toBeNull();
+    expect(workingBox?.y ?? 0).toBeLessThan(liveBox?.y ?? 0);
     await expect(live).toContainText('开发');
     await expect(live).toContainText('已结束');
     await expect(live.locator('[data-testid="v6-task-live-members"]')).toBeVisible({ timeout: 15_000 });
