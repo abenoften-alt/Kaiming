@@ -120,6 +120,10 @@ Example OpenAI-compatible endpoint:
 
 `kaiming/config/model.json` is only used by real-model check scripts such as `npm run check:model`. The server does not read it, and it is gitignored.
 
+### 4.4 Recommended role-model split
+
+Models can be layered as in-project role → global role → project default → server default. Prefer at least different models for `reviewer` and `developer` so writing and review do not share the same blind spot; a different provider is not required, and a different model is not a substitute for independent Review. Longer-context models can suit `chief`/`designer`, while faster models can suit `tester`/`settler`. Use the resolved values shown in Settings → Models.
+
 ## 5. Environment variables
 
 | Variable | Required | Default | Description |

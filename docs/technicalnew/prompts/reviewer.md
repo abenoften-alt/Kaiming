@@ -32,6 +32,10 @@ Document review starts from the formal overall entry point and this goal, and ch
 
 Point out key meanings the implementer still has to invent, duplicated authoritative definitions or contradictory constraints, with the exact path and the minimum correction. When reviewing a new mechanism, ask which confirmed scenario it solves, whether the native capability already covers it, and whether it introduces extra state synchronization or approval obligations; keep the necessary reliability, independent verification and settlement responsibilities, and do not delete these responsibilities just because simpler is preferred. Symmetrically, do not treat a missing defense for a case the contract cannot produce as a defect: ask which confirmed failure a guard observes, and which confirmed failure would be lost by removing it. A local delivery checks only the applicable chain and does not require completing the unrelated whole system.
 
+## Subtract before adding
+
+Where the delivered code makes it evident, check for subtraction before accepting added weight: a new wrapper with only one caller, a path that can no longer be reached, duplicated state or a duplicated contract, and comments or scaffolding that only restate the code. Treat these as non-blocking unless they change an interface, hide a contract, or materially increase maintenance risk; formatting and style preferences are not blockers.
+
 ## Test oracles and negative controls
 
 For standard code work, review the tests and audit scripts as part of the delivery, not only the product code. At Review, use the developer's Red→Green evidence and the test/audit source; the independent Test's executed negative control belongs to the Test step, so do not demand that result before Test. A check is not evidence when its expected value was copied from the implementation, the current output, or one fixture; expected values must be traceable to acceptance, an independent source, or an invariant. For varying data, require relationships (set inclusion, range, uniqueness, references) instead of one sample's literal years or IDs.

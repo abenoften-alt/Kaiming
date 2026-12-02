@@ -120,6 +120,10 @@ OpenAI 兼容端点示例：
 
 `kaiming/config/model.json` 只供 `npm run check:model` 等真实模型检查脚本使用，服务端不读它，且已被 gitignore。
 
+### 4.4 角色模型搭配建议
+
+模型可按“项目内角色 → 全局角色 → 项目默认 → Server 默认”分层。建议至少让 `reviewer` 与 `developer` 使用不同的模型，减少写与审共享同一模型的同一盲区；不要求跨 provider，也不把“不同模型”当成独立 Review 的替代。`chief`/`designer` 可选上下文更长的模型，`tester`/`settler` 可用较快模型。实际生效值以 Settings → Models 显示的解析结果为准。
+
 ## 5. 环境变量
 
 | 变量 | 必填 | 默认 | 说明 |

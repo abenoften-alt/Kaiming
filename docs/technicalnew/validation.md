@@ -11,7 +11,7 @@
 | **服务端单元/集成** | `npm --prefix kaiming test` | **75 文件 / 786 用例通过**（SQLite WAL 接纳/认领/迁移至 v23、Pi 1.0 SDK 桥接、五领域工具、待办双向解析、交付快照与 Git 提交门禁、P3-2a 分配与 v23 迁移、真实 Git Worktree 创建/ff-only/branch_kept/Monorepo/根拒绝/task end 落地/provisioning 清理、步骤停稳唤醒、空闲按需扫描、报告重试结构账本、P3-3 专业并发计数、`codemode` 沙箱权限、P3-1 OS 沙箱与角色边界、模型失败分类与快照错误恢复等，含负向控制与变异自检） |
 | **前端单元** | `npm --prefix kaiming/webapp test` | **21 文件 / 146 用例通过**（`slot.ts` 流式合并与重连去重、任务流程推导 `task-flow`、看板分组、模糊模型匹配、链接归属解析、提醒差分、输入失败横幅与终态等待、根错误边界等） |
 | **类型与构建** | `npm --prefix kaiming run typecheck`、`npm --prefix kaiming/webapp run typecheck`、`npm --prefix kaiming run build` | 服务端与 webapp `tsc --noEmit` 零错误，Vite 生产构建产出 `web-static/` |
-| **提示词契约** | `npm --prefix kaiming run check:prompts` | **15/15 通过**（9 份角色提示词与 `AGENTS.md` 按 G4 边界切片、无中日韩字符、装配顺序正确、39 个内部链接与锚点全部可解析） |
+| **提示词契约** | `npm --prefix kaiming run check:prompts` | **15/15 通过**（9 份角色提示词与 `AGENTS.md` 按 G4 边界切片、无中日韩字符、装配顺序正确、40 个内部链接与锚点全部可解析） |
 | **浏览器 E2E** | `npm --prefix kaiming run test:browser` | **Playwright 真实 Chromium + 真 Server 套件通过**（三屏导航、流式对话、提问答复、双击防重、断线恢复、项目看板、文件/报告画布、模型分层与思考等级、模型额度失败横幅与刷新保留、用量统计、会话归档、320/390px 窄屏无溢出等） |
 | **真实模型探针** | `npm --prefix kaiming run check:{model,runtime,tools,backlog,workflow}` | `check:model` 4/4、`check:runtime` 4/4、`check:tools` 4/4、`check:backlog` 4/4、`check:workflow` 8/8（真实主管完成 `create → develop → review → test → settlement → end` 闭环） |
 
@@ -591,3 +591,13 @@
 独立 Test `PASS`：`webapp` typecheck、30 文件 / 189 用例、build、`browser/v6-html.spec.ts` 14/14、classic smoke/project 14/14、`test/web-i18n-keys.test.ts` 4/4；独立浏览器/catalog harness 56/56，覆盖 reload 保留首四+当前、第五项目 cap、失败打开不改标签、`−` 非当前移除与恢复、en-US/zh-CN 默认与持久化、blocked localStorage、技术事实不翻译、320/390 无横向溢出、删除/额外 key 负向控制。独立 Review 最终 `PASS`：reload 竞态已修复，前轮 P1/P2 全部关闭；剩余仅 P3 未阻断（少量 count=1 英文语法、project.list 失败时的标签降级、未提交 320 英文断言、合成 catalog 负向控制）。报告见 `.dev/work/v6-nav-default-i18n-20261202/{test,review}.md`。
 
 **边界**：`− 项目` 只收起顶栏标签，不是删除项目；项目标签集合不落服务端；classic 仍保留兼容入口，不删除 classic 代码。密度仍只有舒适档，未在本轮扩展。
+
+### 2026-12-02 · P1-lite pstack 方法论吸收
+
+**问题**：developer 提示词已有 TDD 与“非投机改动”，但缺少 Bug/Refactor/Perf 的任务形态纪律和连续失败止损；reviewer 没有显式的“先做减法”视角；chief 对 broad/模糊输入的重述约束不够直接；settler 没有记录已确认取舍的固定位置。用户确认吸收 pstack 的这些软方法论，但明确不需要跨厂商盲审、Slash 命令、外部 Todo/TSV、Swarm 或 `modelOverride`。
+
+**实现**：`prompts/developer.md` 增 `Task-shape rules`（失败入口复现、重构前特征测试、性能先基线、同一假设两次失败即停）；`prompts/reviewer.md` 增 `Subtract before adding`（单调用者包装层、不可达路径、重复契约/状态、只复述代码的注释/脚手架；仅接口或实质维护风险阻塞，风格不阻塞）；`prompts/chief.md` 增 broad/模糊请求的一段式问题/边界/不做项重述，简单请求不增加仪式；`prompts/settler.md` 增条件式 1～3 行取舍记录，无记录则省略、不得虚构。`install.md` / `install.en.md` 同步 4.4 角色模型搭配建议，建议 reviewer 与 developer 使用不同模型但不要求跨 provider。`gap-register.md` 增 P2-3 待办：Host 独占 `.git` 合流、集成分支/Worktree、冲突 abort、组合树重新独立 Review/Test、回滚与项目级锁；不授予 developer `.git` 写权限，不让 settler 充当合流角色。
+
+**验证**：`npm --prefix kaiming run check:prompts` 15/15 通过（9 份注入正文——base、specialists 与 7 个角色——英文，装配顺序、边界可解析、40 个链接目标可解析）。本 Task 为 document，无代码验证档；未运行全量测试、浏览器 E2E 或真实模型。提示词按进程缓存，运行中的工作台需重启后才使用新正文。
+
+**边界**：`check:prompts` 是静态契约门禁，不证明模型实际遵守新规则；P2-3 只是待办，不代表合流能力已实现；Settings 同模型提示未做，若要做应另开 focused 代码 Task。
