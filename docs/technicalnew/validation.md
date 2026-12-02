@@ -554,3 +554,11 @@
 **实现**：新增 `src/v6/chat/ContextMeter.tsx`：读数 chip（模型、占用条、已用/窗口/百分比、`▾`）打开面板，显示已用/窗口/占比/自动压缩、估算说明和“立即压缩”；禁用集合为 `!context.live || processing/stopping || compacting || busy`，六种结果沿用 `compactOutcome`。面板使用 `v6-ctx-pop` 命名空间避免 classic `.ctx-pop` 的全局 `bottom` 规则把高度拉满。ChatScreen 删除独立按钮/局部 busy/旧 TokenChip，改传 `activity`、`compacting`、`session.compact`；`key={sessionId}` 清空切换会话后的旧面板和结果。服务端 `session.compact` 未改。
 
 **验证**：typecheck、build 通过；4 个定向文件 / 17 用例通过。4173 live idle prepdex 会话（`257k / 1.0M · 25.7%`）点击读数打开面板（340×209，非全高），显示已用/窗口/占比/自动压缩/立即压缩；用 fetch 拦截 `session.compact` 返回 `compacted 257k→100k`，点击后显示“已压缩：257k → 100k”，请求未走真实服务端，未触发摘要。切到无实例会话：面板可打开，按钮 disabled，原因“本进程没有这个会话实例，不能压缩”；切回 prepdex 后旧结果/面板消失。运行中条件沿用旧页面；当前浏览器没有可制造的运行中会话，条件由代码核对。独立 `CompactionTest` `passed`（负向控制真实失败）；独立 `CompactionReview` `passed`，无阻塞。未阻塞问题：面板/禁用/切会话尚无自动化组件覆盖，`aria-label` 未包含可见读数，面板 top 与 header 基准略有偏差；记录为后续细节。报告见 `.dev/work/v6-compaction-parity-20261202/`，截图 `test-panel.png`。
+
+### 2026-12-02 · v6 chat 文本左边缘对齐
+
+**问题**：用户截图显示同一主管回复中，段落/标题从消息左边缘开始，而顶层 Markdown 列表文字额外缩进 22px，整段 chat 流左边缘不一致。
+
+**实现**：`src/v6/styles.css` 对 `.msg-body` 顶层列表（直接子列表及 `.msg-body > div > ul/ol`）取消 22px `padding-left`，列表文字与段落/标题同起点；列表标记保留在左侧 gutter。嵌套列表仍由 `.msg-body ul/ol` 的 22px 缩进，层级不丢失。成员抽屉只有 20px gutter，顶层列表恢复 22px 缩进，避免高位数字标记被 `overflow:auto` 裁切。未改 Markdown 渲染、字体、行宽或行为。
+
+**验证**：typecheck、build 通过。1365px 实测同一消息的 `p`、`h2`、顶层 `ul/ol`、`li` 内容框均为 `x=304`；长 bullet 换行保持同一边缘。900px 下仍为 `x=304`，标记未裁切。实际 Markdown 嵌套列表顶层 `li x=450.5`、嵌套 `li x=472.5`，保留 22px 层级。成员抽屉合成结构顶层 `ol` 计算为 `22px`、`li` 从内容框内开始，标记不越界。截图 `alignment-1365.png`、`alignment-900.png`。390px 仍受既有未完成移动端外壳影响，不在本次改动范围。独立 `AlignmentReview` `passed`；首轮指出成员抽屉数字标记会被 20px gutter 裁切，已用抽屉内 22px 缩进修正并复核。

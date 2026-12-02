@@ -186,6 +186,18 @@
 .v6 .msg-body h4 { font-size: 14px; line-height: 1.4; font-weight: 600; }
 .v6 .msg-body ul,
 .v6 .msg-body ol { padding-left: 22px; }
+/* Top-level list text shares the prose edge; the marker hangs in the transcript gutter.
+   Nested lists keep the 22px step above. */
+.v6 .msg-body > ul,
+.v6 .msg-body > ol,
+.v6 .msg-body > div > ul,
+.v6 .msg-body > div > ol { padding-left: 0; }
+/* The member drawer has only a 20px gutter: outdented markers would be clipped there,
+   so its transcript keeps the conventional list indent. */
+.v6 .member-body .msg-body > ul,
+.v6 .member-body .msg-body > ol,
+.v6 .member-body .msg-body > div > ul,
+.v6 .member-body .msg-body > div > ol { padding-left: 22px; }
 .v6 .msg-body li { margin-bottom: 3px; }
 .v6 .msg-body a { color: var(--run); text-decoration: underline; text-underline-offset: 2px; }
 .v6 .msg-body blockquote { margin: 0; padding: 4px 10px; border-left: 3px solid var(--ln2); color: var(--f2); }
