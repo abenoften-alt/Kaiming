@@ -21,7 +21,7 @@ import {
   type BacklogIssue,
   type BacklogItem,
 } from '../runtime/backlog-store.ts';
-import { textOfPayload } from '../runtime/input-text.ts';
+import { titleOfPayload } from '../runtime/input-text.ts';
 import { recordedConfigOf, summarizeRecordedConfig } from '../runtime/recorded-config.ts';
 import type { SandboxStatus } from '../runtime/os-sandbox.ts';
 
@@ -31,8 +31,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
  * (a NUL byte), so an unknown extension with text inside still opens as text.
  */
 const NON_TEXTUAL_MIME = /^(image|video|audio)\/|application\/pdf/;
-/** A session's title is derived from its first user message; longer than this adds no information. */
-const TITLE_LIMIT = 60;
+/** A session title is derived from the first user message by the shared input-text reader. */
 const DEFAULT_PAGE = 50;
 const MAX_PAGE = 200;
 
@@ -1048,21 +1047,7 @@ function activityOfCounts(processing: number, queued: number, stopping: number):
  * splits a surrogate pair.
  */
 function titleOf(payload: string | null): string | null {
-  if (payload === null) return null;
-  const text = textOfPayload(payload);
-  if (text === undefined) return null;
-  const line = text
-    .split('\n')
-    .map((entry) => entry.trim())
-    .find((entry) => entry !== '');
-  if (line === undefined) return null;
-  if (line.length <= TITLE_LIMIT) return line;
-  let out = '';
-  for (const point of line) {
-    if ((out + point).length > TITLE_LIMIT - 1) break;
-    out += point;
-  }
-  return `${out}…`;
+  return titleOfPayload(payload);
 }
 
 /**

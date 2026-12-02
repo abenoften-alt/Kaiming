@@ -62,6 +62,23 @@ function git(cwd: string, args: readonly string[]): string {
   }).trim();
 }
 
+/**
+ * Preflight for a launch that may create a second write Task: the project must have a resolvable
+ * Git repository and HEAD, and be on a named branch. It does not create or modify anything.
+ */
+export function assertWorktreeBase(projectRoot: string): void {
+  try {
+    git(projectRoot, ['rev-parse', '--show-toplevel']);
+    git(projectRoot, ['rev-parse', 'HEAD']);
+    git(projectRoot, ['symbolic-ref', '--short', 'HEAD']);
+  } catch (error) {
+    throw new WorktreeError('WORKSPACE_UNSUPPORTED', 'the project is not a usable Git repository for a worktree', {
+      projectRoot,
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 function canonical(path: string): string {
   let current = resolve(path);
   const suffix: string[] = [];

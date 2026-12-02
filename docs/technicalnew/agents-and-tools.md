@@ -6,7 +6,7 @@
 
 | roleId | 责任 | 能力（Pi 原生文件工具按 Task 类型裁剪） |
 |---|---|---|
-| chief | 用户讨论、总体 Plan、阶段/步骤、委派、业务判断与收口 | read/grep/find/ls/bash/inspect；五个核心工具、task（全 op）、backlog（全 op）、project、question、web_search、web_fetch、browser |
+| chief | 用户讨论、总体 Plan、阶段/步骤、委派、业务判断与收口 | read/grep/find/ls/bash/inspect；五个核心工具、task（全 op）、backlog（全 op）、project、session(op=spawn)、question、web_search、web_fetch、browser |
 | designer | 产品分析、模块内聚、规格与切片、适用技术架构/契约 | read/grep/find/ls/write/edit/bash、backlog（list/get/add/edit）、agent_report、task(op=get)、question、web_search、web_fetch |
 | developer | 实现指定目标，内置单元/TDD 自查（D-05） | read/grep/find/ls/write/edit/bash、codemode、agent_report、task(op=get)、backlog.list/get、question、web_search、web_fetch、browser、gui |
 | reviewer | 独立检查验收与范围、Plan 和实际成果 | read/grep/find/ls、agent_report、task(op=get)、question、web_search、web_fetch、browser（只读动作） |
@@ -42,7 +42,7 @@ task、agent_report、backlog、project 按工具级注册 Pi executionMode=sequ
 
 ### task
 
-一个工具覆盖 Task 全流程，op 选择动作。除 get 外均为主管写操作；专业 Session 只能 get 自己所属的 Task。
+一个工具覆盖 Task 全流程，op 选择动作。除 get/list 外均为主管写操作；专业 Session 只能 get 自己所属的 Task。
 
 | op | 参数 → 结果 |
 |---|---|
@@ -54,6 +54,7 @@ task、agent_report、backlog、project 按工具级注册 Pi executionMode=sequ
 | get | taskId?（缺省宿主 currentTaskId）、includeResultBodies? → Task/Plan/成员/结果/缺项/nextActions，按显式引用返回报告正文 |
 | adopt | taskId、chiefSessionId → 新所有者；停稳相关执行，目标主管无未结束 Task |
 | recover | taskId、sessionId、evidenceRefs、resolution=completed/failed/stopped → 核对归属与证据后关闭该 Session 的中断输入；证据不足保持 interrupted |
+| list | 无必填参数 → 本项目未结束 Task 摘要（目标、类型/workKind、阶段/状态、范围、backlogIds、验证档、工作区/分支、主管会话；不含报告正文或版本） |
 
 **create**：type 仍只有 read/write；workKind 选择完成链，不是新的用户任务类型。write 必须显式给 workKind；read 省略时取 investigate，禁止 write kind。type 与 kind 必须一致：design/implement/document 只能 write，investigate 只能 read。requiresTest：implement 必须显式 boolean；design/document/investigate 必须 false 或省略。verificationProfile：implement 必须显式给出，且与 requiresTest 配对（visual ⇒ false，focused/broad ⇒ true）；Plan 独立行（允许 `**bold**`）声明了不同值时 create/update 拒绝。旧 Task 无该字段时派发回退读 Plan。程序不从 goal 推断 kind、档位或测试责任。
 
@@ -65,13 +66,15 @@ write 的 `planMarkdown` 必须含一个二级或三级「验收」/`Acceptance`
 
 同一待办至多一个未结束 Task（含设计）；同主管至多一项未结束 Task（含暂停）；冲突返回 TASK_BUSY 与已有 Task。`backlogIds` 表示本 Task 实施或设计的待办（0～n 条）：领取与 Task 登记在**同一个事务**内完成，条目必须存在、没有格式问题、状态为 open，否则拒绝并不建 Task；read Task 不得提供。程序不写待办状态——“进行中”从数据库派生显示。taskId 形如 `t-<12 位十六进制>`，旧的 8 位 ID 仍能读取和推进。Task 不必关联待办——设计、调查、知识维护均可不填。
 
+**list**：只读，chief 可见；返回同项目全部未结束 Task，按更新时间降序。它用于排期和避免跨任务写面重叠，不接管任何已有 Task；报告正文、其他项目和版本令牌不进入结果。
+
 **update**：phase 枚举 clarify/analyze/design/plan/develop/review/test/settle，由主管显式记录；提供 phase 表示开始下一步骤，当前步骤成员必须已结束或已明确控制并停稳。`flowVersion=1` 时程序按 workKind 校验目标阶段属于允许集合；目标阶段在完成链中位于当前阶段之前时 `reworkCount+1`。事务保存上一步骤总结、当前 phase，清空 currentSessionIds，保留历史。不提供 phase 仅更新摘要/阻断/下一步。目标或依据实质改变时由主管判断并在 summary 说明，直接保存修订 Plan；提供的 `changes.planMarkdown` 同样检查验收一节，并且验收文本（规范化空白后）与旧版不同时返回 `acceptanceChanged: true`，“已完成的 Review/Test 不覆盖新验收”。不存在「旧报告自动失效」的声明参数——程序的核对见 G3。type/workKind 创建后不变。
 
 **dispatch**：只组织当前步骤。有 sessions 即派发：每项 roleId 与 sessionId 恰有一个——roleId 新建专业 Session，sessionId 对已停稳成员追加剩余工作；**instructions 只有一个位置**。新建成员省略 label/expectedKind 时由宿主按 roleId 取值（不给模型增加必填项）。不带 sessions 表示仅等待当前步骤。整批接纳原子，不出现半批。
 
 派发时宿主把**信封**写进该输入的 Pi payload，而不是 `instructions` 列：Task 身份（type/workKind/phase/role/expectedKind）、目标、新建成员的计划路径与验收摘要（上限 1500 字符）、当前范围核对、implement Task 派发给 developer/tester 时的验证档与上限、分配的 writeScope 与引用、Review/Test/Settle 阶段的最新上游报告（kind/resultId/verdict/body 路径），以及固定的 `agent_report` 收尾契约（review/test 必须带 verdict）。`task_sessions.instructions` 仍只存主管原话，成员抽屉与任务详情不被宿主事实刷屏；续办沿用同一信封。这样成员不必先花回合 `task(op=get)` / 读 Plan 才能开工。
 
-并行规则（BL-07/D-01）：只读工作可任意并行；写工作允许同一 Task 内按模块并行，每个写成员必须声明 writeScope（项目相对路径或 glob）。程序只核对范围**重叠**并告警，不拦截——是否可并行、如何分工由主管判断。首版不要求分离目录；并行多个 Task 使用独立 git worktree 属于后续版本，不在本版。
+并行规则（BL-07/D-01）：只读工作可任意并行；写工作允许同一 Task 内按模块并行，每个写成员必须声明 writeScope（项目相对路径或 glob）。程序只核对范围**重叠**并告警，不拦截——是否可并行、如何分工由主管判断。同项目多个未结束 write Task 由宿主为每个 Task 分配主工作区或 Worktree；只有主分支未移动且干净时 ff-only，随后移动的主分支只返回 `branch_kept`，需手工合流。
 
 程序按 M2 等待当前步骤全部成员停稳再聚合报告/异常。超时返回状态快照与明确的「继续等待」提示，不 abort 子工作；主管在成员仍运行/排队/等用户时须在同一回合同再次 dispatch 空名单，不得以状态说明结束回合；waitTimeoutMs 缺省 600 秒，按 1–1800 秒夹取——等待期间不计主管看门狗（慢工作属于成员自己的窗口），长开发/测试步骤因此不必每 2 分钟空转一次。不得并发 prompt 同一成员，不续办仍 queued/working/waiting_user/stopping 的成员，不重复已完成成果。暂停/中断 Task 的只读恢复只允许 investigator + expectedKind=recovery。Test 派发前程序核对存在 passed 的独立复核且其步骤成员已停稳，否则 STAGE_NOT_READY；Review 与 Test 不混合同步启动。
 
@@ -132,6 +135,16 @@ chief 的 op=initialize，输入 files[{path,content}]、reusedAuthorityRefs、r
 
 按 S6 保存批准的差异包及文件/回执，实际入口有效才返回 ready。拒绝不写；程序记录本会话上次读到的实际内容，文件被他人修改时返回当前内容要求重新读取，模型不携带版本。失败核对已保存步骤，只补缺项。初始化仍是通用交互，不注册业务确认 kind。
 
+### session
+
+chief 的 `op=spawn` 启动独立主管会话，参数 `targets:[{backlogId, goal, scopeSummary, title?}]`，1～2 项；不接受 `projectPath`、cwd、role/model、任意指令、`authorizationRef` 或 `isolatedWorkspace`。它只创建会话与首条输入，不创建 Task、不等待、不建立父子关系。
+
+- **准入**：当前会话必须是本项目浏览器 chief、`channel` 为空、`currentTaskId` 为空、无未结束 Task；目标待办必须 open、有 spec refs、无格式问题、未被其他未结束 Task 认领、无未结束 design producer；目标数 ≥2 或项目已有未结束 write Task 时还要求项目有有效 Git 仓库、HEAD 和命名分支。预检失败不弹确认。
+- **确认**：工具自己调用 `ctx.ui.confirm`，展示每个 backlogId、goal、估算写面和“最多 2 条、可能 `branch_kept`、不自动合流”；取消、无答复或中止都不创建任何行。模型不另发 question 后拼 `authorizationRef`。确认后、事务前复检同一组事实。
+- **原子落盘**：一个 SQLite 事务创建各 chief session、首条 `kind:'user'` 输入和批次回执；首条输入正文由宿主固定模板生成，记录本次确认 interaction，作为各新会话第一次 `task(op=create)` 的用户授权。批次身份由 `sourceInputId` + 排序后的 backlogId 集合确定，goal/title/scopeSummary/instruction/确认 interaction 只是显示或来源，不改变身份；重试返回现有批次，事务失败全回滚，不产生半批。
+- **通知**：事务提交后宿主向当前 chief 的会话流发 `invalidate{entity:'session'}` 并唤醒 worker；通知失败不回滚已提交事实。当前会话立即返回标题/ID，不等待新会话。
+- **工作区与合并**：沿用 Task 默认分配；第一条可能 `in_place`，后续 Worktree；主分支前移时只 `branch_kept`，不自动 rebase/合并，手工合流另办。
+
 ### web_search、web_fetch 与 browser
 
 三项都是"读外部世界"，不改项目文件，因此不计入 `projectReadOnly`，read Task 保留；settler 不持有（它只沉淀已核实成果）。browser 对 reviewer/investigator 恒为只读动作（open/observe/screenshot/console/network/close），在 read Task 也一样，模型无法自我提权；open 只接受 http/https/data/about（拒绝 `file:`，避免把本机文件读进转录）。
@@ -171,7 +184,7 @@ Task 仅主管总体 Plan；子 Agent 可自行计划或直接完成目标，不
 
 当快照同时含代码路径时，`docs/**` 与根目录 Markdown 视为结算输出，不进入 Review/Test 绑定的路径清单；结算后修改这些文档或提交 Git 不会要求重审重测。若交付本身只有文档（快照没有代码路径），文档仍完整绑定，文档任务不会因此失去复核依据。
 
-只有一份实际交付：同一 Task 内并行写成员按声明的 writeScope 分工，全部停稳后的工作树就是被复核的对象；**组合成果按最终组合重验证**，不汇总各自「通过」的报告。首版不支持并行多个 Task 的独立工作树。
+只有一份实际交付：同一 Task 内并行写成员按声明的 writeScope 分工，全部停稳后的工作树就是被复核的对象；**组合成果按最终组合重验证**，不汇总各自「通过」的报告。同项目多个 write Task 各自使用主工作区或 Worktree；第一个 Task 的 ff-only 会移动主分支，后续 Task 以 `branch_kept` 保留并需手工合流，不自动 rebase/合并。
 
 read：有效 investigation/recovery 结果、全部成员停稳、无待处理交互/未核实中断即可结束，不强制项目文件或 Git。write：全部专业工作已停稳、无开放交互或未核实中断，最近一次独立复核 passed、requiresTest=true 时最近一次测试 passed、settlement 已保存，且交付状态自该复核后未变化，且当前交付快照中不存在复核未覆盖的可评审路径（复核后新增的代码/文档/设计产物要求重新 Review，无 Git 项目同样生效）；**项目有 Git 时，复核覆盖的交付路径必须相对 HEAD 已提交**（`runtime/git-delivery.ts` 观察，`tools/completion-git.ts` 组合：仓库判定、HEAD、这些路径的 dirty 集合、被 `.gitignore` 排除的路径）。**被 Git 忽略的未跟踪文件不是交付**：Review 的路径清单不包含它们，旧 Review 已记录的这类路径在 end 时也过滤；已跟踪文件即使匹配 ignore 规则仍属于交付，因为 Git 仍能提交它。无仓库或只读 Task 不产生该项。三类事实各自成缺项，不合并：未提交（顶层或内嵌仓库的 dirty 路径）、被忽略（顶层 ignored 路径在核对前已过滤；这里指内嵌仓库根被外层忽略，或内嵌仓库里的交付路径被忽略；先建议移出交付，规则写错时才 `git add -f`）、内嵌仓库未记录（在它自己的仓库里提交后，再由外层记录该仓库；submodule 的合法形态因此可以正常收口）。仓库标记按项目目录向上查找（项目可以位于更大仓库之下）；找到 `.git` 但 git 读不出来（含 git 不可用、gitdir 损坏）一律按缺项阻断，不静默放行；只有向上都找不到 `.git` 才是本机保存；主管声明问题已处理并确认目标满足。缺项保持未完成，不重做未变化成果。提交由 settler 执行（它保留 bash；主管无 shell），程序只观察与拒绝，不代提交。
 

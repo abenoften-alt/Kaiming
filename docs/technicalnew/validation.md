@@ -570,3 +570,13 @@
 **实现**：`.transcript-inner` 基础最大 936px（左右 48 后正文 840），`≥1600px` 1056px（正文 960）；`.composer-inner` 基础 840、`≥1600px` 960，与正文同宽同边缘；`.msg-body` 去掉自身 720px 上限。`TopBar.tsx` 新增 `pickProjectTabs`：当前第一，运行/待决定优先，剩余按 `lastActivityAt` 补最近，最多 3 个；标签改为“项目”；`.project-tab` 最大 180px、名称省略。新增 `test/v6-project-tabs.test.ts`。
 
 **验证**：定向单测 3 passed；`npm test` 全量 27 文件 / 173 用例通过；typecheck、build 通过。1365/1568/1920 实测正文与 composer 同 x 同宽（1365 x=304 w=641；1568 x=306 w=840；1920 x=422 w=960），无横向滚动；1287 顶栏 3 页签 + “其他 1 个项目”，760/900/1100 也无滚动。`prepdex ↔ aisuangua` 往返保持各项目原会话和 URL。独立 `WideLayoutTest` `passed`：负向控制将 composer 压回 720px 后对齐检查真实失败，移除注入后恢复。独立 `WideLayoutReview` `passed`；非阻塞项仅为 `lastActivityAt:null` 回退、非法时间戳和组件级 `otherCount` 无单独用例，行为已由浏览器核对。截图 `layout-1287.png`、`layout-1568.png`、`layout-1920.png`。
+
+### 2026-12-02 · 并行启动独立主管会话
+
+**问题**：主管看不到同项目其他未结束 Task 的 scope，且算完可并行目标后仍要人工开第二、第三个会话；项目页“实施”只把文字塞回输入框。
+
+**实现**：chief `task` 增加只读 `list`；新增原生 `session(op=spawn)`：浏览器 chief、无未结束 Task、1–2 个就绪未认领 backlog；预检后 `ctx.ui.confirm` 展示完整批次，确认后复检，再由 `Store.spawnChiefSessions` 在单个 SQLite 事务中创建独立 chief Session、首条 `kind:'user'` 输入和批次回执。取消不写回执；同请求重放同一批；失败全回滚。提交后向当前 chief 发布 session invalidate 并唤醒 worker，当前 Session 不建 Task、不等待。`assertWorktreeBase` 在目标 ≥2 或已有 open write Task 时预检 Git/HEAD/分支；一期不自动合流，后续 `branch_kept` 手工。产品 C-07/AC-67、G1/G2、P3-2/P3-3 与提示词 v15 同步。
+
+**验证**：独立 Test 记录 `npm --prefix kaiming test` 77 文件 / 806 用例通过，定向 5 文件 66/66；typecheck、check:prompts 15/15、build 通过。一次并行负载复跑出现既有 `git-commit-gate` 的 5s 超时，该文件单跑 30/30，属测试负载问题，不计为本次行为通过。`test/session-spawn.test.ts` 覆盖取消、超限、MCP、忙会话、无 UI、非 Git 双目标、closed/claimed/not-ready/design producer、确认后竞态、第二目标写入回滚、稳定幂等/冲突、首条输入建 Task、task list；`test/session-spawn-entry.test.ts` 用真实 workbench + stub 模型确认交互、提交后会话与 `invalidate{entity:'session'}`。临时 `/v6` 实测（未碰生产数据）：登录、发送、确认卡、点击确认后左栏即时出现新会话，当前会话仍为“还没有 Task”，未刷新；独立 Test 另用两目标 Git/stub 路径观察 1→3、两输入执行。提示词 v15 文本与语言检查通过，真实模型排期行为未验证。独立 Review/Test 均 PASS，报告见 `.dev/work/parallel-chief-launch-20261202/{review,test}.md`。
+
+**边界**：真实浏览器覆盖单目标非 Git 与独立 Test 的两目标 stub 路径；两路真实合流未执行。确认到事务之间的 backlog 抢占窗口由首次 `task(op=create)` 的现有 claim 报错处理，无预占表。P3-3 `waiting_user` 恢复配额边界仍登记。

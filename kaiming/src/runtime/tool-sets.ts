@@ -65,7 +65,7 @@ const GUI_TOOL = 'gui';
 
 /** Domain tools each role may call (registered later; the allowlist only lists their names). */
 const DOMAIN_BY_ROLE: Readonly<Record<PromptRoleId, readonly string[]>> = {
-  chief: ['task', 'backlog', 'project', 'question', ...WEB_TOOLS, ...BROWSER_TOOLS],
+  chief: ['task', 'backlog', 'project', 'session', 'question', ...WEB_TOOLS, ...BROWSER_TOOLS],
   designer: ['backlog', 'agent_report', 'task', 'question', ...WEB_TOOLS],
   developer: ['agent_report', 'task', 'backlog', 'question', ...WEB_TOOLS, ...BROWSER_TOOLS, GUI_TOOL],
   reviewer: ['agent_report', 'task', 'question', ...WEB_TOOLS, ...BROWSER_TOOLS],
@@ -86,6 +86,7 @@ export const DOMAIN_TOOL_NAMES: readonly string[] = [
   'agent_report',
   'backlog',
   'project',
+  'session',
   'question',
   ...WEB_TOOLS,
   ...BROWSER_TOOLS,

@@ -13,7 +13,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createBashToolDefinition, createLocalBashOperations, type SessionEntry } from '@earendil-works/pi-coding-agent';
-import { OPEN_TASK_STATUSES, Store, StoreError, type InputRow, type TaskRow, type TaskStatus } from '../store/store.ts';
+import { OPEN_TASK_STATUSES, Store, StoreError, type InputRow, type SpawnedChiefSession, type TaskRow, type TaskStatus } from '../store/store.ts';
 import { redactEffectiveConfig, type EffectiveConfig } from './config.ts';
 import { digestJson } from './hash.ts';
 import {
@@ -49,6 +49,7 @@ import {
 import { createHistoryImageArchiveExtension } from './history-image-archive.ts';
 import { InteractionBridge, createUiAdapter } from './interactions.ts';
 import { createQuestionTool } from '../tools/question-tool.ts';
+import { createSessionSpawnTool } from '../tools/session-tools.ts';
 import { createDeletionGate } from './deletion-gate.ts';
 import { createBashTimeoutGuard, createFileBoundaryGuard, DEFAULT_BASH_TIMEOUT_SECONDS } from './tool-guard.ts';
 import { createShellAudit } from './shell-audit.ts';
@@ -158,6 +159,11 @@ export interface RunnerOptions {
    * browser does not have to poll for something it can be told.
    */
   readonly onTaskChange?: (sessionId: string, taskId: string) => void;
+  /**
+   * A committed parallel launch: the host refreshes the rail and wakes the worker for the queued
+   * first inputs. It runs only after the batch transaction, never for a cancel or rollback.
+   */
+  readonly onSessionsSpawned?: (chiefSessionId: string, sessions: readonly SpawnedChiefSession[]) => void;
   /**
    * A run this runner started outside the worker (the chief's dispatch tool) has settled. The worker
    * reports its own runs; without this hook a member dispatched inside the chief's turn would finish
@@ -819,6 +825,24 @@ export class InputRunner {
         // The ported official question tool: the model asks through the same ctx.ui channel (G2),
         // and the host tells it which interaction the request became.
         createQuestionTool(() => this.interactions.lastInteractionIdFor(sessionId)),
+        ...(session.roleId === 'chief'
+          ? [
+              createSessionSpawnTool(() => ({
+                store: this.options.store,
+                sessionId,
+                projectId: session.projectId,
+                cwd: session.cwd,
+                inputId: this.liveRuns.get(sessionId)?.inputId ?? input.inputId,
+                lastInteractionId: () => this.interactions.lastInteractionIdFor(sessionId),
+                ...(this.options.onSessionsSpawned === undefined
+                  ? {}
+                  : {
+                      onSpawned: (sessions: readonly SpawnedChiefSession[]) =>
+                        this.options.onSessionsSpawned?.(sessionId, sessions),
+                    }),
+              })),
+            ]
+          : []),
         ...(extras?.customTools ?? []),
         ...(bashTool !== undefined ? [bashTool as never] : []),
       ];

@@ -38,6 +38,7 @@ import { dispatchOp, type DelegationHost } from './delegation-tools.ts';
 import { asRecord, enrich, fail, messageOf, ok, readString, readStringArray, type ToolOutcome } from './tool-kit.ts';
 import { dispatchRefusalFacts, guidanceFor } from './guidance.ts';
 import { designCompletionGaps } from '../runtime/design-completion.ts';
+import { titleOfPayload } from '../runtime/input-text.ts';
 import { WorktreeError } from '../runtime/worktree.ts';
 import { createTaskWithWorkspace } from './task-creation.ts';
 import { deliveryCommitGaps } from './completion-git.ts';
@@ -117,7 +118,7 @@ export function asToolDefinitions(tools: readonly DomainTool[]): ToolDefinition[
 
 const PHASES: readonly TaskPhase[] = ['clarify', 'analyze', 'design', 'plan', 'develop', 'review', 'test', 'settle'];
 
-const CHIEF_OPS = ['create', 'update', 'dispatch', 'control', 'end', 'get', 'adopt', 'recover'] as const;
+const CHIEF_OPS = ['create', 'update', 'dispatch', 'control', 'end', 'get', 'list', 'adopt', 'recover'] as const;
 const SPECIALIST_OPS = ['get'] as const;
 
 function taskSummaryJson(task: TaskRow): Record<string, unknown> {
@@ -173,7 +174,7 @@ export function createTaskTool(contextOf: TaskToolContextResolver, options: { re
     label: 'task',
     description: options.chief
       ? [
-          'Create and run one Task: create, update (phase/summary/plan), dispatch (start or continue the current step professional Sessions, then wait), control (pause/resume/cancel), end, get, adopt, recover.',
+          'Create and run one Task: create, update (phase/summary/plan), dispatch (start or continue the current step professional Sessions, then wait), control (pause/resume/cancel), end, get, list the project open Tasks, adopt, recover.',
           'No version or digest is passed: the host records what it observed.',
           'The overall Plan is yours; each member decides its internal plan. Wait for the whole step before judging it.',
           'A dispatch timeout is a status snapshot, not a stop. If members are still running, call dispatch again with no sessions in the same turn; do not end the turn with a status update.',
@@ -311,6 +312,9 @@ async function runOp(
   chief: boolean,
 ): Promise<ToolOutcome> {
       const currentTaskId = context.store.getSession(context.sessionId)?.currentTaskId ?? context.currentTaskId;
+      if (op === 'list') {
+        return chief ? listOp(context) : fail('FORBIDDEN', 'only a chief session lists project Tasks');
+      }
       if (op === 'create') {
         return createOp(context, params);
       }
@@ -357,6 +361,45 @@ async function runOp(
         default:
           return getOp(context, task, params, chief);
       }
+}
+
+/**
+ * Read-only project overview: the chief needs other sessions' open Task scopes before deciding
+ * whether another target is safe to launch. Reports and version tokens stay out of this list.
+ */
+function listOp(context: TaskToolContext): ToolOutcome {
+  const sessions = new Map(
+    context.store.listSessionSummaries(context.projectId).map((session) => [session.id, session]),
+  );
+  const chiefTitle = (sessionId: string): string | null => {
+    const session = sessions.get(sessionId);
+    if (session === undefined) return null;
+    return session.storedTitle ?? titleOfPayload(session.derivedTitle);
+  };
+  const tasks = context.store
+    .listTasks(context.projectId)
+    .filter((task) => OPEN_TASK_STATUSES.includes(task.status))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
+    .map((task) => ({
+      taskId: task.id,
+      type: task.type,
+      workKind: task.workKind,
+      phase: task.phase,
+      status: task.status,
+      goal: task.goal,
+      scope: task.scope,
+      backlogIds: task.backlogIds,
+      verificationProfile: task.verificationProfile,
+      workspaceState: task.workspaceState,
+      branchName: task.branchName,
+      chiefSessionId: task.chiefSessionId,
+      chiefTitle: chiefTitle(task.chiefSessionId),
+      updatedAt: task.updatedAt,
+    }));
+  return ok(
+    `${String(tasks.length)} open Task${tasks.length === 1 ? '' : 's'} in this project`,
+    { tasks },
+  );
 }
 
 /** Ops that write the Task or its membership: the ones a browser view must be told about. */

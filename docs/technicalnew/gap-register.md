@@ -323,7 +323,7 @@
 
 #### P3-2：按需 Task 级 Git Worktree 隔离与诚实合流门禁（`WP-Worktree`）
 
-**状态**：实施中（2026-11-27）：v23 分配、Worktree 创建/ff-only/branch_kept、merged 回收、Artifact 相对路径、启动恢复、setup 沙箱、按 Task 文件读取和全局专业配额已落；task.workspace.remove RPC 与 TaskStrip Worktree 标识已落；overlap 警告与 TaskDrawer 清理按钮已落；FileViewer taskId 切换已接入；waiting_user 配额重新占用是剩余边界。
+**状态**：实施中（2026-12-02）：v23 分配、Worktree 创建/ff-only/branch_kept、merged 回收、Artifact 相对路径、启动恢复、setup 沙箱、按 Task 文件读取、全局专业配额和 `task.workspace.remove` 已落；waiting_user 恢复时的配额重新占用仍是边界。下方旧写法“主分支前移返回 COMPLETION_INCOMPLETE”已按代码修正。
 
 - **问题与根因**：
   1. 数据库层（`idx_tasks_one_open_per_chief` 与 `claimBacklogItems`）已支持同项目多主管会话各自推进一项 Task，但当前所有 Task 及其成员全部共享 `project.realPath` 与同一个 `.git/index`。并发写 Task 时，一方的改动会污染另一方的 `scopeCheck`、`snapshotDelivery` 与提交门禁。
@@ -353,7 +353,7 @@
       - 先在 Worktree 内核对 `deliveryCommitGaps` 全部已提交、`taskCompletionGaps` 无缺项，并确认 Plan 与全部 `storage='project'` 报告已进入 `kaiming/<taskId>` 分支。
       - 在项目级合流锁下检查主工作区目标分支：
         1. **主分支未移动（`main HEAD === task.baseCommit`）且主工作区干净且位于目标分支**：执行 `git merge --ff-only kaiming/<taskId>`（不产生 merge commit）→ `store.endTask` 标记 `completed` + `workspaceState='merged'` → 回收 Worktree 并删除分支；
-        2. **主分支已移动**：**拒绝自动 rebase**，返回 `COMPLETION_INCOMPLETE` 并指出主分支已前移；在 Worktree 内 rebase 最新主分支并按 D-08/G3 重新验证组合成果后再收口；
+        2. **主分支已移动**：**不自动 rebase/合并**；`landWorktree` 返回 `branch_kept`，Task 以 `workspaceState='branch_kept'` 收口并保留 `kaiming/<taskId>` 分支；需要人工合流后再按 D-08/G3 验证组合成果。
         3. **主工作区脏、切在其他分支，或用户选择保留分支**：**绝不碰用户主工作区**；以 `workspaceState='branch_kept'` 收口，保留 `kaiming/<taskId>`、`branchName`、`workspaceRelPath`、`baseCommit`，给出合并指令。Plan/报告按「活动 Worktree 磁盘 → 主工作区磁盘 → `git show <branch>:<workspaceRelPath>/<relPath>`」三级解析，`git show` 结果仍对 SHA-256 核对；分支被删除才如实报缺失。
     - **取消、回收与恢复**：
       - `task(op=control, command='cancel')` 严格遵守 D-06 保留 Worktree 现场。
@@ -367,7 +367,7 @@
 - **验证档与负向控制（`broad` — 涉及 DB v22 迁移、交付路径解析与 Git 合流门禁）**：
   - `test/worktree.test.ts` & `test/git-commit-gate.test.ts`：
     1. **正向并行**：同项目两主管会话同时启动两个 `write Task` → 第 1 个 `in_place`、第 2 个自动创建外部 Worktree；两者互不污染 `scopeCheck` 与 `deliveryState`；主分支未动且干净时 `task(op=end)` 自动 `ff-only` 合入并回收目录，回收后 `task.get(includePlan: true)` 与 `task.report.get` 仍完整可读。
-    2. **负向控制 1（防未经复核的静默 rebase）**：Task A 先合入推进 `main` 后，Task B 调用 `task(op=end)` 必须返回 `COMPLETION_INCOMPLETE`（拒绝自动 rebase）。
+    2. **负向控制 1（防未经复核的静默 rebase）**：Task A 先合入推进 `main` 后，Task B 调用 `task(op=end)` 必须返回 `branch_kept` 并保留分支，不得自动 rebase/合并。
     3. **负向控制 2（保护脏主工作区）**：主工作区存在用户未提交脏文件时，Worktree Task 调用 `task(op=end)` 绝不覆盖或破坏主工作区文件；支持 `branch_kept` 安全收口。
     4. **负向控制 3（文件边界隔离）**：Worktree 成员尝试用 `write`/`edit` 修改主工作区或兄弟 Worktree 路径，必须被 `createFileBoundaryGuard` 拒绝。
     5. **负向控制 4（取消不删现场）**：`cancel` 后 Worktree 文件与报告保留；仅在终态调用 `task.workspace.remove` 才允许清理，运行中 Task 调 `task.workspace.remove` 必须拒绝。
@@ -381,11 +381,11 @@
 
 #### P3-3：多任务并发护栏、Worktree 实时文件视图与看板感知（`WP-Parallel`）
 
-**状态**：定版（2026-11-27），待实施（P3-2 之后实施）。
+**状态**：实施中（2026-12-02）：全局专业并发上限、`waiting_user` 让槽、跨任务重叠告警、`project.files.*` 的 taskId、TaskStrip/TaskDrawer/FileViewer 已落；`waiting_user` 恢复时配额重新占用与剩余看板感知仍是边界。
 
 - **问题与根因**：
-  1. 架构文档 A4/S3 声明了“限制同时运行的专业 Session 数量”，但 `src/server/worker.ts`（第 67～74 行）与 `src/tools/delegation-tools.ts`（第 435～446 行）实际并无并发上限，且两条路径会并发拉起同一 `sessionId` 的 `runNext`。多任务并行时易瞬间拉爆本机 CPU/内存或触发模型网关 429 限流。
-  2. `src/server/read-methods.ts`（第 758～839 行）的 `project.files.list`/`read` 只读 `project.realPath`，不支持查看活动 Worktree 里的实时新增/修改文件；前端看板也尚未展示多任务各自的隔离分支与跨任务范围重叠提示。
+  1. 本轮之前 `worker.ts` 与 `delegation-tools.ts` 存在并发拉起同一 `sessionId` 的双路径，且没有全局专业并发上限；现已统一经单一调度口并落 `KAIMING_MAX_CONCURRENT_SPECIALISTS`，`waiting_user` 恢复时的配额重新占用仍是剩余边界。
+  2. 本轮之前 `project.files.list/read` 只读 `project.realPath`；现已支持可选 `taskId` 读取活动 Worktree，TaskStrip/TaskDrawer/FileViewer 已展示工作区与清理入口。剩余看板实时感知仍见本节边界。
 - **修改文件与精确实现步骤**：
   1. **非阻塞专业 Session 并发配额（`kaiming/src/server/worker.ts`、`kaiming/src/runtime/runner.ts`、`kaiming/src/tools/delegation-tools.ts`）**：
      - 新增配置项 `KAIMING_MAX_CONCURRENT_SPECIALISTS`（默认 `4`；Chief 与 `investigator(expectedKind='recovery')` 不占配额）。升级说明必须把默认 `4` 列为行为变化；`0` 仅作为显式关闭上限的运维选择，不改变默认值。

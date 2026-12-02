@@ -5,7 +5,7 @@
  *
  * Driver: Node's built-in `node:sqlite` (no native dependency).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
@@ -470,6 +470,59 @@ export interface AcceptInputParams {
   readonly payload: unknown;
   /** Stable operator identity; a single-machine deployment records `local`. */
   readonly actorId?: string;
+}
+
+/** One already-validated backlog target the host launches as an independent chief session. */
+export interface SpawnChiefTarget {
+  readonly backlogId: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly scopeSummary: string;
+  /** The full first user message; the host composes it from the confirmed facts. */
+  readonly instruction: string;
+}
+
+export interface SpawnChiefSessionsParams {
+  readonly projectId: string;
+  readonly sourceSessionId: string;
+  readonly sourceInputId: string;
+  readonly confirmationInteractionId: string;
+  readonly requestKey: string;
+  readonly targets: readonly SpawnChiefTarget[];
+}
+
+export interface SpawnedChiefSession {
+  readonly sessionId: string;
+  readonly inputId: string;
+  readonly title: string;
+  readonly backlogId: string;
+}
+
+export interface SpawnChiefSessionsResult {
+  readonly created: boolean;
+  readonly sessions: readonly SpawnedChiefSession[];
+}
+
+export interface SpawnBatchIdentity {
+  readonly projectId: string;
+  readonly sourceSessionId: string;
+  readonly sourceInputId: string;
+  readonly targets: readonly Pick<SpawnChiefTarget, 'backlogId'>[];
+}
+
+/**
+ * Stable batch identity: the same chief input asking for the same set of backlog items is one
+ * launch, even if a retry produces a new confirmation interaction or different display text.
+ * Interaction ids and instructions are provenance, not identity, so they never enter the key.
+ */
+export function spawnBatchDigest(params: SpawnBatchIdentity): string {
+  const backlogIds = [...new Set(params.targets.map((target) => target.backlogId))].sort();
+  return digestOf({
+    projectId: params.projectId,
+    sourceSessionId: params.sourceSessionId,
+    sourceInputId: params.sourceInputId,
+    backlogIds,
+  });
 }
 
 export interface CreateProjectParams {
@@ -1088,6 +1141,120 @@ export class Store {
        VALUES (?, ?, ?, 'committed', ?, ?, ?)`,)
         .run(params.requestKey, params.method, paramsDigest, JSON.stringify(result), timestamp, timestamp);
       return { ...result, deduped: false } as AcceptResult;
+    });
+  }
+
+  /**
+   * One atomic launch of independent chief sessions. The batch receipt is checked first, so a
+   * retried tool call replays the same sessions instead of creating a second set. All rows join the
+   * same transaction: a failure leaves no session, input or batch receipt behind.
+   */
+  spawnChiefSessions(params: SpawnChiefSessionsParams): SpawnChiefSessionsResult {
+    return this.transaction(() => {
+      if (params.targets.length < 1 || params.targets.length > 2) {
+        throw new StoreError('INVALID_ARGUMENT', 'a spawn batch must contain one or two targets', {
+          count: params.targets.length,
+        });
+      }
+      const backlogIds = new Set<string>();
+      for (const target of params.targets) {
+        if (target.backlogId.trim() === '' || target.title.trim() === '' || target.goal.trim() === '') {
+          throw new StoreError('INVALID_ARGUMENT', 'each spawn target needs backlogId, title and goal');
+        }
+        if (backlogIds.has(target.backlogId)) {
+          throw new StoreError('INVALID_ARGUMENT', `backlog item ${target.backlogId} appears twice`, {
+            backlogId: target.backlogId,
+          });
+        }
+        backlogIds.add(target.backlogId);
+      }
+      const digest = spawnBatchDigest(params);
+      const receipt = this.stmt('SELECT method, paramsDigest, status, result FROM request_receipts WHERE requestKey = ?')
+        .get(params.requestKey) as
+        | { method: string; paramsDigest: string; status: string; result: string | null }
+        | undefined;
+      if (receipt !== undefined) {
+        if (receipt.method !== 'session.spawn' || receipt.paramsDigest !== digest) {
+          throw new StoreError('REQUEST_CONFLICT', 'same spawn requestKey with different parameters', {
+            requestKey: params.requestKey,
+          });
+        }
+        if (receipt.status !== 'committed' || receipt.result === null) {
+          throw new StoreError('VERSION_CONFLICT', 'the spawn request is still pending', {
+            requestKey: params.requestKey,
+          });
+        }
+        const stored = JSON.parse(receipt.result) as { sessions?: SpawnedChiefSession[] };
+        if (!Array.isArray(stored.sessions)) {
+          throw new StoreError('VERSION_CONFLICT', 'the spawn receipt has no sessions', {
+            requestKey: params.requestKey,
+          });
+        }
+        return { created: false, sessions: stored.sessions };
+      }
+
+      const source = this.getSession(params.sourceSessionId);
+      if (source === undefined || source.projectId !== params.projectId || source.roleId !== 'chief') {
+        throw new StoreError('NOT_FOUND', 'the launching chief session is not in this project', {
+          sessionId: params.sourceSessionId,
+        });
+      }
+      if (source.channel !== null) {
+        throw new StoreError('INVALID_ARGUMENT', 'an external fixed session cannot launch chief sessions', {
+          sessionId: params.sourceSessionId,
+          channel: source.channel,
+        });
+      }
+      if (source.currentTaskId !== null) {
+        throw new StoreError('WORKSPACE_BUSY', 'the launching chief session already has an open Task', {
+          taskId: source.currentTaskId,
+        });
+      }
+      const openTasks = this.listTasks(params.projectId).filter((task) =>
+        OPEN_TASK_STATUSES.includes(task.status),
+      );
+      if (openTasks.some((task) => task.chiefSessionId === params.sourceSessionId)) {
+        throw new StoreError('WORKSPACE_BUSY', 'the launching chief session already owns an open Task');
+      }
+      for (const target of params.targets) {
+        const claimed = openTasks.find((task) => task.backlogIds.includes(target.backlogId));
+        if (claimed !== undefined) {
+          throw new StoreError('TASK_BUSY', `backlog item ${target.backlogId} already belongs to an open Task`, {
+            backlogId: target.backlogId,
+            taskId: claimed.id,
+          });
+        }
+      }
+
+      const timestamp = this.clock();
+      const sessions = params.targets.map((target, index) => {
+        const sessionId = `s-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+        const inputId = `i-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+        this.createSession({
+          id: sessionId,
+          projectId: params.projectId,
+          roleId: 'chief',
+          cwd: source.cwd,
+          title: target.title,
+        });
+        this.acceptInput({
+          inputId,
+          projectId: params.projectId,
+          sessionId,
+          sourceKey: `spawn:${params.confirmationInteractionId}:${target.backlogId}`,
+          requestKey: `${params.requestKey}:${String(index)}`,
+          method: 'session.spawn',
+          kind: 'user',
+          payload: { content: [{ type: 'text', text: target.instruction }] },
+          actorId: 'local',
+        });
+        return { sessionId, inputId, title: target.title, backlogId: target.backlogId };
+      });
+      const result: SpawnChiefSessionsResult = { created: true, sessions };
+      this.stmt(`INSERT INTO request_receipts (requestKey, method, paramsDigest, status, result, createdAt, updatedAt)
+       VALUES (?, 'session.spawn', ?, 'committed', ?, ?, ?)`,)
+        .run(params.requestKey, digest, JSON.stringify(result), timestamp, timestamp);
+      return result;
     });
   }
 

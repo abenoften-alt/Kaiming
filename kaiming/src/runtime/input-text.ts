@@ -80,3 +80,26 @@ export function partsOfPayload(payload: string): PayloadParts | undefined {
 export function textOfPayload(payload: string): string | undefined {
   return partsOfPayload(payload)?.text;
 }
+
+/**
+ * The title a stored first-user payload derives: first non-empty line, capped at 60 UTF-16
+ * units without splitting a surrogate pair. The rail, session fork and task list share this
+ * reading so a derived title cannot disagree with the conversation.
+ */
+export function titleOfPayload(payload: string | null): string | null {
+  if (payload === null) return null;
+  const text = textOfPayload(payload);
+  if (text === undefined) return null;
+  const line = text
+    .split('\n')
+    .map((entry) => entry.trim())
+    .find((entry) => entry !== '');
+  if (line === undefined) return null;
+  if (line.length <= 60) return line;
+  let out = '';
+  for (const point of line) {
+    if ((out + point).length > 59) break;
+    out += point;
+  }
+  return `${out}…`;
+}

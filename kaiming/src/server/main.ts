@@ -221,6 +221,9 @@ export async function startWorkbench(options: StartOptions): Promise<{
 
   // Live events (M4): the runner publishes what Pi reports, the write surface publishes invalidations.
   const hub = new SessionEventHub();
+  // The runner is built before the worker (the worker needs it); this indirection lets a committed
+  // spawn wake the worker without a circular construction.
+  let notifyWorker = (): void => undefined;
   const epoch = (sessionId: string): string =>
     epochOf({ serverEpoch: store.epoch, instanceGeneration: registry.generationOf(sessionId) });
   // The runner and its worker: inputs are stored by the write surface, then actually run here.
@@ -383,6 +386,12 @@ export async function startWorkbench(options: StartOptions): Promise<{
       // A dispatch creates member sessions, so a rail that lists sessions is stale too.
       hub.publish(chiefSessionId, { type: 'invalidate', entity: 'session', id: chiefSessionId });
     },
+    onSessionsSpawned: (chiefSessionId, sessions) => {
+      for (const spawned of sessions) {
+        hub.publish(chiefSessionId, { type: 'invalidate', entity: 'session', id: spawned.sessionId });
+      }
+      notifyWorker();
+    },
     onRunSettled: handleOutcome,
     onEvent: (sessionId, event, meta) => {
       // A provider error is knowledge the moment Pi reports it: the browser must not wait for the
@@ -448,6 +457,7 @@ export async function startWorkbench(options: StartOptions): Promise<{
     },
     onOutcome: handleOutcome,
   });
+  notifyWorker = () => worker.notify();
   registerWriteMethods(router, {
     store,
     attachmentDir: server.agentDir,

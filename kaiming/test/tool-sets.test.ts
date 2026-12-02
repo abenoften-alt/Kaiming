@@ -217,3 +217,15 @@ describe('chief task tools · recovery path', () => {
     expect(toolSetFor('chief', 'write').allowlist).toContain('task');
   });
 });
+
+describe('session launch tool', () => {
+  it('gives the browser chief the session spawn tool and denies it to every specialist', () => {
+    expect(toolSetFor('chief', undefined).allowlist).toContain('session');
+    expect(toolSetFor('chief', 'read').allowlist).toContain('session');
+    for (const roleId of ROLE_IDS) {
+      if (roleId === 'chief') continue;
+      expect(toolSetFor(roleId, undefined).allowlist, roleId).not.toContain('session');
+      expect(toolSetFor(roleId, 'write').allowlist, roleId).not.toContain('session');
+    }
+  });
+});

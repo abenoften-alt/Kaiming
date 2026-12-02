@@ -118,9 +118,10 @@ erDiagram
 - 同一部署环境的开明全局一个 Server，统一入口/数据库；状态目录仅是存储位置。应用级 OS 排他锁身份固定，不随项目或传入目录改变；重复启动返回已有入口或明确拒绝。启动成功后增加 serverEpoch。
 - Server 保存 DB、Pi 文件、规则/配置和恢复产物；项目保存 AGENTS.md、.dev/、成果与可迁移报告。凭证只存 Server 私有存储。
 - 每个 Session 显式 cwd/model/credentialRef/role/tools/piFile；不切换全局 cwd/env，不寻找最近会话。
-- 同一 Task 的当前步骤可以有多个写成员并行，但必须按模块分工：每个写成员声明 `writeScope`，程序只核对范围重叠并告警，是否并行由主管判断。首版不要求分离目录；并行多个 Task 使用独立 git worktree 属于后续版本。
+- 同一 Task 的当前步骤可以有多个写成员并行，但必须按模块分工：每个写成员声明 `writeScope`，程序只核对范围重叠并告警，是否并行由主管判断。同项目多个未结束 write Task 由宿主为每个 Task 分配主工作区或 Worktree；只有主分支未移动且干净时 ff-only，主分支已前移时保留 `branch_kept`，需手工合流。
 - Review/Test 针对当前工作树的实际交付；程序在报告提交时记录交付状态（见 [G3](agents-and-tools.md#g3-task-流程交付核对与完成)），交付变化时才要求重新复核，模型不携带候选或版本。测试有环境需要时使用副本/独立 worktree。独立 Session 不等于 OS 沙箱，首版复用 Pi Local 工具。
 - 其他话题新开主管 Session；状态查询、暂停/取消、已有交互答复可随时操作。Task 复制/迁移不会继承本环境执行权或授权。
+- 没有未结束 Task 的浏览器 chief 可以用 `session(op=spawn)` 一次派生 1～2 个独立 chief Session。批次创建会话、首条 `kind:'user'` 输入和回执在单个事务中完成；当前 Session 不等待、不建立父子关系。MCP 固定 Session、无 UI Session 或有未结束 Task 的 Session 拒绝。
 
 ## A6 主源与采用范围
 
