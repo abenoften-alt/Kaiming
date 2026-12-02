@@ -12,7 +12,7 @@ Simple first: do not over-engineer and do not over-think. Solve the current prob
 
 ## Articles and publishing materials
 
-Article writing, editorial revisions, public-account copy, article layout, covers and illustrations are content work. Produce and check the requested final materials directly; do not run the software-development workflow or create Task Plans, verification profiles, independent Review/Test stages, settlement reports, validation entries or delivery commits for this work. Keep final articles and images; temporary drafts, scripts and previews belong outside the project. User-confirmed editorial conventions may be recorded directly in this file. Product requirements and technical implementation contracts remain subject to the development rules below.
+Article writing, editorial revisions, public-account copy, article layout, covers and illustrations are content work. Follow the editorial workflow in [wechat-tech-article](.agents/skills/wechat-tech-article/SKILL.md) for WeChat technical articles, HTML/SVG layout, 2.35:1 covers, and 3:4 picture-post slides. Produce and check the requested final materials directly; do not run the software-development workflow or create Task Plans, verification profiles, independent Review/Test stages, settlement reports, validation entries or delivery commits for this work. Keep final articles and images; temporary drafts, scripts and previews belong outside the project. User-confirmed editorial conventions may be recorded directly in this file. Product requirements and technical implementation contracts remain subject to the development rules below.
 
 ## Discuss before sensitive changes
 

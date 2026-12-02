@@ -26,3 +26,7 @@ roadmap
 
 # Article drafts and publishing copies are local working material, not repository content.
 articles/
+docs/design/workbench-v6
+.agents/skills/wechat-tech-article
+Claude outputs
+workbench-v6.zip
