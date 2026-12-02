@@ -30,3 +30,10 @@ docs/design/workbench-v6
 .agents/skills/wechat-tech-article
 Claude outputs
 workbench-v6.zip
+
+# Screenshots remain local evidence; history keeps the text reports.
+.dev/work/**/*.png
+.dev/work/**/*.webp
+.dev/work/**/*.jpg
+.dev/work/**/*.jpeg
+.dev/work/**/*.gif
