@@ -625,3 +625,13 @@
 **独立 Review**：`WorktreeBoundaryReview` **PASS**，未发现补丁引入的缺陷；确认所有可派发专业角色走同一 guard 安装点，Chief/legacy/in-place 与私有目录、符号链接、worktree 外拒绝保持；唯一非阻断备注是 `provisioning` 状态未来与 `resolveTaskCwd` 的潜在分歧，以及负向测试临时文件已改为独立临时目录清理。
 
 **边界**：修复需重启工作台才生效；当前进程已启动的 Reviewer 仍用旧 guard。未修改用户项目或 worktree；现有 Task 的 Review 输入重启后继续即可。
+
+### 2026-12-03 · active worktree 范围核对与缓存绑定
+
+**问题**：`task(op=update)`、`task(op=get)` 和派发信封的 Scope 行仍用 Chief 的 `context.cwd`，在 active worktree Task 中读取主项目 git 状态；`SessionRegistry.bindingHash` 也未包含文件边界根，workspace 状态变化后可能复用旧 guard。
+
+**实现**：三处 `scopeCheckFor` 改为 `store.resolveTaskCwd(task)`；`LogicalSessionSpec` 增加 `fileBoundaryRoot` 并纳入 bindingHash；runner 注册实例时传入该根。成员文件根负向测试增加主项目根读取，确认仍被拒绝。
+
+**验证**：`git-commit-gate` 的 active worktree 用例验证 get/update 只看到 worktree 的 `src/out.ts`，不把主项目脏文件计入；`registry` 验证 root 变化重建实例；`runtime` 验证 worktree 外和主项目根都返回 `outside the project`。定向 3 文件 **100/100**，全量 **77 文件 / 808 用例**通过；webapp typecheck 通过，全量 typecheck 仍有既有 12 个 Web UI/i18n 测试诊断。
+
+**边界**：`inspect` 的 worktree 观察和 `rebindProject` 的 store 层防御不在本轮；前者有 Chief bash 兜底，后者 RPC 已由 `projectRebindGaps` 拒绝未结束 Task 与未停稳输入。

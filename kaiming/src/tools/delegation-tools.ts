@@ -132,11 +132,12 @@ function envelopeFacts(context: DispatchContext, task: TaskRow): DispatchEnvelop
     task.phase === 'review' || task.phase === 'test' || task.phase === 'settle'
       ? latestUpstream(context.store, task)
       : [];
+  const taskCwd = context.store.resolveTaskCwd(task);
   return {
     ...(task.planRef !== null ? { planPath: task.planRef.path } : {}),
     ...(planText !== undefined ? { acceptance: acceptanceText(planText) } : {}),
     ...(planText !== undefined
-      ? { scopeLine: scopeCheckText(scopeCheckFor(context.cwd, planText, task.dirtyBaseline)) }
+      ? { scopeLine: scopeCheckText(scopeCheckFor(taskCwd, planText, task.dirtyBaseline)) }
       : {}),
     ...(task.workKind === 'implement'
       ? (() => {

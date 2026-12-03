@@ -878,6 +878,7 @@ export class InputRunner {
             assembleSystemPrompt(this.bodiesFor(config.promptDir), session.roleId).text,
           ],
           ...(sandboxPolicy !== undefined ? { sandboxKey: digestJson(sandboxPolicy) } : {}),
+          fileBoundaryRoot,
           ...(binding !== undefined ? { piFile: binding.piFile } : {}),
           ...(extras?.customTools !== undefined ? { customTools: extras.customTools } : {}),
           // Always installed: the model's file tools stay inside the project (and never reach the

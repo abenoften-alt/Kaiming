@@ -798,7 +798,7 @@ function updateOp(context: TaskToolContext, existing: TaskRow, params: Record<st
         planState,
         ...(acceptanceChangedFlag === true ? { acceptanceChanged: true } : {}),
         scopeCheck: scopeCheckFor(
-          context.cwd,
+          context.store.resolveTaskCwd(task),
           planMarkdown ?? (task.planRef === null ? '' : readArtifact(context.store, task, task.planRef).text),
           task.dirtyBaseline,
         ),
@@ -1054,7 +1054,7 @@ function getOp(
       }
     }
   }
-  const scopeCheck = scopeCheckFor(context.cwd, plan.text, task.dirtyBaseline);
+  const scopeCheck = scopeCheckFor(context.store.resolveTaskCwd(task), plan.text, task.dirtyBaseline);
   return ok(`Task ${task.id}: ${task.phase} (${task.status})`, {
     task: taskSummaryJson(task),
     planText: plan.text,

@@ -17,7 +17,7 @@ const config: EffectiveConfig = {
 };
 
 describe('sandbox-aware registry binding', () => {
-  it('rebuilds when cwd or sandboxKey changes, and only then', async () => {
+  it('rebuilds when cwd, sandboxKey or the file boundary root changes, and only then', async () => {
     const created: CreateSessionOptions[] = [];
     const factory = {
       create: async (_config: EffectiveConfig, options: CreateSessionOptions) => {
@@ -39,5 +39,9 @@ describe('sandbox-aware registry binding', () => {
     expect(created).toHaveLength(3);
     await registry.acquire({ ...base, sandboxKey: 'policy-b' }, config);
     expect(created).toHaveLength(4);
+    await registry.acquire({ ...base, fileBoundaryRoot: '/worktree-a' }, config);
+    expect(created).toHaveLength(5);
+    await registry.acquire({ ...base, fileBoundaryRoot: '/worktree-b' }, config);
+    expect(created).toHaveLength(6);
   });
 });

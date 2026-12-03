@@ -180,6 +180,8 @@ Task 仅主管总体 Plan；子 Agent 可自行计划或直接完成目标，不
 
 **Task 级脏基线（P1-1）**：写 Task 创建时，宿主记录当时 Git 已脏文件的内容摘要（`tasks.dirtyBaseline`，v20；只含本项目目录内、交付遍历会观察到的普通文件——`.dev/**`、`node_modules`、符号链接不进基线）。创建时已脏、且内容摘要仍未变的文件属于用户自己的未提交工作，不是本 Task 的偏离：范围核对（`scopeCheck.outOfScope`）、Review/Test 交付快照与完成提交门禁都排除它们，设计 Task 的复核与完成重算也按同一规则过滤，两侧摘要一致。内容摘要一旦变化（本 Task 或任何人改了它），该文件立即进入本 Task 的范围；若变化发生在复核之后，且该路径本来就在复核可覆盖的范围内（代码交付为代码文件；只有文档的交付为文档；设计 Task 为 `.dev/product/**`、`.dev/technical/**`），完成核对要求重新复核。有代码路径时，`docs/**`、根目录 Markdown 与 `.gitignore` 不进入绑定；`.dev/**` 在任何情况下都不进入，因此结算关闭待办或改写文档不会被这道检查挡住。没有 Git 仓库或旧 Task 无基线时不做任何过滤。
 
+范围核对与派发信封的 Scope 行使用当前 Task 的 cwd：active worktree 为 `workspacePath`，其余 Task 回退主项目；不读取 Chief 会话的主项目 cwd。
+
 **主设计的交付绑定**：主设计 Task 的 Review/Test 绑定 `.dev/product/**`、`.dev/technical/**` 的完整快照；`AGENTS.md`、`.dev/INDEX.md`、`.dev/PROJECT.md` 是项目知识入口，由结算保存，不进入绑定，避免结算写导航导致重新审阅。另排除 `.dev/backlog.md`、`.dev/work/**`、`.dev/requirements/**`、`.dev/issues.md`。Review 后新增、修改或删除规格/技术设计都要求重新 Review；关闭原待办不使 Review 失效。
 
 当快照同时含代码路径时，`docs/**` 与根目录 Markdown 视为结算输出，不进入 Review/Test 绑定的路径清单；结算后修改这些文档或提交 Git 不会要求重审重测。若交付本身只有文档（快照没有代码路径），文档仍完整绑定，文档任务不会因此失去复核依据。

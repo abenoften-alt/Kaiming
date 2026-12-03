@@ -8,6 +8,7 @@ import { deliveryCommitGaps } from '../src/tools/completion-git.ts';
 import { Store } from '../src/store/store.ts';
 import { createTaskTool, type DomainTool, type TaskToolContext } from '../src/tools/task-tools.ts';
 import { digestOfPaths } from '../src/runtime/deliverable.ts';
+import { digestOfText } from '../src/runtime/plan-store.ts';
 
 const dirs: string[] = [];
 const stores: Store[] = [];
@@ -761,5 +762,65 @@ describe('task end refuses an uncommitted delivery', () => {
     const gaps = (ended.details['gaps'] as string[]).join(' ');
     expect(gaps).toContain('not committed');
     expect(gaps).toContain('src/unrelated.ts');
+  });
+});
+
+describe('task scope in an active worktree', () => {
+  it('reads changed paths from the worktree, not the main checkout', async () => {
+    const repo = initRepo();
+    const workspace = tempDir('kaiming-worktree-scope-');
+    git(workspace, ['init', '--quiet']);
+    write(workspace, 'src/in.ts', 'export const inside = 1;\n');
+    commitAll(workspace);
+
+    const store = new Store({ path: join(repo, '..', 'scope-state.db'), serverEpoch: 1 });
+    stores.push(store);
+    store.createProject({ id: 'p-1', realPath: repo });
+    store.createSession({ id: 'c-1', projectId: 'p-1', roleId: 'chief', cwd: repo });
+    const plan = '# plan\n\n## 范围\n`src/in.ts`\n\n## 验收\n- observable result\n';
+    write(workspace, '.dev/work/t-scope/plan.md', plan);
+    // A dirty main checkout must not be mistaken for this Task's change.
+    write(repo, 'main-dirty.ts', 'export const unrelated = 1;\n');
+    const task = store.createTask({
+      id: 't-scope',
+      projectId: 'p-1',
+      chiefSessionId: 'c-1',
+      ownerEpoch: 1,
+      type: 'write',
+      requiresTest: true,
+      initialPhase: 'develop',
+      goal: 'change inside only',
+      scope: 'inside',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: {
+        storage: 'project',
+        path: join(workspace, '.dev/work/t-scope/plan.md'),
+        sha256: digestOfText(plan),
+      },
+      authorizationRefs: [],
+      sourceInputId: 'seed',
+      workspaceState: 'active',
+      workspacePath: workspace,
+    });
+    write(workspace, 'src/out.ts', 'export const outside = 1;\n');
+    const tool = createTaskTool(
+      (): TaskToolContext => ({
+        store,
+        sessionId: 'c-1',
+        projectId: 'p-1',
+        cwd: repo,
+        roleId: 'chief',
+        inputId: 'i-1',
+        serverWorkDir: join(workspace, '..', 'work'),
+      }),
+      { chief: true },
+    );
+
+    const got = await tool.execute('call-get', { op: 'get', taskId: task.id });
+    expect(got.details['scopeCheck']).toEqual({ declared: ['src/in.ts'], outOfScope: ['src/out.ts'] });
+
+    const updated = await tool.execute('call-update', { op: 'update', taskId: task.id, phase: 'review' });
+    expect(updated.details['scopeCheck']).toEqual({ declared: ['src/in.ts'], outOfScope: ['src/out.ts'] });
   });
 });

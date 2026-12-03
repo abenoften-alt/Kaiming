@@ -1260,6 +1260,8 @@ describe('input runner', () => {
     dirs.push(outsideDir);
     const outside = join(outsideDir, 'outside.txt');
     writeFileSync(outside, 'TOP-SECRET-CONTENT');
+    const mainOnly = join(h.cwd, 'main-only.txt');
+    writeFileSync(mainOnly, 'MAIN-PROJECT-CONTENT');
     h.store.createTask({
       id: 't-review-worktree',
       projectId: 'p-1',
@@ -1297,6 +1299,7 @@ describe('input runner', () => {
     replies.push(
       { kind: 'tool_calls', calls: [{ name: 'read', arguments: JSON.stringify({ path: 'PrepBridge.sol' }) }] },
       { kind: 'tool_calls', calls: [{ name: 'read', arguments: JSON.stringify({ path: outside }) }] },
+      { kind: 'tool_calls', calls: [{ name: 'read', arguments: JSON.stringify({ path: mainOnly }) }] },
       {
         kind: 'tool_calls',
         calls: [{
@@ -1321,12 +1324,15 @@ describe('input runner', () => {
       isError?: boolean;
       content?: unknown;
     }>;
-    expect(results).toHaveLength(2);
+    expect(results).toHaveLength(3);
     expect(results[0]?.isError).not.toBe(true);
     expect(JSON.stringify(results[0]?.content)).toContain('contract PrepBridge');
     expect(results[1]?.isError).toBe(true);
     expect(JSON.stringify(results[1]?.content)).toMatch(/outside the project/);
+    expect(results[2]?.isError).toBe(true);
+    expect(JSON.stringify(results[2]?.content)).toMatch(/outside the project/);
     expect(JSON.stringify(messages)).not.toContain('TOP-SECRET-CONTENT');
+    expect(JSON.stringify(messages)).not.toContain('MAIN-PROJECT-CONTENT');
   }, 30_000);
 
   it('bounds a bash command that omits a timeout, so a hang is a tool result not a stalled run', async () => {

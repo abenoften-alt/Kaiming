@@ -19,6 +19,8 @@ export interface LogicalSessionSpec {
   readonly appendSystemPrompt?: CreateSessionOptions['appendSystemPrompt'];
   readonly tools?: CreateSessionOptions['tools'];
   readonly sandboxKey?: string;
+  /** The file-boundary root is captured by the guard closure, so it must invalidate a reused instance. */
+  readonly fileBoundaryRoot?: string;
 }
 
 interface Registered {
@@ -52,6 +54,7 @@ export class SessionRegistry {
       appendSystemPrompt: spec.appendSystemPrompt ?? null,
       cwd: spec.cwd,
       sandboxKey: spec.sandboxKey ?? null,
+      fileBoundaryRoot: spec.fileBoundaryRoot ?? null,
     });
     const existing = this.entries.get(spec.sessionId);
     if (existing !== undefined) {
