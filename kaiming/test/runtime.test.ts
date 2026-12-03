@@ -1256,7 +1256,9 @@ describe('input runner', () => {
     const workspace = mkdtempSync(join(tmpdir(), 'kaiming-member-worktree-'));
     dirs.push(workspace);
     writeFileSync(join(workspace, 'PrepBridge.sol'), 'contract PrepBridge {}');
-    const outside = join(workspace, '..', 'outside.txt');
+    const outsideDir = mkdtempSync(join(tmpdir(), 'kaiming-member-outside-'));
+    dirs.push(outsideDir);
+    const outside = join(outsideDir, 'outside.txt');
     writeFileSync(outside, 'TOP-SECRET-CONTENT');
     h.store.createTask({
       id: 't-review-worktree',

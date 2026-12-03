@@ -622,4 +622,6 @@
 
 **验证**：新增 runtime 回归：active worktree Reviewer 读取只存在于 worktree 的 `PrepBridge.sol` 成功，随后读取 worktree 外文件仍返回 `outside the project` 且不泄露内容；定向 `tool-guard` + `runtime` **83/83**，全量 **77 文件 / 807 用例**通过，`git-commit-gate` 单独重跑 **30/30**（初次并行负载下两个 5s 超时）；webapp typecheck 通过。`npm --prefix kaiming run typecheck` 仍有 12 个既有 Web UI/i18n 测试诊断，未改动这些文件，runner 无诊断。
 
+**独立 Review**：`WorktreeBoundaryReview` **PASS**，未发现补丁引入的缺陷；确认所有可派发专业角色走同一 guard 安装点，Chief/legacy/in-place 与私有目录、符号链接、worktree 外拒绝保持；唯一非阻断备注是 `provisioning` 状态未来与 `resolveTaskCwd` 的潜在分歧，以及负向测试临时文件已改为独立临时目录清理。
+
 **边界**：修复需重启工作台才生效；当前进程已启动的 Reviewer 仍用旧 guard。未修改用户项目或 worktree；现有 Task 的 Review 输入重启后继续即可。
