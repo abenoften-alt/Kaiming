@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { RpcClient, RpcError, newRequestId, type UploadedAttachment } from './rpc';
 import { SessionStream, type PreparedSnapshot, type SandboxStatusView, type StreamFrame, type PendingInteraction } from './stream';
-import { emptySlot, slotReducer, type ContentBlock, type SessionSlot, type TaskDetail } from './slot';
+import { emptySlot, MAX_TRANSCRIPT_MESSAGES, slotReducer, type ContentBlock, type SessionSlot, type TaskDetail } from './slot';
 import type { SessionActivity } from './stream';
 import { taskForSession } from './task-scope';
 import { lastTaskId } from '../chat/transcript';
@@ -156,6 +156,10 @@ export function useSession(
   const loadEarlier = useCallback(
     async (beforeEntryId: string): Promise<boolean> => {
       if (session === null) return false;
+      if (slot.items.length >= MAX_TRANSCRIPT_MESSAGES) {
+        dispatch({ type: 'older', messages: [] });
+        return false;
+      }
       const read = await rpc.call<{ messages: readonly unknown[]; previousCursor: string | null }>(
         'session.messages.list',
         { projectId: session.projectId, sessionId: session.sessionId, before: beforeEntryId, limit: 100 },
@@ -163,7 +167,7 @@ export function useSession(
       dispatch({ type: 'older', messages: read.messages });
       return read.previousCursor !== null;
     },
-    [rpc, session],
+    [rpc, session, slot.items.length],
   );
 
   const refreshPending = useCallback(async (): Promise<void> => {

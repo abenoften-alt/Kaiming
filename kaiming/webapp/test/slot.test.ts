@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptySlot, slotReducer } from '../src/state/slot';
+import { emptySlot, MAX_TRANSCRIPT_MESSAGES, slotReducer } from '../src/state/slot';
 import type { HistoryMessage } from '../src/state/slot';
 import type { PreparedSnapshot } from '../src/api/stream';
 
@@ -600,5 +600,70 @@ describe('terminal settling', () => {
     });
     expect(slot.settlingInputId).toBeNull();
     expect(slot.inputError).toBeNull();
+  });
+});
+
+describe('transcript working set', () => {
+  const messages = Array.from({ length: MAX_TRANSCRIPT_MESSAGES }, (_, index) => ({
+    entryId: `h-${index}`,
+    role: 'user',
+    content: [{ type: 'text', text: String(index) }],
+  }));
+
+  it('keeps the newest tail when a live message would exceed the cap', () => {
+    let slot = emptySlot();
+    slot = slotReducer(slot, { type: 'snapshot', reason: 'initial', snapshot: snapshotOf(messages) });
+    expect(slot.items).toHaveLength(MAX_TRANSCRIPT_MESSAGES);
+
+    slot = slotReducer(slot, {
+      type: 'frame',
+      frame: { type: 'pi', seq: 99, event: { type: 'message_start', message: { role: 'assistant', content: [] } } },
+    });
+
+    expect(slot.items).toHaveLength(MAX_TRANSCRIPT_MESSAGES);
+    expect(slot.items[0]?.entryId).toBe('h-1');
+    expect(slot.items.at(-1)?.entryId).toBe('live-99');
+  });
+
+  it('does not prepend an older page once the working set is full', () => {
+    let slot = emptySlot();
+    slot = slotReducer(slot, { type: 'snapshot', reason: 'initial', snapshot: snapshotOf(messages) });
+    const before = slot.items;
+    slot = slotReducer(slot, {
+      type: 'older',
+      messages: [{ entryId: 'old-1', role: 'user', content: [{ type: 'text', text: 'old' }] }],
+    });
+    expect(slot.items).toBe(before);
+    expect(slot.hasEarlier).toBe(false);
+  });
+
+  it('retains the part of an older page that fits and lets the next cursor continue', () => {
+    const almostFull = messages.slice(5);
+    let slot = emptySlot();
+    slot = slotReducer(slot, { type: 'snapshot', reason: 'initial', snapshot: snapshotOf(almostFull) });
+    const older = Array.from({ length: 10 }, (_, index) => ({
+      entryId: `old-${index}`,
+      role: 'user',
+      content: [{ type: 'text', text: String(index) }],
+    }));
+    slot = slotReducer(slot, { type: 'older', messages: older });
+    expect(slot.items[0]?.entryId).toBe('old-5');
+    expect(slot.items).toHaveLength(MAX_TRANSCRIPT_MESSAGES);
+    expect(slot.items.at(-1)?.entryId).toBe(`h-${MAX_TRANSCRIPT_MESSAGES - 1}`);
+    expect(slot.hasEarlier).toBe(false);
+  });
+});
+
+describe('transcript working set exhaustion', () => {
+  it('an empty older page hides the load-earlier control', () => {
+    let slot = emptySlot();
+    slot = slotReducer(slot, {
+      type: 'snapshot',
+      reason: 'initial',
+      snapshot: { ...snapshotOf([]), hasEarlier: true },
+    });
+    expect(slot.hasEarlier).toBe(true);
+    slot = slotReducer(slot, { type: 'older', messages: [] });
+    expect(slot.hasEarlier).toBe(false);
   });
 });

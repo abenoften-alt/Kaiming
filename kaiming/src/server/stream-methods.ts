@@ -4,8 +4,7 @@
  * (boundary + epoch) and what is already true at that moment.
  */
 import { RpcError, type RpcRouter } from './rpc.ts';
-import { tailHistory, readPiHistory, type HistoryRecord } from './history.ts';
-import { liveHistoryRead } from './live-snapshot.ts';
+import { tailHistory, readPiHistoryTail, type HistoryRecord, type HistoryTail } from './history.ts';
 import type { SessionEventHub } from './hub.ts';
 import type { Store } from '../store/store.ts';
 import { classifyModelFailure, publicFailureDetail } from '../runtime/model-error.ts';
@@ -71,11 +70,11 @@ export function registerStreamMethods(router: RpcRouter, options: StreamMethodsO
       // Live instance first (in-flight entries visible); file fallback for idle sessions.
       // Both shapes reduce to records + problems; the live read is problem-free by construction.
       const live = options.currentHistory?.(sessionId);
-      const history = live !== undefined
-        ? live
-        : readPiHistory(binding?.piFile, options.attachmentDir);
-      const problems: readonly string[] = history.problems ?? [];
-      const messages = tailHistory({ records: history.records }, SNAPSHOT_MESSAGES);
+      const history: HistoryTail = live !== undefined
+        ? tailFromLive(live, SNAPSHOT_MESSAGES)
+        : readPiHistoryTail(binding?.piFile, SNAPSHOT_MESSAGES, options.attachmentDir);
+      const problems: readonly string[] = history.problems;
+      const messages = { records: history.messages };
       const sessionRow = store.getSession(sessionId);
       const contextUsage = await options.contextOf?.(sessionId) ?? null;
 
@@ -159,10 +158,10 @@ export function registerStreamMethods(router: RpcRouter, options: StreamMethodsO
             ...(record.toolName !== null ? { toolName: record.toolName } : {}),
             ...(record.isError !== null ? { isError: record.isError } : {}),
           })),
-          historyLeaf: branchLeaf(history),
+          historyLeaf: history.leaf,
           // Whether the file holds anything before this tail: the transcript must not offer a
           // "load earlier" that can only return an empty page.
-          hasEarlier: history.records.filter((record) => record.type === 'message').length > SNAPSHOT_MESSAGES,
+          hasEarlier: history.hasEarlier,
           historyProblems: problems,
         },
       };
@@ -210,7 +209,14 @@ function activityOf(inputs: readonly { readonly status: string; readonly stopReq
   return 'idle';
 }
 
-function branchLeaf(history: { records: readonly HistoryRecord[] }): string | null {
-  const last = history.records[history.records.length - 1];
-  return last?.id ?? null;
+function tailFromLive(
+  history: { readonly records: readonly HistoryRecord[]; readonly problems?: readonly string[] },
+  limit: number,
+): HistoryTail {
+  return {
+    messages: tailHistory(history, limit).records,
+    hasEarlier: history.records.filter((record) => record.type === 'message').length > limit,
+    leaf: history.records.at(-1)?.id ?? null,
+    problems: history.problems ?? [],
+  };
 }

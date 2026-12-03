@@ -4,8 +4,19 @@
  * The history file is the authority; this reader is deliberately forgiving about lines it cannot
  * parse (they are reported, never guessed) and correlates each message with the input that produced
  * it through the host's own marker entries - the same correlation the runtime uses to recover.
+ *
+ * The file is append-only during a session, so unchanged files are cached by identity and stat.
+ * A reconnect snapshot only needs the tail; `readPiHistoryTail` reads backwards and falls back to
+ * the full reader whenever the tail cannot prove the same correlation.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  type BigIntStats,
+} from 'node:fs';
 import { projectContentImages } from './image-projection.ts';
 
 export const INPUT_MARKER_CUSTOM_TYPE = 'kaiming.input-marker';
@@ -33,15 +44,101 @@ export interface HistoryRead {
   readonly problems: readonly string[];
 }
 
+const HISTORY_CACHE_ENTRIES = 8;
+const HISTORY_CACHE_BYTES = 64 * 1024 * 1024;
+const TAIL_CHUNK_BYTES = 256 * 1024;
+const TAIL_MAX_BYTES = 8 * 1024 * 1024;
+
+interface CachedHistory {
+  readonly path: string;
+  readonly read: HistoryRead;
+  readonly bytes: number;
+}
+
+const historyCache = new Map<string, CachedHistory>();
+let historyCacheBytes = 0;
+
+function historyKey(piFile: string, stamp: BigIntStats, agentDir: string | undefined): string {
+  return [
+    piFile,
+    agentDir ?? '',
+    stamp.dev.toString(),
+    stamp.ino.toString(),
+    stamp.size.toString(),
+    stamp.mtimeNs.toString(),
+  ].join('\0');
+}
+
+function trimHistoryCache(): void {
+  while (historyCache.size > HISTORY_CACHE_ENTRIES || historyCacheBytes > HISTORY_CACHE_BYTES) {
+    const oldest = historyCache.entries().next();
+    if (oldest.done === true) {
+      historyCacheBytes = 0;
+      return;
+    }
+    const [key, entry] = oldest.value;
+    historyCache.delete(key);
+    historyCacheBytes -= entry.bytes;
+  }
+}
+
+function cacheHistory(key: string, path: string, read: HistoryRead, fileBytes: number): HistoryRead {
+  for (const [existingKey, existing] of historyCache) {
+    if (existing.path === path && existingKey !== key) {
+      historyCache.delete(existingKey);
+      historyCacheBytes -= existing.bytes;
+    }
+  }
+  const bytes = fileBytes + read.records.length * 256;
+  historyCache.set(key, { path, read, bytes });
+  historyCacheBytes += bytes;
+  trimHistoryCache();
+  return read;
+}
+
+/** Test hook: cached history must not leak between fixtures with identical stats. */
+export function clearPiHistoryCache(): void {
+  historyCache.clear();
+  historyCacheBytes = 0;
+}
+
 /**
  * Read the file. `agentDir` is where image bytes live: a message that carries base64 is projected to
  * an attachment address, because the browser must never be handed the bytes themselves.
+ *
+ * The stat identity is part of the key, so an append, truncation, replacement or a different agent
+ * directory cannot return a stale transcript. A miss parses the whole file; a hit returns the same
+ * immutable value the first caller received.
  */
 export function readPiHistory(piFile: string | undefined, agentDir?: string): HistoryRead {
-  if (piFile === undefined || !existsSync(piFile)) {
+  if (piFile === undefined) {
     return { found: false, header: null, records: [], problems: [] };
   }
-  const text = readFileSync(piFile, 'utf8');
+  let stamp: BigIntStats;
+  try {
+    stamp = statSync(piFile, { bigint: true });
+  } catch {
+    return { found: false, header: null, records: [], problems: [] };
+  }
+  const key = historyKey(piFile, stamp, agentDir);
+  const cached = historyCache.get(key);
+  if (cached !== undefined) {
+    // Refresh insertion order: the cache is an LRU, not a FIFO.
+    historyCache.delete(key);
+    historyCache.set(key, cached);
+    return cached.read;
+  }
+  let text: string;
+  try {
+    text = readFileSync(piFile, 'utf8');
+  } catch {
+    return { found: false, header: null, records: [], problems: [] };
+  }
+  const read = parsePiHistory(text, agentDir);
+  return cacheHistory(key, piFile, read, Number(stamp.size));
+}
+
+function parsePiHistory(text: string, agentDir: string | undefined): HistoryRead {
   const problems: string[] = [];
   const records: HistoryRecord[] = [];
   let header: HistoryRead['header'] = null;
@@ -124,6 +221,131 @@ export function readPiHistory(piFile: string | undefined, agentDir?: string): Hi
     });
   }
   return { found: true, header, records, problems };
+}
+
+export interface HistoryTail {
+  readonly messages: readonly HistoryRecord[];
+  readonly hasEarlier: boolean;
+  readonly leaf: string | null;
+  readonly problems: readonly string[];
+}
+
+function tailFromRead(read: HistoryRead, limit: number): HistoryTail {
+  const messages = tailHistory(read, limit).records;
+  return {
+    messages,
+    hasEarlier: read.records.filter((record) => record.type === 'message').length > limit,
+    leaf: read.records.at(-1)?.id ?? null,
+    problems: read.problems,
+  };
+}
+
+/**
+ * Read only the tail of a history file. This is for a reconnect snapshot, not for pagination:
+ * the full reader remains the authority for `session.messages.list` and its boundary/correlation
+ * summary.
+ *
+ * A backwards read is only accepted when the first retained message has a marker at or before it
+ * (so `inputId` is not guessed). Anything ambiguous falls back to the full parse; the tail reader
+ * must not be faster by changing the answer.
+ */
+export function readPiHistoryTail(piFile: string | undefined, limit: number, agentDir?: string): HistoryTail {
+  if (piFile === undefined) {
+    return { messages: [], hasEarlier: false, leaf: null, problems: [] };
+  }
+  let stamp: BigIntStats;
+  try {
+    stamp = statSync(piFile, { bigint: true });
+  } catch {
+    return { messages: [], hasEarlier: false, leaf: null, problems: [] };
+  }
+  if (stamp.size <= BigInt(TAIL_CHUNK_BYTES)) {
+    return tailFromRead(readPiHistory(piFile, agentDir), limit);
+  }
+  let fd: number;
+  try {
+    fd = openSync(piFile, 'r');
+  } catch {
+    return { messages: [], hasEarlier: false, leaf: null, problems: [] };
+  }
+  try {
+    let offset = Number(stamp.size);
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let nextParseAt = 0;
+    while (offset > 0 && bytes < TAIL_MAX_BYTES) {
+      const start = Math.max(0, offset - TAIL_CHUNK_BYTES);
+      const length = offset - start;
+      const chunk = readRange(fd, start, length);
+      if (chunk === null) {
+        return tailFromRead(readPiHistory(piFile, agentDir), limit);
+      }
+      chunks.unshift(chunk);
+      bytes += length;
+      offset = start;
+      if (offset > 0 && bytes < nextParseAt) {
+        continue;
+      }
+      nextParseAt = bytes + 1024 * 1024;
+      const text = Buffer.concat(chunks).toString('utf8');
+      const complete = offset === 0 || byteBefore(fd, offset) === 0x0a;
+      const segment = complete ? text : text.slice(text.indexOf('\n') + 1);
+      if (segment === '' && offset > 0) {
+        continue;
+      }
+      const parsed = parsePiHistory(segment, agentDir);
+      if (parsed.problems.length > 0) {
+        // The full reader owns problem reporting; never hide a malformed line behind a tail.
+        return tailFromRead(readPiHistory(piFile, agentDir), limit);
+      }
+      const tail = tailFromRead(parsed, limit);
+      if (offset === 0) {
+        return tail;
+      }
+      const messageCount = parsed.records.filter((record) => record.type === 'message').length;
+      if (messageCount > limit && markerCoversFirst(parsed, tail.messages[0])) {
+        return {
+          ...tail,
+          hasEarlier: true,
+        };
+      }
+    }
+    return tailFromRead(readPiHistory(piFile, agentDir), limit);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readRange(fd: number, start: number, length: number): Buffer | null {
+  const buffer = Buffer.allocUnsafe(length);
+  let filled = 0;
+  while (filled < length) {
+    const read = readSync(fd, buffer, filled, length - filled, start + filled);
+    if (read <= 0) break;
+    filled += read;
+  }
+  return filled === length ? buffer : null;
+}
+
+function byteBefore(fd: number, offset: number): number | null {
+  if (offset <= 0) {
+    return null;
+  }
+  const byte = Buffer.allocUnsafe(1);
+  return readSync(fd, byte, 0, 1, offset - 1) === 1 ? (byte[0] ?? null) : null;
+}
+
+function markerCoversFirst(parsed: HistoryRead, first: HistoryRecord | undefined): boolean {
+  if (first === undefined || first.inputId !== null) {
+    return true;
+  }
+  const firstMessageIndex = parsed.records.indexOf(first);
+  if (firstMessageIndex < 0) {
+    return false;
+  }
+  return parsed.records
+    .slice(0, firstMessageIndex + 1)
+    .some((record) => record.marker !== null);
 }
 
 /** Page the message records: the cursor is a previous page's last entry id (stable across appends). */

@@ -14,6 +14,24 @@
 import type { ContextView, InputErrorView, PreparedSnapshot, SessionActivity, PendingInteraction, StreamFrame } from '../api/stream';
 import { normalizeMessage, normalizePiMessage } from './normalize';
 
+/** The UI working set, not a storage limit: older history stays in the JSONL and a reload resumes at the tail. */
+export const MAX_TRANSCRIPT_MESSAGES = 1000;
+
+function capItems(items: readonly HistoryMessage[]): readonly HistoryMessage[] {
+  return items.length <= MAX_TRANSCRIPT_MESSAGES
+    ? items
+    : items.slice(items.length - MAX_TRANSCRIPT_MESSAGES);
+}
+
+function capLiveKeys(
+  items: readonly HistoryMessage[],
+  liveKeys: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const retained = new Set(items.map((item) => item.entryId));
+  return new Set([...liveKeys].filter((key) => retained.has(key)));
+}
+
+
 export type ChatRole = 'user' | 'assistant' | 'system' | 'toolResult';
 
 export interface HistoryMessage {
@@ -340,7 +358,8 @@ export function slotReducer(state: SessionSlot, action: SlotAction): SessionSlot
       return emptySlot();
     case 'older': {
       // Backwards paging keeps its own order: the page is older than everything on screen, so it
-      // goes in front verbatim. Anything already present (a race with a resync) is skipped.
+      // goes in front verbatim. The working set is bounded: once full, only the part of the page
+      // nearest the current view is kept; the next request continues before that entry.
       const known = new Set(state.items.map((item) => item.entryId));
       const older = (action.messages as unknown[])
         .map((message) =>
@@ -357,7 +376,21 @@ export function slotReducer(state: SessionSlot, action: SlotAction): SessionSlot
           }),
         )
         .filter((message) => message.entryId !== '' && !known.has(message.entryId));
-      return { ...state, items: [...older, ...state.items] };
+      const room = MAX_TRANSCRIPT_MESSAGES - state.items.length;
+      if (room <= 0) {
+        return { ...state, hasEarlier: false };
+      }
+      if (older.length === 0) {
+        return { ...state, hasEarlier: false };
+      }
+      const retained = older.length <= room ? older : older.slice(older.length - room);
+      const items = [...retained, ...state.items];
+      return {
+        ...state,
+        items,
+        liveKeys: capLiveKeys(items, state.liveKeys),
+        hasEarlier: items.length < MAX_TRANSCRIPT_MESSAGES,
+      };
     }
     case 'snapshot': {
       const { snapshot } = action;
@@ -378,14 +411,15 @@ export function slotReducer(state: SessionSlot, action: SlotAction): SessionSlot
           }),
         ),
       );
+      const items = capItems(merged.items);
       return {
         ...state,
-        items: merged.items,
-        liveKeys: merged.liveKeys,
+        items,
+        liveKeys: capLiveKeys(items, merged.liveKeys),
         // The real entry now exists (its own id or a live one for the same input): the echo is done.
-        pendingEcho: echoArrived(state.pendingEcho, snapshot, merged.items) ? null : state.pendingEcho,
+        pendingEcho: echoArrived(state.pendingEcho, snapshot, items) ? null : state.pendingEcho,
         busy: snapshot.activity,
-        hasEarlier: snapshot.hasEarlier === true,
+        hasEarlier: snapshot.hasEarlier === true && items.length < MAX_TRANSCRIPT_MESSAGES,
         currentInputId: snapshot.currentInputId,
         pending: snapshot.interactions,
         // Retained inputs live in the snapshot: a reload must still show what is waiting.
@@ -501,16 +535,18 @@ export function slotReducer(state: SessionSlot, action: SlotAction): SessionSlot
           if (message.role !== 'assistant') return state;
           const entryId = `live-${frame.seq ?? Date.now()}`;
           if (state.liveKeys.has(entryId)) return state;
+          const items = capItems([
+            ...state.items,
+            normalizePiMessage(message, { entryId, streaming: true, inputId: frame.inputId ?? null, timestamp: message.timestamp ?? new Date().toISOString() }),
+          ]);
           return {
             ...state,
+            items,
             busy: 'processing',
             // This input is the one executing now: STOP follows it across a queue handoff.
             currentInputId: frame.inputId ?? state.currentInputId,
-            items: [
-              ...state.items,
-              normalizePiMessage(message, { entryId, streaming: true, inputId: frame.inputId ?? null, timestamp: message.timestamp ?? new Date().toISOString() }),
-            ],
-            liveKeys: new Set([...state.liveKeys, entryId]),
+            hasEarlier: items.length < MAX_TRANSCRIPT_MESSAGES ? state.hasEarlier : false,
+            liveKeys: capLiveKeys(items, new Set([...state.liveKeys, entryId])),
             // The queue row is only for work that has not started; this input now has a live
             // assistant entry, so showing it as queued too would be a duplicate.
             queuedInputs: frame.inputId === undefined
@@ -621,7 +657,13 @@ export function slotReducer(state: SessionSlot, action: SlotAction): SessionSlot
           } else {
             next = [...items, completed];
           }
-          return { ...state, items: next, liveKeys };
+          const capped = capItems(next);
+          return {
+            ...state,
+            items: capped,
+            liveKeys: capLiveKeys(capped, liveKeys),
+            hasEarlier: capped.length < MAX_TRANSCRIPT_MESSAGES ? state.hasEarlier : false,
+          };
         }
         case 'agent_start':
           return { ...state, busy: 'processing' };

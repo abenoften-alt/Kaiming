@@ -652,6 +652,43 @@ describe('session.stream.prepare with a live history source', () => {
       await afterHarness(h);
     }
   });
+
+  it('uses the tail reader for a long idle history without losing input correlation', async () => {
+    const h = await harness();
+    try {
+      const piDir = join(h.root, 'sessions');
+      mkdirSync(piDir, { recursive: true });
+      const piFile = join(piDir, 'long.jsonl');
+      const lines = [JSON.stringify({ type: 'session', id: 'pi-long', cwd: h.projectRoot, version: 2 })];
+      for (let index = 0; index < 130; index += 1) {
+        lines.push(JSON.stringify({
+          type: 'custom',
+          id: `m-${index}`,
+          customType: 'kaiming.input-marker',
+          data: { inputId: `i-${index}` },
+        }));
+        lines.push(JSON.stringify({
+          type: 'message',
+          id: `u-${index}`,
+          message: { role: 'user', content: [{ type: 'text', text: `${'x'.repeat(10_000)}${index}` }] },
+        }));
+      }
+      writeFileSync(piFile, lines.join('\n') + '\n');
+      h.store.recordSessionBinding({ sessionId: 's-chief', piFile, hasHistory: true, configHash: 'long' });
+
+      const { snapshot } = await h.prepare('s-chief');
+      const messages = snapshot['messages'] as Array<Record<string, unknown>>;
+      expect(messages).toHaveLength(100);
+      expect(messages[0]?.['entryId']).toBe('u-30');
+      expect(messages[0]?.['inputId']).toBe('i-30');
+      expect(messages.at(-1)?.['entryId']).toBe('u-129');
+      expect(snapshot['hasEarlier']).toBe(true);
+      expect(snapshot['historyLeaf']).toBe('u-129');
+      expect(snapshot['historyProblems']).toEqual([]);
+    } finally {
+      await afterHarness(h);
+    }
+  });
 });
 
 describe('stream preparation', () => {

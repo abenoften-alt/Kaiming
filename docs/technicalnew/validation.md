@@ -123,7 +123,7 @@
 
 - **需求与机制**：在一条主管会话里讨论出多个方向时，把当前对话上下文复制成新会话并行推进，原会话及其 Task 归属不受影响。采用 Pi 的 `SessionManager.open` + `createBranchedSession(leaf)`：只复制当前分支，新 JSONL 头部记录父会话，源文件字节、mtime 与绑定不变；不使用整文件 `forkFrom`，也不做运行期 fork。
 - **实现**：`session.fork(projectId, sessionId, title?)`（写方法）：源须为本项目 chief、无 queued/processing/interrupted 输入、已有持久化历史且文件存在（分别 `INVALID_ARGUMENT` / `WORKSPACE_BUSY` / `HISTORY_UNAVAILABLE`）；允许源仍有未结束 Task，新会话 `currentTaskId`/`channel` 为 null、无输入/交互/授权。标题缺省为「源标题 + `(fork)`」（源自定义名或首条用户输入首个非空行，为后缀留位）；显式 `title` 归一化空白后使用、不加后缀；上限 60 个 UTF-16 单元（与 `session.rename` 及 rail 同一口径，不劈代理对），`titleOf` 同步改为同一单位。分叉点取文件当前 leaf（记录中的 branchEntryId 可能落后于压缩）。先复制文件、再在同一事务写 session + binding，行失败删除文件不留孤儿。`s-<12 hex>` 对齐既有会话 ID。前端会话列每行加「⎇」，成功后刷新并选中副本、toast 确认，拒绝时显示服务端原因。
-- **证据**：`test/server-write.test.ts` 新增 7 例——真实历史 fork（源文件字节不变、binding 不同、副本经 `session.messages.list` 可读、两侧各发一条互不串扰）、源带未结束 Task 仍可 fork 且副本不继承、空/无历史/忙(processing 与 interrupted)/非 chief/跨项目拒绝且零新行、缺历史文件 `HISTORY_UNAVAILABLE`、标题后缀保留与显式标题（含 astral 不劈开）、行写入失败不留 JSONL。`browser/session-fork.spec.ts` 真实浏览器：一轮对话后点「⎇」→ 出现 `… (fork)` 并选中、副本可读回复；新空会话 fork 显示 `Not forked` toast；`browser/smoke.spec.ts` 10/10 不回归。独立 Test 变异（busy、hasHistory、复用源文件、去掉 unlink、截断副本）全部由 shipped 用例按预期变红；webapp 137 用例、build、服务端 `tsc --noEmit` 通过。独立 Review 两轮（needs_fix → 修复 → pass）。
+- **证据**：`test/server-write.test.ts` 新增 23/23|817 用例|8 例——真实历史 fork（源文件字节不变、binding 不同、副本经 `session.messages.list` 可读、两侧各发一条互不串扰）、源带未结束 Task 仍可 fork 且副本不继承、空/无历史/忙(processing 与 interrupted)/非 chief/跨项目拒绝且零新行、缺历史文件 `HISTORY_UNAVAILABLE`、标题后缀保留与显式标题（含 astral 不劈开）、行写入失败不留 JSONL。`browser/session-fork.spec.ts` 真实浏览器：一轮对话后点「⎇」→ 出现 `… (fork)` 并选中、副本可读回复；新空会话 fork 显示 `Not forked` toast；`browser/smoke.spec.ts` 10/10 不回归。独立 Test 变异（busy、hasHistory、复用源文件、去掉 unlink、截断副本）全部由 shipped 用例按预期变红；webapp 137 用例、build、服务端 `tsc --noEmit` 通过。独立 Review 两轮（needs_fix → 修复 → pass）。
 - **边界**：快速双击「⎇」可产生两个 fork（每次新 requestId，无 in-flight 守卫）；浏览器拒绝 toast 只覆盖空会话原因；头部血缘不在会话列展示（仅 JSONL header）；无分支树 UI；不做历史回填。
 
 ### 2026-11-18 · P2-4 项目页密度与阶段显示
@@ -635,3 +635,13 @@
 **验证**：`git-commit-gate` 的 active worktree 用例验证 get/update 只看到 worktree 的 `src/out.ts`，不把主项目脏文件计入；`registry` 验证 root 变化重建实例；`runtime` 验证 worktree 外和主项目根都返回 `outside the project`。定向 3 文件 **100/100**，全量 **77 文件 / 808 用例**通过；webapp typecheck 通过，全量 typecheck 仍有既有 12 个 Web UI/i18n 测试诊断。
 
 **边界**：`inspect` 的 worktree 观察和 `rebindProject` 的 store 层防御不在本轮；前者有 Chief bash 兜底，后者 RPC 已由 `projectRebindGaps` 拒绝未结束 Task 与未停稳输入。
+
+### 2026-12-04 · 会话历史尾部读取与工作集上界
+
+**问题**：`session.stream.prepare` 的 idle 路径和 `session.messages.list` 每次全量读取并解析整个 JSONL；长会话打开 230–286ms，且浏览器 `older` 直接 prepend 没有上限，用户连续加载更早消息会让状态和 DOM 无界增长。
+
+**实现**：历史完整解析按文件身份缓存（path、agentDir、dev、ino、size、mtimeNs；8 个文件/64MB LRU）；新增 `readPiHistoryTail`，idle prepare 从尾部按 256KB 反向读取、最多 8MB，只有第一条保留消息被 marker 覆盖且尾部可解析时才采用，否则回退完整读取。`session.messages.list` 仍保持完整 boundary/correlation/problems 语义。聊天状态两套 shell 统一最多 1000 条：live 保留最新尾部，older 只在剩余空间加载，满后 `hasEarlier=false` 且不再请求。
+
+**验证**：新增 history cache/tail 8 例、长 idle prepare 1 例、slot 工作集 5 例。定向 **23/23**（history+stream）与 **37/37**（slot）；全量 Kaiming **78 文件 / 817 用例**，全量 Webapp **31 文件 / 195 用例**，webapp typecheck 通过；`npm --prefix kaiming run typecheck` 仍有既有 12 个 Web UI/i18n 测试诊断，未改相关文件。
+
+**边界**：本轮不删除、截断或迁移 Pi JSONL；`session.cleanup` 仍只删 SQLite 行，磁盘保留策略是后续独立工作。idle 尾部读取对扫描窗口外的旧畸形行只报告尾部问题，遇到尾部畸形会回退完整读取。
