@@ -1250,6 +1250,83 @@ describe('input runner', () => {
     expect(JSON.stringify(messages)).not.toContain('TOP-SECRET-CONTENT');
   }, 30_000);
 
+  it('lets a Task member read its active worktree, still refusing paths outside it', async () => {
+    const replies: StubReply[] = [];
+    const h = await harness({ replies, taskType: 'write' });
+    const workspace = mkdtempSync(join(tmpdir(), 'kaiming-member-worktree-'));
+    dirs.push(workspace);
+    writeFileSync(join(workspace, 'PrepBridge.sol'), 'contract PrepBridge {}');
+    const outside = join(workspace, '..', 'outside.txt');
+    writeFileSync(outside, 'TOP-SECRET-CONTENT');
+    h.store.createTask({
+      id: 't-review-worktree',
+      projectId: 'p-1',
+      chiefSessionId: 's-1',
+      ownerEpoch: 1,
+      type: 'write',
+      requiresTest: true,
+      initialPhase: 'review',
+      goal: 'review it',
+      scope: 'contracts',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: { storage: 'server', path: '/tmp/plan.md', sha256: 'p' },
+      authorizationRefs: [],
+      sourceInputId: 'seed',
+      workspaceState: 'active',
+      workspacePath: workspace,
+    });
+    h.store.createTaskSessions({
+      taskId: 't-review-worktree',
+      members: [{
+        sessionId: 's-reviewer',
+        taskId: 't-review-worktree',
+        roleId: 'reviewer',
+        phase: 'review',
+        label: 'reviewer',
+        instructions: 'review the contract',
+        refs: [],
+        dependencies: [],
+        expectedKind: 'review',
+        inputId: 'i-review',
+        inputPayload: { content: [{ type: 'text', text: 'review the contract' }] },
+      }],
+    });
+    replies.push(
+      { kind: 'tool_calls', calls: [{ name: 'read', arguments: JSON.stringify({ path: 'PrepBridge.sol' }) }] },
+      { kind: 'tool_calls', calls: [{ name: 'read', arguments: JSON.stringify({ path: outside }) }] },
+      {
+        kind: 'tool_calls',
+        calls: [{
+          name: 'agent_report',
+          arguments: JSON.stringify({
+            summary: 'reviewed the contract',
+            body: '# review\n\nread the contract\n',
+            verdict: 'passed',
+          }),
+        }],
+      },
+      { kind: 'text', text: 'reviewed' },
+    );
+
+    const outcome = await h.runner.runNext('s-reviewer');
+
+    expect(outcome.kind).toBe('completed');
+    const messages = h.registry.get('s-reviewer')?.session.messages ?? [];
+    const results = messages.filter(
+      (message) => message.role === 'toolResult' && message.toolName === 'read',
+    ) as Array<{
+      isError?: boolean;
+      content?: unknown;
+    }>;
+    expect(results).toHaveLength(2);
+    expect(results[0]?.isError).not.toBe(true);
+    expect(JSON.stringify(results[0]?.content)).toContain('contract PrepBridge');
+    expect(results[1]?.isError).toBe(true);
+    expect(JSON.stringify(results[1]?.content)).toMatch(/outside the project/);
+    expect(JSON.stringify(messages)).not.toContain('TOP-SECRET-CONTENT');
+  }, 30_000);
+
   it('bounds a bash command that omits a timeout, so a hang is a tool result not a stalled run', async () => {
     const h = await harness({
       replies: [

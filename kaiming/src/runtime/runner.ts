@@ -855,7 +855,18 @@ export class InputRunner {
           ...hostTools.map((tool) => tool.name).filter((name) => !denied.has(name)),
         ]),
       ];
-      const taskId = this.options.store.getTaskForSession(sessionId)?.id;
+      const task = this.options.store.getTaskForSession(sessionId);
+      const taskId = task?.id;
+      const projectRoot = this.options.store.getProject(session.projectId)?.realPath ?? session.cwd;
+      // A professional member works in the Task's active worktree; that workspace is its project
+      // boundary. The Chief keeps the main checkout, and legacy/in-place Tasks have no separate root.
+      const fileBoundaryRoot =
+        session.roleId !== 'chief' &&
+        task !== undefined &&
+        task.workspaceState === 'active' &&
+        task.workspacePath !== null
+          ? task.workspacePath
+          : projectRoot;
       const bashTimeoutSeconds = this.options.bashTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS;
       modelGuard = new ModelOutputGuard();
       const handle = await this.options.registry.acquire(
@@ -883,9 +894,9 @@ export class InputRunner {
             ...(extras?.extensionFactories ?? []),
             createFileBoundaryGuard({
               cwd: session.cwd,
-              // The project row is the authority, not the cwd: a session that ever ran in a
-              // subdirectory must still be bounded by the whole project.
-              projectRoot: this.options.store.getProject(session.projectId)?.realPath ?? session.cwd,
+              // A member's active worktree is its project; the path comes from the Task row, not
+              // from the model. The Chief keeps the main checkout.
+              projectRoot: fileBoundaryRoot,
               privateDirs: [
                 ...new Set([
                   ...(this.options.privateDirs ?? []),

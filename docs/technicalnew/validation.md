@@ -613,3 +613,13 @@
 **独立验证**：独立 Test `PASS`（Chromium 探针额外覆盖 remove 持久化、5 项目 cap、未知 id 过滤；负向控制：最后标签不可移除、非 tab id no-op、满 4 不追加）；独立 Review `PASS`。报告见 `.dev/work/v6-project-tab-ux-20261202/{test,review}.md`。
 
 **边界**：标签集合是 profile 级 `localStorage`，多窗口无 `storage` 事件同步（last write wins）；启动时不在 `project.list` 的已存 id 会被剪除并立即写回；关闭当前标签的打开失败保留旧标签、左侧回退与满额 UI 未全部在真实浏览器覆盖；移除不是删除项目/会话/数据，集合不写服务端。
+
+### 2026-12-03 · active worktree 成员的独立 Review 文件读取
+
+**问题**：active worktree Task 的 Reviewer 会话 cwd 已是 Task worktree，但文件边界 guard 仍以主项目 `realPath` 为根，`read`/`grep`/`find`/`ls` 把 worktree 路径判为“outside the project”；Reviewer 无 bash，无法读取交付代码，Review 只能 blocked。
+
+**实现**：`InputRunner` 在安装文件 guard 时读取会话关联的 Task；非 Chief、`workspaceState=active` 且 `workspacePath` 非空时，以该 worktree 作为文件边界根；Chief、legacy/in-place Task 保持主项目根。根只来自 Task 行，私有目录、符号链接、`..` 和 worktree 外路径仍按原规则拒绝。`agents-and-tools.md` 同步该边界。
+
+**验证**：新增 runtime 回归：active worktree Reviewer 读取只存在于 worktree 的 `PrepBridge.sol` 成功，随后读取 worktree 外文件仍返回 `outside the project` 且不泄露内容；定向 `tool-guard` + `runtime` **83/83**，全量 **77 文件 / 807 用例**通过，`git-commit-gate` 单独重跑 **30/30**（初次并行负载下两个 5s 超时）；webapp typecheck 通过。`npm --prefix kaiming run typecheck` 仍有 12 个既有 Web UI/i18n 测试诊断，未改动这些文件，runner 无诊断。
+
+**边界**：修复需重启工作台才生效；当前进程已启动的 Reviewer 仍用旧 guard。未修改用户项目或 worktree；现有 Task 的 Review 输入重启后继续即可。
