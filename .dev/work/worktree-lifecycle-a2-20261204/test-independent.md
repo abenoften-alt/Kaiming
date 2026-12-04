@@ -1,8 +1,9 @@
 # Independent Test — A2a/A2b/A3 Worktree lifecycle
 
 Date: 2026-12-04
-Baseline: `23a29f0`
-Tree: all A2a/A2b/A3 changes uncommitted (16 modified files, 2 new source/test files under `kaiming/`), plus a post-fix change to `Store.resolveTaskCwd` and concurrent review-driven worktree cleanup edits.
+Baseline: `23a29f0`. The first round was committed as `38d9a7d` (`fix: make worktree landing and
+cleanup recoverable`, 09:46) during verification; the second review-fix round was still uncommitted
+at the time of the final runs (pinned versions below and in the second-round section).
 Tester: A2Test (independent; no development chat read, no product source modified)
 
 ## Environment
@@ -18,8 +19,9 @@ Tester: A2Test (independent; no development chat read, no product source modifie
 
 All Git fixtures were throwaway repositories under the OS temp dir. No user project was touched.
 Several temporary probe files were used (`zz-a2-independent-probe`, `zz-a2-fix-probe`,
-`zz-a2-cleanup-probe`, `zz-a2-final-probe`, `zz-a2-last-probe` under `kaiming/test/`) and all were
-deleted; the tree is back to the implementers' state.
+`zz-a2-cleanup-probe`, `zz-a2-final-probe`, `zz-a2-last-probe`, `zz-a2-reviewfix-probe`,
+`zz-a2-final-rf` under `kaiming/test/`) and all were deleted; the tree is back to the implementers'
+state.
 
 ## Commands and results
 
@@ -35,6 +37,7 @@ Result (post-fix rerun): **5 files / 115 tests passed**, 19.5 s. The two extra t
 `workspace-reconcile.test.ts`'s `uses a retained worktree for a non-terminal branch_kept Task` and
 `worktree.test.ts`'s `deletes a merged branch relative to the verified base, not HEAD`, both added
 by the implementer during the fix window.
+Result (second review-fix round, final tree): **5 files / 115 tests passed**, 21.9 s.
 
 ### 2. Full suite (isolated)
 
@@ -44,7 +47,13 @@ cd kaiming && npm test
 
 Result (pre-fix): **79 files / 827 tests passed**, 40.42 s (wall 41.18 s). Exit 0. No flake.
 Result (post-fix rerun): **79 files / 829 tests passed**, 40.56 s (wall 41.28 s). Exit 0.
-(Logs: `/tmp/kaiming-npm-test.log`, `/tmp/kaiming-npm-test-final2.log`.)
+Result (second review-fix round, final tree): **79 files / 829 tests passed**, 43.05 s. Exit 0.
+One intermediate full run of this round hit three 5 s timeouts in `git-commit-gate.test.ts`
+(`follows nesting down…`, `accepts … a real submodule`, `lists the uncommitted files…`) under heavy
+load (collect 87.5 s / tests 244 s). The same file passed alone 32/32 and the clean full rerun above
+is 829/829, so this is recorded as a load flake, not a product failure.
+(Logs: `/tmp/kaiming-npm-test.log`, `/tmp/kaiming-npm-test-final2.log`,
+`/tmp/kaiming-npm-test-reviewfix.log`, `/tmp/kaiming-npm-test-rf2.log`.)
 
 ### 3. Typecheck
 
@@ -148,14 +157,14 @@ separate cleanup rerun on the final tree passed:
 | Cleanup probe (final tree) | Result |
 | --- | --- |
 | Merged worktree + merged branch | PASS — worktree gone, branch deleted, `branchName=null`, audit paths kept, empty project parent removed, second cleanup succeeds |
-| Branch-only residual, branch not merged | PASS — `workspaceState=removed`, `branchName` and branch tip kept, repeated cleanup still succeeds |
+| Branch-only residual, branch not merged (first round) | PASS then superseded — the first round marked `workspaceState=removed` and kept the branch; the review fix now refuses this as fake success (see the second review-fix round) |
 | Merged branch while the main checkout is on `elsewhere` | PASS — deletion still works after the ancestry proof against `baseBranch`, so cleanup no longer depends on the main checkout's HEAD |
 
-One residual edge, not reachable through the product flows I traced: a synthetic terminal
-`branch_kept` row with `baseBranch === null` and an unmerged branch makes `task.workspace.remove`
-return `WORKSPACE_BUSY` (the handler treats a null base as safe, then falls back to HEAD-relative
-`git branch -d`). Every worktree Task records `baseBranch`, and legacy null rows have
-`branchName === null`, so this did not fail the slice; it is a robustness note.
+Robustness note: a synthetic terminal `branch_kept` row with `baseBranch === null` and an unmerged
+branch makes `task.workspace.remove` return `WORKSPACE_BUSY`. Every worktree Task records
+`baseBranch`, and legacy null rows have `branchName === null`, so this is unreachable through the
+traced product flows; the response is consistent with the new “prove the merge before deleting”
+rule.
 
 ### A2b — recovery and cleanup
 
@@ -165,7 +174,7 @@ return `WORKSPACE_BUSY` (the handler treats a null base as safe, then falls back
 | `landing` + `landedCommit` is not an ancestor (known-bad negative control) | PASS — `landingsBranchKept=1`, `branch_kept`, `paused`, `landedCommit=null`, branch still exists |
 | Second `end` after the merged recovery (review recorded against the worktree) | PASS — closes from `workspacePath`, `status=completed`, `workspaceState=merged`, `blockReason=null`, `branchName=null`, worktree removed, `kaiming/<taskId>` deleted, `workspacePath` retained as audit, both member sessions released |
 | Cleanup of a merged worktree via `task.workspace.remove` | PASS — `workspaceState=removed`, branch deleted, `branchName=null`, `worktreeRoot`/`workspacePath` retained, empty `<worktreeRoot>/<projectId>` parent removed; a second cleanup succeeds |
-| Cleanup of a branch-only residual, branch not merged (known-bad negative control) | PASS — `workspaceState=removed`, `branchName` retained, branch tip unchanged; repeated cleanup still succeeds and never force-deletes |
+| Branch-only residual, branch not merged (known-bad negative control) | SUPERSEDED by the review fix: the first round marked it removed and kept the branch; the final behavior refuses `WORKSPACE_BUSY` while the directory is gone and the branch is unmerged (see the second review-fix round) |
 | `.dev` Plan uncommitted (write Task) | PASS — `end` refused with `COMPLETION_INCOMPLETE` mentioning `plan.md` and "not committed"; after `git add .dev && git commit`, `end` completes `merged` |
 | `.dev` ignored by `.gitignore` | PASS — `git status` clean, `git check-ignore` matches, `end` completes `merged` without demanding the Plan commit |
 
@@ -178,13 +187,40 @@ return `WORKSPACE_BUSY` (the handler treats a null base as safe, then falls back
 | Non-member session with a missing cwd (negative control) | PASS — `PROJECT_UNAVAILABLE`, not `WORKSPACE_GONE` |
 | `projectRebindGaps` with a cancelled Task still holding `branchName` | PASS — gap "still retains a worktree/branch"; after `markWorkspaceRemoved(..., {branchRemoved:true})` gaps are empty |
 
+## Second review-fix round (2026-12-04 12:14–12:19)
+
+Final tree pinned for this round: `store.ts` 12:16:20, `task-tools.ts` 12:07:56,
+`write-methods.ts` 12:08:58, `worktree.ts` 12:10:57, `workspace-reconcile.ts` 12:10:18,
+`worktree.test.ts` 12:12:13. The last store edit also clears `blockReason` on a successful cleanup
+(`markWorkspaceRemoved`, `markWorkspaceBranchRemoved`).
+
+12 independent probes passed on the first pass, then 4 targeted re-probes passed on the final store
+version. Coverage:
+
+| Second-round probe | Result |
+| --- | --- |
+| Fix 1: merged cleanup failure | PASS — `end` returns `cleanup:'kept'` + `cleanupError`; Task `completed`, `workspaceState='merged'` (no longer downgraded to `branch_kept`), `blockReason` set, branch/worktree retained; after the blocker is removed, `task.workspace.remove` marks `removed`, deletes the merged branch and clears `blockReason` |
+| Fix 1 contrast: successful merged cleanup | PASS — `cleanup:'removed'`, `workspaceState='merged'`, `blockReason=null`, branch deleted, worktree gone |
+| Fix 2: directory gone + unmerged branch | PASS — `WORKSPACE_BUSY` ("not merged"), `workspaceState`/`branchName` unchanged, branch tip intact; after a manual merge the retry succeeds and deletes the branch |
+| Fix 2: branch-only residual (no directory) | PASS — same `WORKSPACE_BUSY` refusal, no fake `removed` |
+| Fix 2 contrast: real unmerged worktree | PASS — worktree removed, branch retained, `workspaceState='removed'`, branch tip unchanged |
+| Fix 2 contrast: directory gone + merged branch | PASS — removal succeeds and the merged branch is deleted |
+| Fix 3: active branch_kept detail | PASS — `landingDetail` (the landing reason) plus `branchName`/`baseBranch`/`baseCommit` in the `end` details; `blockReason` equals `landingDetail` and is preserved, not NULLed |
+| Fix 3: recovered branch_kept second end | PASS — `landingDetail` is the reconcile reason and `blockReason` is preserved |
+| Fix 3 contrast: merged end | PASS — no `landingDetail`, `blockReason=null` |
+| Folded: rebind residual | PASS — a terminal Task with an existing `worktreeRoot` blocks rebind; after deleting the directory gaps are empty |
+| Folded: orphan canonicalization | PASS — with a symlinked worktree root, a known empty worktree is kept while a genuine empty orphan is removed (`orphanDirectories=1`) |
+| Folded: parent removal | PASS — `removeWorktree` removes the empty project parent but keeps it while a sibling worktree exists |
+
+Verdict for this round: **passed**.
+
 ## Not covered
 
 - `startWorkbench` end-to-end: the new `reconcileWorkspaces` invocation after provisioning cleanup,
   its log line, and `rmSync(sandbox.tempRoot)` on shutdown were not exercised through server start.
   `reconcileWorkspaces` was tested directly; the wiring was only read.
-- Provisioning recovery failure path (`finishProvisioningTask(..., 'branch_kept')`) and the
-  `markWorkspaceCleanupPending` path (merged cleanup failure) were not exercised.
+- Provisioning recovery failure path (`finishProvisioningTask(..., 'branch_kept')`) was not exercised;
+  the provisioning-failure success path (empty parent removed) is covered by the repo test.
 - `cleanDeadTempRoots` (`/tmp/kaiming/p-*` for dead PIDs) and non-empty orphan retention were not
   independently probed (only the empty-orphan branch is covered by the developer test).
 - The v23→v24 migration is executed indirectly by the v20/v21 migration tests reaching
@@ -200,16 +236,21 @@ return `WORKSPACE_BUSY` (the handler treats a null base as safe, then falls back
 
 ## Verdict
 
-**passed** — the pre-fix independent probe found one lifecycle defect: a safe `branch_kept` landing
-(wrong worktree HEAD, dirty worktree, moved branch, or a recovered branch_kept landing) could not be
-completed by `task(op=end)` because the completion re-check resolved the cwd to the main checkout
-after `markLandingBranchKept` persisted `branch_kept`. The implementer fixed `resolveTaskCwd` to use
-the retained worktree for a non-terminal `branch_kept` Task with an existing `workspacePath`; the
-failed repro and its regressions were re-run against the settled tree and **all 6 post-fix probes
-passed**; a 3-probe cleanup rerun passed, and a final 3-probe spot rerun after the last cleanup edit
-(branch_kept end, switched-main merged delete with repeat, unmerged retain) also passed. Targeted
-(5 files / 115 tests), full (79 files / 829 tests), and the typecheck (same known 12 diagnostics,
-all outside the changed files) are green. A2b recovery, the second `end` on a recovered merged
-Task, `.dev` gating, residual cleanup, member release, `WORKSPACE_GONE`, and rebind rejection all
-behave as specified. Remaining gaps are listed under “Not covered”; the repo suite now also carries
-the two regression tests added by the implementer.
+**passed** — the first independent round found one lifecycle defect (a safe `branch_kept` landing
+could not be completed by `task(op=end)` because the completion re-check resolved the cwd to the
+main checkout after `markLandingBranchKept` persisted `branch_kept`). The implementer fixed
+`resolveTaskCwd` to use the retained worktree for a non-terminal `branch_kept` Task with an existing
+`workspacePath`; the repro and regressions were re-run and all 6 post-fix probes passed, plus a
+3-probe cleanup rerun and a final 3-probe spot rerun.
+
+The second review-fix round (cleanup-pending keeps `merged` and clears its reason on success;
+`task.workspace.remove` refuses fake success for a gone directory + unmerged branch;
+`branch_kept` returns `landingDetail`/branch fields and preserves `blockReason`; plus rebind,
+canonical orphan comparison, and centralized parent removal) was independently re-probed:
+12/12 then 4/4 on the final store edit, all passed.
+
+On the final tree: targeted **5 files / 115 tests**, full **79 files / 829 tests**, typecheck the
+same known **12** diagnostics (all outside the changed files). A2b recovery, the second `end` on a
+recovered merged Task, `.dev` gating, residual cleanup, member release, `WORKSPACE_GONE`, and rebind
+rejection all behave as specified. Remaining gaps are listed under “Not covered”; the repo suite now
+also carries the regression tests added by the implementer.

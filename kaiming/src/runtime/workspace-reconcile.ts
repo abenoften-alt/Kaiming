@@ -4,9 +4,9 @@
  * empty directories under the Kaiming worktree root, and sandbox temp roots of dead processes.
  * It never deletes non-empty worktrees or user files.
  */
-import { existsSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Store, TaskRow } from '../store/store.ts';
 import {
   defaultWorktreeRoot,
@@ -14,6 +14,14 @@ import {
   pruneWorktrees,
   worktreeRegistered,
 } from './worktree.ts';
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
 
 export interface ReconcileResult {
   readonly landingsMerged: number;
@@ -112,11 +120,12 @@ function cleanOrphans(store: Store, root: string, log?: (line: string) => void):
         : store
             .listTasks(project.id)
             .map((task) => task.worktreeRoot)
-            .filter((path): path is string => path !== null),
+            .filter((path): path is string => path !== null)
+            .map(canonicalPath),
     );
     for (const taskName of taskNames) {
       const path = join(projectDir, taskName);
-      if (known.has(path)) continue;
+      if (known.has(canonicalPath(path))) continue;
       try {
         if (readdirSync(path).length === 0) {
           rmdirSync(path);

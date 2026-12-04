@@ -1028,7 +1028,11 @@ export class Store {
         gaps.push(`Task ${task.id} is ${task.status}`);
         continue;
       }
-      if (task.branchName !== null || task.workspaceState === 'branch_kept') {
+      if (
+        task.branchName !== null ||
+        task.workspaceState === 'branch_kept' ||
+        (task.worktreeRoot !== null && existsSync(task.worktreeRoot))
+      ) {
         gaps.push(
           `Task ${task.id} still retains a worktree/branch (${task.workspaceState}); clean it before rebinding`,
         );
@@ -2955,11 +2959,11 @@ export class Store {
     });
   }
 
-  /** A completed Task whose merged worktree could not be removed keeps the branch for retry. */
+  /** A merged Task whose worktree could not be removed stays merged; only the retry reason is recorded. */
   markWorkspaceCleanupPending(taskId: string, reason: string): TaskRow {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
-        SET workspaceState = 'branch_kept', blockReason = ?,
+        SET blockReason = ?,
             revision = revision + 1, updatedAt = ?
         WHERE id = ? AND status IN ('completed', 'cancelled')`,)
         .run(reason, this.clock(), taskId);
@@ -2974,7 +2978,7 @@ export class Store {
   markWorkspaceBranchRemoved(taskId: string, expectedRevision: number): TaskRow {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
-        SET branchName = NULL, revision = revision + 1, updatedAt = ?
+        SET branchName = NULL, blockReason = NULL, revision = revision + 1, updatedAt = ?
         WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
         .run(this.clock(), taskId, expectedRevision);
       if (result.changes !== 1) {
@@ -3362,9 +3366,16 @@ export class Store {
       const timestamp = this.clock();
       const outcome = this.stmt(`UPDATE tasks
         SET status = 'completed', completionResultId = ?, revision = revision + 1, updatedAt = ?,
-            blockReason = NULL, workspaceState = COALESCE(?, workspaceState)
+            blockReason = CASE WHEN COALESCE(?, workspaceState) = 'branch_kept' THEN blockReason ELSE NULL END,
+            workspaceState = COALESCE(?, workspaceState)
         WHERE id = ?`,)
-        .run(params.completionResultId, timestamp, params.workspaceState ?? null, params.taskId);
+        .run(
+          params.completionResultId,
+          timestamp,
+          params.workspaceState ?? null,
+          params.workspaceState ?? null,
+          params.taskId,
+        );
       if (outcome.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task could not be completed', { taskId: params.taskId });
       }

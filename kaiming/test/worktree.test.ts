@@ -345,8 +345,7 @@ describe('task worktrees', () => {
     expect(store.listTasks('p-1')).toHaveLength(0);
     expect(store.getSession('c-1')?.currentTaskId).toBeNull();
     expect(git(project, 'branch', '--list', 'kaiming/*')).toBe('');
-    expect(existsSync(join(root, 'worktrees', 'p-1'))).toBe(true);
-    expect(readdirSync(join(root, 'worktrees', 'p-1'))).toEqual([]);
+    expect(existsSync(join(root, 'worktrees', 'p-1'))).toBe(false);
   });
   it('lands a completed worktree Task through task end', async () => {
     const { root, project } = repo();

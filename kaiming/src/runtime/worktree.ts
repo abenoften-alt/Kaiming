@@ -3,7 +3,7 @@
  * returned workspace directory. Nothing here trusts a model-supplied path.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
@@ -328,6 +328,11 @@ export function removeWorktree(params: {
     }
   }
   gitTry(projectRoot, ['worktree', 'prune']);
+  try {
+    rmdirSync(dirname(target));
+  } catch {
+    // The project directory may still hold sibling worktrees.
+  }
   if (params.deleteBranch === true && branchExists(projectRoot, params.branchName)) {
     try {
       if (

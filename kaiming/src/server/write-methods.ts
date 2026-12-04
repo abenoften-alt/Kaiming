@@ -297,6 +297,7 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
           status: task.status,
         });
       }
+      let worktreeRemoved = false;
       if (task.worktreeRoot !== null || task.branchName !== null) {
         const worktreeRoot = task.worktreeRoot;
         if (worktreeRoot !== null && (existsSync(worktreeRoot) || worktreeRegistered(project.realPath, worktreeRoot))) {
@@ -313,6 +314,7 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
               ...(error instanceof WorktreeError ? error.details : {}),
             });
           }
+          worktreeRemoved = true;
           try {
             rmdirSync(dirname(worktreeRoot));
           } catch {
@@ -338,6 +340,12 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
                 ...(error instanceof WorktreeError ? error.details : {}),
               });
             }
+          } else if (!worktreeRemoved) {
+            throw new RpcError(
+              'WORKSPACE_BUSY',
+              'the branch is not merged into the base branch; merge it before removing this residual',
+              { taskId, branchName: task.branchName, baseBranch: base },
+            );
           }
         }
       }

@@ -42,6 +42,15 @@ npm run typecheck
 - 孤儿目录测试放入一个空目录和一个含文件目录，只删除空目录。
 - 旧代码上这些断言分别会因放行错误 HEAD、把未提交 Plan 当可结束、删除/保留孤儿判断错误而失败。
 
+## Review 第二轮补丁
+
+- merged 清理失败保持 `workspaceState='merged'`，只写 `blockReason`；返回 `cleanup:'kept'`，成功清理才 `removed`。
+- 目录已删、分支未合入时 `task.workspace.remove` 返回 `WORKSPACE_BUSY`，不再假成功。
+- `branch_kept` 返回 `landingDetail`/branch/base；`endTask` 保留 branch_kept 的 `blockReason`，merged 清理后清空。
+- rebind 拒绝仍存在的 `worktreeRoot`；孤儿路径 canonical 比较；空父目录由 `removeWorktree` 统一清理。
+
+独立 Test 第二次探针全部通过：merged 失败保持 merged，目录缺失+未合入分支拒绝，手动合并后成功，branch_kept 原因保留；定向 5 文件 115/115，全量 829/829。
+
 ## 未覆盖 / 边界
 
 - 没有真实浏览器操作 WorkspacePage 清理入口；条件变更由单元/类型检查与读取形状覆盖。

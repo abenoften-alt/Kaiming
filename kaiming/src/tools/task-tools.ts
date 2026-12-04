@@ -876,6 +876,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       });
     }
     let workspaceState: 'merged' | 'branch_kept' | undefined;
+    let landingDetail: string | undefined;
     const projectRoot = project.realPath;
     const finish = (): ToolOutcome => {
       const result = context.store.endTask({
@@ -890,7 +891,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
         });
       }
       const finalState = workspaceState ?? result.task.workspaceState;
-      let cleanup: 'removed' | 'kept' = 'removed';
+      let cleanup: 'removed' | 'kept' = 'kept';
       let cleanupError: string | undefined;
       if (finalState === 'merged' && task.worktreeRoot !== null && task.branchName !== null) {
         try {
@@ -901,6 +902,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
             deleteBranch: true,
             ...(task.baseBranch !== null ? { mergedInto: task.baseBranch } : {}),
           });
+          cleanup = 'removed';
           try {
             context.store.markWorkspaceBranchRemoved(task.id, result.task.revision);
           } catch {
@@ -921,6 +923,14 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
         status: result.task.status,
         workspaceState: finalState,
         cleanup,
+        ...(landingDetail !== undefined
+          ? {
+              landingDetail,
+              branchName: task.branchName,
+              baseBranch: task.baseBranch,
+              baseCommit: task.baseCommit,
+            }
+          : {}),
         ...(cleanupError !== undefined ? { cleanupError } : {}),
         nextActions: [],
       });
@@ -933,6 +943,10 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       }
       const tip = branchTip(projectRoot, task.branchName);
       if (tip === undefined || tip === task.baseCommit) {
+        landingDetail =
+          tip === undefined
+            ? 'the reviewed branch no longer exists'
+            : 'the reviewed branch has no commit beyond the base';
         workspaceState = 'branch_kept';
         return finish();
       }
@@ -951,6 +965,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
           return finish();
         }
         context.store.markLandingBranchKept(task.id, outcome.detail);
+        landingDetail = outcome.detail;
         workspaceState = 'branch_kept';
         return finish();
       });
@@ -961,16 +976,23 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
         task.baseBranch === null ||
         task.landedCommit === task.baseCommit
       ) {
-        context.store.markLandingBranchKept(task.id, 'the landing had no commit to fast-forward');
+        const detail = 'the landing had no commit to fast-forward';
+        context.store.markLandingBranchKept(task.id, detail);
+        landingDetail = detail;
         workspaceState = 'branch_kept';
       } else if (isAncestor(projectRoot, task.landedCommit, task.baseBranch)) {
         context.store.markLandingMerged(task.id, 'landing recovered; call task(op=end) to close');
         workspaceState = 'merged';
       } else {
-        context.store.markLandingBranchKept(task.id, 'the recorded landing commit is not on the base branch');
+        const detail = 'the recorded landing commit is not on the base branch';
+        context.store.markLandingBranchKept(task.id, detail);
+        landingDetail = detail;
         workspaceState = 'branch_kept';
       }
       return finish();
+    }
+    if (task.workspaceState === 'branch_kept') {
+      landingDetail = task.blockReason ?? 'the Task retained its branch';
     }
     if (task.workspaceState === 'merged' || task.workspaceState === 'branch_kept') {
       workspaceState = task.workspaceState;

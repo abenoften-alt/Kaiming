@@ -2,9 +2,9 @@
 
 ## A2a
 
-- `store.ts`：v24 迁移加 `tasks.landedCommit`；`WORKSPACE_STATES` 增 `landing`；新增 `beginLanding`、`markLandingMerged`、`markLandingBranchKept`、`listLandingTasks`；`endTask` 清空 completion `blockReason` 并释放全部成员 `currentTaskId`；`resolveTaskCwd` 将 landing 和未终态 merged+存在 workspacePath 视为工作区。
+- `store.ts`：v24 迁移加 `tasks.landedCommit`；`WORKSPACE_STATES` 增 `landing`；新增 `beginLanding`、`markLandingMerged`、`markLandingBranchKept`、`listLandingTasks`；`endTask` 对 merged 清空 completion `blockReason`，对 branch_kept 保留原因，并释放全部成员 `currentTaskId`；`resolveTaskCwd` 将 landing、未终态 merged/branch_kept+存在 workspacePath 视为工作区。
 - `worktree.ts`：`repoRootOf`、`withRepoLock`、`branchTip`/`branchExists`/`isAncestor`/`worktreeRegistered`；`landWorktree` 校验 worktree/HEAD/clean/branch tip/expectedCommit/主仓 base；merge、worktree add/remove、branch 操作使用空 `core.hooksPath`；merge 后断言 HEAD。
-- `task-tools.ts`：active Task 先完成 gaps，再 `beginLanding`；landing 失败回 branch_kept；恢复先判祖先，merged+paused 不自动 completed；二次 end 以有效最终状态决定 cleanup；cleanup 失败 `markWorkspaceCleanupPending`。
+- `task-tools.ts`：active Task 先完成 gaps，再 `beginLanding`；landing 失败回 branch_kept；恢复先判祖先，merged+paused 不自动 completed；二次 end 以有效最终状态决定 cleanup；cleanup 成功才返回 `removed`，失败保持 merged 并只写 blockReason；branch_kept 返回 `landingDetail` 与 branch/base 字段。
 - `completion-git.ts`：`recordCommitGaps` 检查本 Task `storage: 'project'` 的 planRef/bodyRef 相对路径，经 `ignoredProjectPaths` 过滤；未 ignored 必须已提交。
 
 ## A2b
