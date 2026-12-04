@@ -6,6 +6,7 @@
  * Driver: Node's built-in `node:sqlite` (no native dependency).
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
@@ -119,6 +120,7 @@ export const WORKSPACE_STATES = [
   'legacy',
   'in_place',
   'provisioning',
+  'landing',
   'active',
   'merged',
   'branch_kept',
@@ -182,6 +184,8 @@ export interface TaskRow {
   readonly workspacePath: string | null;
   readonly workspaceRelPath: string | null;
   readonly branchName: string | null;
+  /** Commit being landed when workspaceState is landing/merged (v24). */
+  readonly landedCommit: string | null;
   readonly baseCommit: string | null;
   readonly baseBranch: string | null;
   readonly sourceInputId: string;
@@ -544,7 +548,7 @@ export interface CreateSessionParams {
 
 const REQUIRED_PRAGMAS = { journal_mode: 'wal', synchronous: 2, foreign_keys: 1 } as const;
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /**
  * Tables added by the v4 → v5 migration: the formal results (reports) a Task's work is judged by.
@@ -693,6 +697,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   workspacePath TEXT,
   workspaceRelPath TEXT,
   branchName TEXT,
+  landedCommit TEXT,
   baseCommit TEXT,
   baseBranch TEXT,
   verificationProfile TEXT,
@@ -1021,6 +1026,12 @@ export class Store {
     for (const task of this.listTasks(projectId)) {
       if (task.status !== 'completed' && task.status !== 'cancelled') {
         gaps.push(`Task ${task.id} is ${task.status}`);
+        continue;
+      }
+      if (task.branchName !== null || task.workspaceState === 'branch_kept') {
+        gaps.push(
+          `Task ${task.id} still retains a worktree/branch (${task.workspaceState}); clean it before rebinding`,
+        );
       }
     }
     return gaps;
@@ -2864,15 +2875,77 @@ export class Store {
     return rows.map(toTaskRow);
   }
 
+  /** Tasks whose worktree is mid-landing; startup recovery resolves them before serving. */
+  listLandingTasks(): TaskRow[] {
+    const rows = this.stmt("SELECT * FROM tasks WHERE workspaceState = 'landing'")
+      .all() as Record<string, unknown>[];
+    return rows.map(toTaskRow);
+  }
+
+  /**
+   * Record the commit about to be fast-forwarded before touching Git. The Task is paused: if the
+   * process dies after this point, it must be recovered and completed explicitly, never guessed.
+   */
+  beginLanding(taskId: string, branchTip: string): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET workspaceState = 'landing', landedCommit = ?, status = 'paused', blockReason = NULL,
+            revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND workspaceState = 'active' AND status NOT IN ('completed', 'cancelled')`,)
+        .run(branchTip, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('VERSION_CONFLICT', 'the Task is not an active workspace that can land', {
+          taskId,
+        });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
+  /** Recovery fact: the recorded landing commit is already an ancestor of the base branch. */
+  markLandingMerged(taskId: string, reason: string | null): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET workspaceState = 'merged', status = 'paused', blockReason = ?,
+            revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND workspaceState = 'landing'`,)
+        .run(reason, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('VERSION_CONFLICT', 'the Task is not landing', { taskId });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
+  /** Recovery fact: the landing did not reach the base branch; retain the branch honestly. */
+  markLandingBranchKept(taskId: string, reason: string): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET workspaceState = 'branch_kept', landedCommit = NULL, status = 'paused', blockReason = ?,
+            revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND workspaceState = 'landing'`,)
+        .run(reason, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('VERSION_CONFLICT', 'the Task is not landing', { taskId });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
   /** Startup compensation: the Task never became usable; keep an honest cancelled record. */
-  cancelProvisioningTask(taskId: string): TaskRow {
+  finishProvisioningTask(
+    taskId: string,
+    state: 'removed' | 'branch_kept',
+    reason: string,
+  ): TaskRow {
     return this.transaction(() => {
       const timestamp = this.clock();
       const result = this.stmt(`UPDATE tasks
-        SET status = 'cancelled', workspaceState = 'removed', blockReason = ?,
+        SET status = 'cancelled', workspaceState = ?, blockReason = ?,
+            branchName = CASE WHEN ? = 'removed' THEN NULL ELSE branchName END,
             revision = revision + 1, updatedAt = ?
         WHERE id = ? AND workspaceState = 'provisioning'`,)
-        .run('workspace provisioning was interrupted by a process restart', timestamp, taskId);
+        .run(state, reason, state, timestamp, taskId);
       if (result.changes !== 1) {
         throw new StoreError('INVALID_ARGUMENT', 'the Task is not provisioning', { taskId });
       }
@@ -2882,15 +2955,64 @@ export class Store {
     });
   }
 
-  /** Mark a terminal Task's retained workspace as explicitly cleaned. */
-  markWorkspaceRemoved(taskId: string, expectedRevision: number): TaskRow {
+  /** A completed Task whose merged worktree could not be removed keeps the branch for retry. */
+  markWorkspaceCleanupPending(taskId: string, reason: string): TaskRow {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
-        SET workspaceState = 'removed', worktreeRoot = NULL, workspacePath = NULL,
-            branchName = CASE WHEN workspaceState = 'merged' THEN NULL ELSE branchName END,
+        SET workspaceState = 'branch_kept', blockReason = ?,
             revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND status IN ('completed', 'cancelled')`,)
+        .run(reason, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('INVALID_ARGUMENT', 'the Task is not terminal', { taskId });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
+  /** Successful merged cleanup: the branch is gone; keep the path as audit evidence. */
+  markWorkspaceBranchRemoved(taskId: string, expectedRevision: number): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET branchName = NULL, revision = revision + 1, updatedAt = ?
         WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
         .run(this.clock(), taskId, expectedRevision);
+      if (result.changes !== 1) {
+        throw new StoreError('VERSION_CONFLICT', 'the Task is not a terminal Task with this revision', {
+          taskId,
+        });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
+  /** A live Task whose worktree is gone cannot run; pause it with an actionable reason. */
+  pauseTaskForMissingWorkspace(taskId: string, reason: string): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET status = 'paused', blockReason = ?, revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND status NOT IN ('completed', 'cancelled')`,)
+        .run(reason, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('INVALID_ARGUMENT', 'the Task is terminal', { taskId });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
+  /** Mark a terminal Task's retained workspace as explicitly cleaned. */
+  markWorkspaceRemoved(
+    taskId: string,
+    expectedRevision: number,
+    options: { readonly branchRemoved?: boolean } = {},
+  ): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET workspaceState = 'removed', blockReason = NULL,
+            branchName = CASE WHEN ? = 1 THEN NULL ELSE branchName END,
+            revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
+        .run(options.branchRemoved === true ? 1 : 0, this.clock(), taskId, expectedRevision);
       if (result.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task is not a terminal Task with this revision', {
           taskId,
@@ -3240,14 +3362,14 @@ export class Store {
       const timestamp = this.clock();
       const outcome = this.stmt(`UPDATE tasks
         SET status = 'completed', completionResultId = ?, revision = revision + 1, updatedAt = ?,
-            workspaceState = COALESCE(?, workspaceState)
+            blockReason = NULL, workspaceState = COALESCE(?, workspaceState)
         WHERE id = ?`,)
         .run(params.completionResultId, timestamp, params.workspaceState ?? null, params.taskId);
       if (outcome.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task could not be completed', { taskId: params.taskId });
       }
-      this.stmt('UPDATE sessions SET currentTaskId = NULL, revision = revision + 1, updatedAt = ? WHERE id = ?',)
-        .run(timestamp, task.chiefSessionId);
+      this.stmt('UPDATE sessions SET currentTaskId = NULL, revision = revision + 1, updatedAt = ? WHERE currentTaskId = ?',)
+        .run(timestamp, params.taskId);
       return { ok: true, task: this.requireTask(params.taskId) };
     });
   }
@@ -3746,7 +3868,16 @@ export class Store {
    * workspace is not yet usable and fails explicitly instead of guessing the main checkout.
    */
   resolveTaskCwd(task: TaskRow): string {
-    if (task.workspaceState === 'active' || task.workspaceState === 'provisioning') {
+    if (
+      task.workspaceState === 'active' ||
+      task.workspaceState === 'provisioning' ||
+      task.workspaceState === 'landing' ||
+      ((task.workspaceState === 'merged' || task.workspaceState === 'branch_kept') &&
+        task.status !== 'completed' &&
+        task.status !== 'cancelled' &&
+        task.workspacePath !== null &&
+        existsSync(task.workspacePath))
+    ) {
       if (task.workspacePath !== null) return task.workspacePath;
       throw new StoreError('WORKSPACE_BUSY', 'the Task workspace is still being provisioned', {
         taskId: task.id,
@@ -4001,6 +4132,14 @@ export class Store {
     });
   }
 
+  /** v23 → v24: the landing commit survives a crash between git merge and Task completion. */
+  private migrateV23ToV24(): void {
+    this.transaction(() => {
+      this.addColumn('tasks', 'landedCommit', 'TEXT');
+      this.db.exec('PRAGMA user_version = 24;');
+    });
+  }
+
   private migrateV14ToV15(): void {
     this.transaction(() => {
       this.addColumn('sessions', 'channel', 'TEXT');
@@ -4146,6 +4285,7 @@ export class Store {
         [20, () => this.migrateV20ToV21()],
         [21, () => this.migrateV21ToV22()],
         [22, () => this.migrateV22ToV23()],
+        [23, () => this.migrateV23ToV24()],
       ];
       for (const [from, step] of steps) {
         if (this.pragmas().userVersion === from) {
@@ -4432,6 +4572,7 @@ function toTaskRow(row: Record<string, unknown>): TaskRow {
     workspacePath: nullable(row['workspacePath']),
     workspaceRelPath: nullable(row['workspaceRelPath']),
     branchName: nullable(row['branchName']),
+    landedCommit: nullable(row['landedCommit']),
     baseCommit: nullable(row['baseCommit']),
     baseBranch: nullable(row['baseBranch']),
     sourceInputId: String(row['sourceInputId']),

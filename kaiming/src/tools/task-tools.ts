@@ -39,11 +39,17 @@ import { asRecord, enrich, fail, messageOf, ok, readString, readStringArray, typ
 import { dispatchRefusalFacts, guidanceFor } from './guidance.ts';
 import { designCompletionGaps } from '../runtime/design-completion.ts';
 import { titleOfPayload } from '../runtime/input-text.ts';
-import { WorktreeError } from '../runtime/worktree.ts';
+import {
+  branchTip,
+  isAncestor,
+  landWorktree,
+  removeWorktree,
+  repoRootOf,
+  withRepoLock,
+  WorktreeError,
+} from '../runtime/worktree.ts';
 import { createTaskWithWorkspace } from './task-creation.ts';
-import { deliveryCommitGaps } from './completion-git.ts';
-import { landWorktree } from '../runtime/worktree.ts';
-import { removeWorktree } from '../runtime/worktree.ts';
+import { deliveryCommitGaps, recordCommitGaps } from './completion-git.ts';
 import type { SandboxRuntime } from '../runtime/os-sandbox.ts';
 
 
@@ -149,6 +155,7 @@ function taskSummaryJson(task: TaskRow): Record<string, unknown> {
     workspacePath: task.workspacePath,
     workspaceRelPath: task.workspaceRelPath,
     branchName: task.branchName,
+    landedCommit: task.landedCommit,
     baseCommit: task.baseCommit,
     baseBranch: task.baseBranch,
   };
@@ -850,13 +857,18 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
     return fail('INVALID_ARGUMENT', 'end needs completionResultId (the settlement, investigation or recovery report)');
   }
   try {
+    const project = context.store.getProject(task.projectId);
+    if (project === undefined) {
+      return fail('NOT_FOUND', 'the Task project no longer exists', { taskId: task.id });
+    }
     // The commit is the model's action, so the host only observes it - and asks the store for the
     // rest of the gaps so one refusal lists everything. Nothing is closed on this path.
     const uncommitted = deliveryCommitGaps(context.store, task);
+    const records = recordCommitGaps(context.store, task);
     const taskCwd = context.store.resolveTaskCwd(task);
     const designGaps = designCompletionGaps(context.store, taskCwd, task);
     const completionGaps = context.store.taskCompletionGaps(task.id, completionResultId);
-    const gaps = [...completionGaps, ...designGaps, ...uncommitted];
+    const gaps = [...completionGaps, ...designGaps, ...uncommitted, ...records];
     if (gaps.length > 0) {
       return fail('COMPLETION_INCOMPLETE', `the Task is not complete yet; missing: ${gaps.join('; ')}`, {
         gaps,
@@ -864,56 +876,106 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       });
     }
     let workspaceState: 'merged' | 'branch_kept' | undefined;
+    const projectRoot = project.realPath;
+    const finish = (): ToolOutcome => {
+      const result = context.store.endTask({
+        taskId: task.id,
+        completionResultId,
+        ...(workspaceState !== undefined ? { workspaceState } : {}),
+      });
+      if (!result.ok) {
+        return fail('COMPLETION_INCOMPLETE', `the Task is not complete yet; missing: ${result.gaps.join('; ')}`, {
+          gaps: result.gaps,
+          nextActions: guidanceFor(context.store, task).nextActions,
+        });
+      }
+      const finalState = workspaceState ?? result.task.workspaceState;
+      let cleanup: 'removed' | 'kept' = 'removed';
+      let cleanupError: string | undefined;
+      if (finalState === 'merged' && task.worktreeRoot !== null && task.branchName !== null) {
+        try {
+          removeWorktree({
+            projectRoot,
+            worktreeRoot: task.worktreeRoot,
+            branchName: task.branchName,
+            deleteBranch: true,
+            ...(task.baseBranch !== null ? { mergedInto: task.baseBranch } : {}),
+          });
+          try {
+            context.store.markWorkspaceBranchRemoved(task.id, result.task.revision);
+          } catch {
+            // The branch is gone; the next terminal cleanup can repair the audit row.
+          }
+        } catch (error) {
+          cleanup = 'kept';
+          cleanupError = messageOf(error);
+          try {
+            context.store.markWorkspaceCleanupPending(task.id, cleanupError);
+          } catch {
+            // The completed record is still truthful; the residual remains visible to A2b.
+          }
+        }
+      }
+      return ok(`Task ${task.id} completed`, {
+        taskId: task.id,
+        status: result.task.status,
+        workspaceState: finalState,
+        cleanup,
+        ...(cleanupError !== undefined ? { cleanupError } : {}),
+        nextActions: [],
+      });
+    };
     if (task.workspaceState === 'active') {
       if (task.worktreeRoot === null || task.branchName === null || task.baseBranch === null || task.baseCommit === null) {
         return fail('COMPLETION_INCOMPLETE', 'the active Task has no worktree landing information', {
           taskId: task.id,
         });
       }
-      try {
-        workspaceState = landWorktree({
-          projectRoot: context.cwd,
-          worktreeRoot: task.worktreeRoot,
-          branchName: task.branchName,
-          baseCommit: task.baseCommit,
-          baseBranch: task.baseBranch,
-        }).outcome;
-      } catch (error) {
-        const code = error instanceof WorktreeError ? error.code : 'COMPLETION_INCOMPLETE';
-        return fail(code, messageOf(error), {
-          taskId: task.id,
-          ...(error instanceof WorktreeError ? error.details : {}),
-        });
+      const tip = branchTip(projectRoot, task.branchName);
+      if (tip === undefined || tip === task.baseCommit) {
+        workspaceState = 'branch_kept';
+        return finish();
       }
-    }
-    const result = context.store.endTask({
-      taskId: task.id,
-      completionResultId,
-      ...(workspaceState !== undefined ? { workspaceState } : {}),
-    });
-    if (!result.ok) {
-      return fail('COMPLETION_INCOMPLETE', `the Task is not complete yet; missing: ${result.gaps.join('; ')}`, {
-        gaps: result.gaps,
-        nextActions: guidanceFor(context.store, task).nextActions,
+      return withRepoLock(repoRootOf(projectRoot), () => {
+        context.store.beginLanding(task.id, tip);
+        const outcome = landWorktree({
+          projectRoot,
+          worktreeRoot: task.worktreeRoot as string,
+          branchName: task.branchName as string,
+          baseCommit: task.baseCommit as string,
+          baseBranch: task.baseBranch as string,
+          expectedCommit: tip,
+        });
+        if (outcome.outcome === 'merged') {
+          workspaceState = 'merged';
+          return finish();
+        }
+        context.store.markLandingBranchKept(task.id, outcome.detail);
+        workspaceState = 'branch_kept';
+        return finish();
       });
     }
-    if (
-      workspaceState === 'merged' &&
-      task.worktreeRoot !== null &&
-      task.branchName !== null
-    ) {
-      try {
-        removeWorktree({
-          projectRoot: context.cwd,
-          worktreeRoot: task.worktreeRoot,
-          branchName: task.branchName,
-          deleteBranch: true,
-        });
-      } catch {
-        // The Task is completed and its refs resolve from main; a residual directory is removable later.
+    if (task.workspaceState === 'landing') {
+      if (
+        task.landedCommit === null ||
+        task.baseBranch === null ||
+        task.landedCommit === task.baseCommit
+      ) {
+        context.store.markLandingBranchKept(task.id, 'the landing had no commit to fast-forward');
+        workspaceState = 'branch_kept';
+      } else if (isAncestor(projectRoot, task.landedCommit, task.baseBranch)) {
+        context.store.markLandingMerged(task.id, 'landing recovered; call task(op=end) to close');
+        workspaceState = 'merged';
+      } else {
+        context.store.markLandingBranchKept(task.id, 'the recorded landing commit is not on the base branch');
+        workspaceState = 'branch_kept';
       }
+      return finish();
     }
-    return ok(`Task ${task.id} completed`, { taskId: task.id, status: result.task.status, nextActions: [] });
+    if (task.workspaceState === 'merged' || task.workspaceState === 'branch_kept') {
+      workspaceState = task.workspaceState;
+    }
+    return finish();
   } catch (error) {
     const code = error instanceof StoreError ? error.code : 'STORAGE_UNAVAILABLE';
     return fail(code, messageOf(error), {

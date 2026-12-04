@@ -1,0 +1,188 @@
+/**
+ * Startup reconciliation for Task worktrees (A2b). It only repairs facts the host can prove from
+ * SQLite and Git: a landing that already reached the base branch, an active workspace that vanished,
+ * empty directories under the Kaiming worktree root, and sandbox temp roots of dead processes.
+ * It never deletes non-empty worktrees or user files.
+ */
+import { existsSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Store, TaskRow } from '../store/store.ts';
+import {
+  defaultWorktreeRoot,
+  isAncestor,
+  pruneWorktrees,
+  worktreeRegistered,
+} from './worktree.ts';
+
+export interface ReconcileResult {
+  readonly landingsMerged: number;
+  readonly landingsBranchKept: number;
+  readonly activeMissing: number;
+  readonly orphanDirectories: number;
+  readonly deadTempRoots: number;
+}
+
+function projectOf(store: Store, task: TaskRow) {
+  return store.getProject(task.projectId);
+}
+
+function recoverLandings(store: Store, log?: (line: string) => void): { merged: number; kept: number } {
+  let merged = 0;
+  let kept = 0;
+  for (const task of store.listLandingTasks()) {
+    const project = projectOf(store, task);
+    if (project === undefined) continue;
+    const landed = task.landedCommit;
+    const base = task.baseBranch;
+    const alreadyMerged =
+      landed !== null &&
+      base !== null &&
+      landed !== task.baseCommit &&
+      isAncestor(project.realPath, landed, base);
+    try {
+      if (alreadyMerged) {
+        store.markLandingMerged(task.id, 'landing recovered after restart; call task(op=end) to close');
+        merged += 1;
+        log?.(`recovered landing ${task.id} as merged`);
+      } else {
+        store.markLandingBranchKept(
+          task.id,
+          'landing did not reach the base branch before the process restarted',
+        );
+        kept += 1;
+        log?.(`recovered landing ${task.id} as branch_kept`);
+      }
+    } catch (error) {
+      log?.(`could not recover landing ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { merged, kept };
+}
+
+function pauseMissingWorktrees(store: Store, log?: (line: string) => void): number {
+  let missing = 0;
+  for (const project of store.listProjectSummaries()) {
+    for (const task of store.listTasks(project.id)) {
+      if (task.workspaceState !== 'active' && task.workspaceState !== 'landing') continue;
+      if (task.status === 'completed' || task.status === 'cancelled') continue;
+      const path = task.workspacePath;
+      const root = task.worktreeRoot ?? path;
+      const gone =
+        path === null ||
+        !existsSync(path) ||
+        (root !== null && !worktreeRegistered(project.realPath, root));
+      if (!gone) continue;
+      try {
+        store.pauseTaskForMissingWorkspace(
+          task.id,
+          `the Task worktree is missing (${path ?? 'no recorded path'}); restore it or cancel/recover the Task`,
+        );
+        missing += 1;
+        log?.(`paused Task ${task.id}: worktree is missing`);
+      } catch (error) {
+        log?.(`could not pause Task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return missing;
+}
+
+function cleanOrphans(store: Store, root: string, log?: (line: string) => void): number {
+  let removed = 0;
+  let projects: string[];
+  try {
+    projects = readdirSync(root);
+  } catch {
+    return 0;
+  }
+  for (const projectId of projects) {
+    const projectDir = join(root, projectId);
+    let taskNames: string[];
+    try {
+      if (!statSync(projectDir).isDirectory()) continue;
+      taskNames = readdirSync(projectDir);
+    } catch {
+      continue;
+    }
+    const project = store.listProjectSummaries().find((entry) => entry.id === projectId);
+    const known = new Set(
+      project === undefined
+        ? []
+        : store
+            .listTasks(project.id)
+            .map((task) => task.worktreeRoot)
+            .filter((path): path is string => path !== null),
+    );
+    for (const taskName of taskNames) {
+      const path = join(projectDir, taskName);
+      if (known.has(path)) continue;
+      try {
+        if (readdirSync(path).length === 0) {
+          rmdirSync(path);
+          removed += 1;
+          log?.(`removed empty orphan worktree directory ${path}`);
+        } else {
+          log?.(`left non-empty orphan directory ${path} for review`);
+        }
+      } catch {
+        // Not an empty directory or not removable: report nothing as cleaned.
+      }
+    }
+    try {
+      if (readdirSync(projectDir).length === 0) rmdirSync(projectDir);
+    } catch {
+      // A sibling Task may still exist.
+    }
+    if (project !== undefined) pruneWorktrees(project.realPath);
+  }
+  return removed;
+}
+
+function cleanDeadTempRoots(log?: (line: string) => void): number {
+  const parent = join(tmpdir(), 'kaiming');
+  let names: string[];
+  try {
+    names = readdirSync(parent);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!/^p-\d+$/.test(name)) continue;
+    const pid = Number(name.slice(2));
+    if (!Number.isFinite(pid) || pid === process.pid) continue;
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      alive = (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+    if (alive) continue;
+    try {
+      rmSync(join(parent, name), { recursive: true, force: true });
+      removed += 1;
+      log?.(`removed sandbox temp root of dead process ${pid}`);
+    } catch {
+      // A live/new process may have recreated it.
+    }
+  }
+  return removed;
+}
+
+export function reconcileWorkspaces(
+  store: Store,
+  options: { readonly worktreeRoot?: string; readonly log?: (line: string) => void } = {},
+): ReconcileResult {
+  const landings = recoverLandings(store, options.log);
+  const activeMissing = pauseMissingWorktrees(store, options.log);
+  const orphanDirectories = cleanOrphans(store, options.worktreeRoot ?? defaultWorktreeRoot(), options.log);
+  const deadTempRoots = cleanDeadTempRoots(options.log);
+  return {
+    landingsMerged: landings.merged,
+    landingsBranchKept: landings.kept,
+    activeMissing,
+    orphanDirectories,
+    deadTempRoots,
+  };
+}

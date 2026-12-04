@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commitGaps, observeCommit } from '../src/runtime/git-delivery.ts';
-import { deliveryCommitGaps } from '../src/tools/completion-git.ts';
+import { deliveryCommitGaps, recordCommitGaps } from '../src/tools/completion-git.ts';
 import { Store } from '../src/store/store.ts';
 import { createTaskTool, type DomainTool, type TaskToolContext } from '../src/tools/task-tools.ts';
 import { digestOfPaths } from '../src/runtime/deliverable.ts';
@@ -497,6 +497,35 @@ describe('the completion gate', () => {
   });
 });
 
+describe('Task Plan and report commits', () => {
+  it('requires project-stored Task records to be committed unless ignored', () => {
+    const repo = initRepo();
+    const { store, taskId } = taskWithReview([], repo);
+    mkdirSync(join(repo, '.dev', 'work', taskId), { recursive: true });
+    writeFileSync(join(repo, '.dev', 'work', taskId, 'plan.md'), '# plan\n', 'utf8');
+    const task = {
+      ...store.getTask(taskId)!,
+      planRef: {
+        storage: 'project' as const,
+        path: join(repo, '.dev', 'work', taskId, 'plan.md'),
+        relativePath: join('.dev', 'work', taskId, 'plan.md'),
+        sha256: 'x',
+      },
+    };
+
+    expect(recordCommitGaps(store, task).join(' ')).toContain('not committed');
+    git(repo, ['add', '.dev']);
+    git(repo, ['commit', '--quiet', '-m', 'records']);
+    expect(recordCommitGaps(store, task)).toEqual([]);
+
+    writeFileSync(join(repo, '.gitignore'), '.dev/\n', 'utf8');
+    git(repo, ['rm', '-r', '--cached', '.dev']);
+    git(repo, ['add', '.gitignore']);
+    git(repo, ['commit', '--quiet', '-m', 'ignore records']);
+    expect(recordCommitGaps(store, task)).toEqual([]);
+  });
+});
+
 describe('task end refuses an uncommitted delivery', () => {
   function world(): { store: Store; repo: string; tool: DomainTool; taskId: string } {
     const repo = initRepo();
@@ -593,7 +622,7 @@ describe('task end refuses an uncommitted delivery', () => {
     // The review row lists the inherited file as well (as an older or unfiltered review would): the
     // completion gate itself must drop it, not the caller.
     passReview(w.store, taskId, w.repo, ['src/a.ts', 'src/unrelated.ts'], 'r-review');
-    git(w.repo, ['add', 'src/a.ts']);
+    git(w.repo, ['add', 'src/a.ts', '.dev']);
     git(w.repo, ['commit', '--quiet', '-m', 'this task only']);
 
     const ended = await w.tool.execute('call-2', { op: 'end', taskId, completionResultId: 'r-settle' });

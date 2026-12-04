@@ -114,7 +114,7 @@ export type RunOutcome =
     }
   | {
       readonly kind: 'blocked_project';
-      readonly code: 'PROJECT_UNAVAILABLE';
+      readonly code: 'PROJECT_UNAVAILABLE' | 'WORKSPACE_GONE';
       readonly detail: string;
     }
   | {
@@ -524,7 +524,15 @@ export class InputRunner {
     }
     const project = this.checkProject(session.cwd);
     if (!project.ok) {
-      return { kind: 'blocked_project', code: 'PROJECT_UNAVAILABLE', detail: project.detail };
+      const member = this.options.store.getTaskSession(session.id);
+      return {
+        kind: 'blocked_project',
+        code: member === undefined ? 'PROJECT_UNAVAILABLE' : 'WORKSPACE_GONE',
+        detail:
+          member === undefined
+            ? project.detail
+            : `Task ${member.taskId} workspace is gone: ${project.detail}`,
+      };
     }
     if (!isPromptRoleId(session.roleId)) {
       // Without a role body the model would run without its rules; refuse instead of guessing.

@@ -5,7 +5,7 @@
  * Nothing sensitive is printed: the access password is only read, and the startup line carries the
  * address and the data directory so the operator knows what is running.
  */
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../store/store.ts';
@@ -33,7 +33,8 @@ import { SessionRegistry } from '../runtime/registry.ts';
 import { InputRunner } from '../runtime/runner.ts';
 import type { RunOutcome } from '../runtime/runner.ts';
 import { createSandboxRuntime, type SandboxMode } from '../runtime/os-sandbox.ts';
-import { defaultWorktreeRoot, removeWorktree } from '../runtime/worktree.ts';
+import { removeWorktree } from '../runtime/worktree.ts';
+import { reconcileWorkspaces } from '../runtime/workspace-reconcile.ts';
 import { isHiddenRawQuestionAnswerEvent } from '../runtime/raw-question.ts';
 import { isHiddenInternalTurnEvent } from '../runtime/model-output-guard.ts';
 import { classifyModelFailure, publicFailureDetail } from '../runtime/model-error.ts';
@@ -154,6 +155,8 @@ export async function startWorkbench(options: StartOptions): Promise<{
   }
   for (const task of store.listProvisioningTasks()) {
     const project = store.getProject(task.projectId);
+    let state: 'removed' | 'branch_kept' = 'removed';
+    let reason = 'workspace provisioning was interrupted by a process restart';
     if (project !== undefined && task.worktreeRoot !== null && task.branchName !== null) {
       try {
         removeWorktree({
@@ -164,21 +167,34 @@ export async function startWorkbench(options: StartOptions): Promise<{
           force: true,
         });
       } catch (error) {
-        log(
-          `could not remove interrupted worktree for ${task.id}: ` +
-            (error instanceof Error ? error.message : String(error)),
-        );
+        state = 'branch_kept';
+        reason = `workspace provisioning cleanup failed: ${error instanceof Error ? error.message : String(error)}`;
+        log(`could not remove interrupted worktree for ${task.id}: ${reason}`);
       }
     }
     try {
-      store.cancelProvisioningTask(task.id);
-      log(`cancelled interrupted workspace provisioning for ${task.id}`);
+      store.finishProvisioningTask(task.id, state, reason);
+      log(`cancelled interrupted workspace provisioning for ${task.id} (${state})`);
     } catch (error) {
       log(
         `could not cancel interrupted provisioning ${task.id}: ` +
           (error instanceof Error ? error.message : String(error)),
       );
     }
+  }
+  const reconciled = reconcileWorkspaces(store, { log });
+  if (
+    reconciled.landingsMerged > 0 ||
+    reconciled.landingsBranchKept > 0 ||
+    reconciled.activeMissing > 0 ||
+    reconciled.orphanDirectories > 0 ||
+    reconciled.deadTempRoots > 0
+  ) {
+    log(
+      `workspace reconcile: landing merged=${String(reconciled.landingsMerged)} ` +
+        `branch_kept=${String(reconciled.landingsBranchKept)} active_missing=${String(reconciled.activeMissing)} ` +
+        `orphan_dirs=${String(reconciled.orphanDirectories)} dead_temp_roots=${String(reconciled.deadTempRoots)}`,
+    );
   }
   const auth = new AuthService({ accessPassword: options.accessPassword });
   const router = new RpcRouter();
@@ -531,6 +547,7 @@ export async function startWorkbench(options: StartOptions): Promise<{
         registry.disposeAll();
         auth.revokeAll();
         store.close();
+        rmSync(sandbox.tempRoot, { recursive: true, force: true });
       },
     };
   });

@@ -657,3 +657,13 @@
 **独立 Review/Test**：Review **passed**（无 P0–P2；确认 `.git` 大小写、符号链接、嵌套/linked 文件、`.gitignore`/`.github` 正负向）；独立 Test **passed**（报告 `.dev/work/worktree-guard-a1-20261204/test-independent.md`）。
 
 **边界**：只收紧原生 write/edit；bash 的 `.git` 约束仍由 OS 沙箱负责，A2 的合流/清理/启动对账不在本轮。大小写不敏感系统会把 `.GIT` 等名称一并排除，接受。
+
+### 2026-12-04 · Worktree 生命周期完整性（A2a/A2b/A3）
+
+**问题**：`landWorktree` 未使用 `worktreeRoot` 校验、无仓库锁、宿主 merge 会执行项目 hooks；合流后 DB 失败没有恢复状态；清理失败被静默吞掉，已合入但保留的分支无法再删；Task 终态只释放 chief，成员会话仍挂在已回收 Worktree；Plan/报告未提交不阻塞完成。
+
+**实现**：v24 增加 `landedCommit` 与 `landing` 状态；进入 landing 前记录 branch tip、校验 worktree HEAD/clean/目标分支/主仓 base，按 repoRoot 锁，宿主 Git 操作用空 `core.hooksPath`；恢复先判祖先，merged/branch_kept 均 paused、不自动 completed；二次 end 按有效最终状态收口并清理。`.dev` 项目 Plan/报告纳入 commit gate 且过滤 ignored。清理支持真实 dirty、缺失分支收口、已合并分支用 ancestry 证明后 `-d`/`-D` 安全删除、prune/空父目录、removed 分支二次清理；启动对账 landing/active 缺失/空孤儿/死进程 tempRoot。`endTask` 释放全部成员绑定，成员 cwd 缺失报 `WORKSPACE_GONE`，rebind 拒绝残留。
+
+**验证**：定向 7 文件 **148/148**；全量 Kaiming **79 文件 / 829 用例**，Webapp **31 文件 / 195 用例**，webapp typecheck 通过；`tsc --noEmit` 仍为既有 12 条 Web UI/i18n 诊断，改动文件 0 条。独立 Test 探针覆盖默认 branch_kept end、merged 恢复二次 end、错误 HEAD/dirty/moved branch、`.dev` 未提交/ignored、分支清理、WORKSPACE_GONE 与 rebind；独立 Review 最终 **passed**（无 P0–P2）。
+
+**边界与遗留**：仓库内仍缺一条完整 `task(op=end)` 的 branch_kept/merged 恢复端到端回归，现有独立探针与 reconcile/store 分段测试为证据（non-blocking）。P3：极端情况下 baseBranch 为 null 的 branch_kept 分支清理会保留并返回 busy；未真实浏览器驱动 WorkspacePage 清理按钮；未在 Linux bwrap 复跑。这一点不影响本轮合流安全与收口。

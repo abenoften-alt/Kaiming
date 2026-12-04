@@ -725,11 +725,10 @@ function Modal({
 function canRemoveWorktree(row: CleanupTarget): boolean {
   return (row.status === 'completed' || row.status === 'cancelled') &&
     row.removable &&
-    row.exists &&
-    row.path !== null &&
-    row.path !== '' &&
-    row.branchName !== null &&
-    row.workspaceState !== 'removed';
+    (
+      (row.exists && row.path !== null && row.path !== '') ||
+      (row.branchName !== null && !row.exists)
+    );
 }
 function glyphOf(status: string): GlyphKind {
   if (status === 'completed') return 'done';

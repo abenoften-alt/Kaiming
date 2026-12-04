@@ -12,6 +12,7 @@ import {
   createWorktree,
   gitShowFile,
   landWorktree,
+  removeBranch,
   removeWorktree,
   WorktreeError,
 } from '../src/runtime/worktree.ts';
@@ -197,7 +198,7 @@ describe('task worktrees', () => {
       projectRoot: project,
       worktreeRoot: layout.worktreeRoot,
       branchName: layout.branchName,
-      deleteBranch: true,
+      deleteBranch: false,
     });
   });
 
@@ -227,7 +228,7 @@ describe('task worktrees', () => {
       projectRoot: project,
       worktreeRoot: layout.worktreeRoot,
       branchName: layout.branchName,
-      deleteBranch: true,
+      deleteBranch: false,
     });
   });
 
@@ -469,9 +470,104 @@ describe('task worktrees', () => {
     expect(store.getTask(created.task.id)?.workspaceState).toBe('merged');
     expect(store.getTask(created.task.id)?.status).toBe('completed');
     expect(existsSync(join(project, '.dev', 'work', created.task.id, 'plan.md'))).toBe(true);
+    expect(store.getSession('m-review')?.currentTaskId).toBeNull();
+    expect(store.getSession('m-settle')?.currentTaskId).toBeNull();
     const completed = store.getTask(created.task.id);
     if (completed === undefined || completed.planRef === null) throw new Error('completed Task missing plan');
     expect(readArtifact(store, completed, completed.planRef).current).toBe(true);
     expect(existsSync(created.task.worktreeRoot as string)).toBe(false);
+  });
+  it('keeps the branch when the worktree HEAD is not the branch tip or is dirty', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-1',
+      taskId: 't-head',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+
+    git(layout.workspacePath, 'checkout', '-b', 'other');
+    expect(
+      landWorktree({
+        projectRoot: project,
+        worktreeRoot: layout.worktreeRoot,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+      }).outcome,
+    ).toBe('branch_kept');
+
+    git(layout.workspacePath, 'checkout', layout.branchName);
+    writeFileSync(join(layout.workspacePath, 'dirty.txt'), 'dirty\n');
+    expect(
+      landWorktree({
+        projectRoot: project,
+        worktreeRoot: layout.worktreeRoot,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+      }).outcome,
+    ).toBe('branch_kept');
+    removeWorktree({
+      projectRoot: project,
+      worktreeRoot: layout.worktreeRoot,
+      branchName: layout.branchName,
+      deleteBranch: false,
+      force: true,
+    });
+  });
+
+  it('keeps the branch when it moved after the landing commit was recorded', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-1',
+      taskId: 't-moved',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'one.txt'), 'one\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'one');
+    const recorded = git(layout.workspacePath, 'rev-parse', 'HEAD');
+    writeFileSync(join(layout.workspacePath, 'two.txt'), 'two\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'two');
+
+    expect(
+      landWorktree({
+        projectRoot: project,
+        worktreeRoot: layout.worktreeRoot,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+        expectedCommit: recorded,
+      }).outcome,
+    ).toBe('branch_kept');
+    removeWorktree({
+      projectRoot: project,
+      worktreeRoot: layout.worktreeRoot,
+      branchName: layout.branchName,
+      deleteBranch: false,
+    });
+  });
+  it('deletes a merged branch relative to the verified base, not HEAD', () => {
+    const { project } = repo();
+    const base = git(project, 'symbolic-ref', '--short', 'HEAD');
+    const baseCommit = git(project, 'rev-parse', base);
+    git(project, 'checkout', '-b', 'other', baseCommit);
+    git(project, 'checkout', base);
+    git(project, 'checkout', '-b', 'feature');
+    writeFileSync(join(project, 'feature.txt'), 'feature\n');
+    git(project, 'add', '--all');
+    git(project, 'commit', '--quiet', '-m', 'feature');
+    git(project, 'checkout', base);
+    git(project, 'merge', '--ff-only', 'feature');
+    git(project, 'checkout', 'other');
+
+    expect(removeBranch(project, 'feature', { mergedInto: base })).toBe(true);
+    expect(git(project, 'branch', '--list', 'feature')).toBe('');
   });
 });

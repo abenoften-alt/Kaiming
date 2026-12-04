@@ -190,6 +190,8 @@ Task 仅主管总体 Plan；子 Agent 可自行计划或直接完成目标，不
 
 read：有效 investigation/recovery 结果、全部成员停稳、无待处理交互/未核实中断即可结束，不强制项目文件或 Git。write：全部专业工作已停稳、无开放交互或未核实中断，最近一次独立复核 passed、requiresTest=true 时最近一次测试 passed、settlement 已保存，且交付状态自该复核后未变化，且当前交付快照中不存在复核未覆盖的可评审路径（复核后新增的代码/文档/设计产物要求重新 Review，无 Git 项目同样生效）；**项目有 Git 时，复核覆盖的交付路径必须相对 HEAD 已提交**（`runtime/git-delivery.ts` 观察，`tools/completion-git.ts` 组合：仓库判定、HEAD、这些路径的 dirty 集合、被 `.gitignore` 排除的路径）。**被 Git 忽略的未跟踪文件不是交付**：Review 的路径清单不包含它们，旧 Review 已记录的这类路径在 end 时也过滤；已跟踪文件即使匹配 ignore 规则仍属于交付，因为 Git 仍能提交它。无仓库或只读 Task 不产生该项。三类事实各自成缺项，不合并：未提交（顶层或内嵌仓库的 dirty 路径）、被忽略（顶层 ignored 路径在核对前已过滤；这里指内嵌仓库根被外层忽略，或内嵌仓库里的交付路径被忽略；先建议移出交付，规则写错时才 `git add -f`）、内嵌仓库未记录（在它自己的仓库里提交后，再由外层记录该仓库；submodule 的合法形态因此可以正常收口）。仓库标记按项目目录向上查找（项目可以位于更大仓库之下）；找到 `.git` 但 git 读不出来（含 git 不可用、gitdir 损坏）一律按缺项阻断，不静默放行；只有向上都找不到 `.git` 才是本机保存；主管声明问题已处理并确认目标满足。缺项保持未完成，不重做未变化成果。提交由 settler 执行（它保留 bash；主管无 shell），程序只观察与拒绝，不代提交。
 
+**Task 记录提交门禁**：write Task 的 `planRef` 与各轮 `bodyRef` 中 `storage: 'project'` 的相对路径也纳入同一套 `ignoredProjectPaths → observeCommit` 检查。未 ignored 的 Plan、历次报告和固定 `settlement.md` 必须相对 HEAD 已提交，否则 `end` 拒绝；`.dev/**` 被 `.gitignore` 忽略时跳过，不误阻塞外部项目。该门禁不替代 Review 的代码交付绑定，也不要求 read Task 产生项目记录。
+
 **交付观察必须可回答**：有 Git 时只对已观察到的路径分批执行 `git check-ignore`；Git 存在但无法判定 ignored 状态时，Review/Test 不记录，`end` 把该事实列为缺项，不能静默把全部路径当作交付。
 
 `.gitignore` 是 workspace policy，不是运行时交付；代码 Task 的 Review/Test 绑定不包含它，结算后补忽略规则不使代码复核失效。任务目标本身就是调整 ignore 规则时，Review 仍按目标检查，但程序不把它作为代码交付摘要。

@@ -4,7 +4,8 @@
  * real work to the worker, and report the stored facts.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
+import { rmdirSync, existsSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { MAX_ATTACHMENTS_PER_INPUT, readDocument, readImage } from './attachments.ts';
 import { RpcError, type RpcRouter } from './rpc.ts';
 import type { InputRow, Store } from '../store/store.ts';
@@ -21,7 +22,14 @@ import {
 } from '../runtime/backlog-store.ts';
 import { wakeForSettledStep } from './step-wake.ts';
 import { textOfPayload } from '../runtime/input-text.ts';
-import { removeWorktree, WorktreeError } from '../runtime/worktree.ts';
+import {
+  branchExists,
+  isAncestor,
+  removeBranch,
+  removeWorktree,
+  worktreeRegistered,
+  WorktreeError,
+} from '../runtime/worktree.ts';
 
 export interface WriteMethodsOptions {
   /** Attachment storage for image blocks; absent means this server accepts text only. */
@@ -289,22 +297,51 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
           status: task.status,
         });
       }
-      if (task.worktreeRoot !== null && task.branchName !== null && task.workspaceState !== 'removed') {
-        try {
-          removeWorktree({
-            projectRoot: project.realPath,
-            worktreeRoot: task.worktreeRoot,
-            branchName: task.branchName,
-            deleteBranch: task.workspaceState === 'merged',
-          });
-        } catch (error) {
-          throw new RpcError('WORKSPACE_BUSY', 'the retained worktree could not be removed', {
-            taskId,
-            ...(error instanceof WorktreeError ? error.details : {}),
-          });
+      if (task.worktreeRoot !== null || task.branchName !== null) {
+        const worktreeRoot = task.worktreeRoot;
+        if (worktreeRoot !== null && (existsSync(worktreeRoot) || worktreeRegistered(project.realPath, worktreeRoot))) {
+          try {
+            removeWorktree({
+              projectRoot: project.realPath,
+              worktreeRoot,
+              branchName: task.branchName ?? '',
+              deleteBranch: false,
+            });
+          } catch (error) {
+            throw new RpcError('WORKSPACE_BUSY', 'the retained worktree could not be removed', {
+              taskId,
+              ...(error instanceof WorktreeError ? error.details : {}),
+            });
+          }
+          try {
+            rmdirSync(dirname(worktreeRoot));
+          } catch {
+            // The project worktree root may still hold sibling Tasks; only an empty parent goes.
+          }
         }
       }
-      const updated = store.markWorkspaceRemoved(taskId, expectedRevision);
+      let branchRemoved = false;
+      if (task.branchName !== null) {
+        if (!branchExists(project.realPath, task.branchName)) {
+          branchRemoved = true;
+        } else {
+          const base = task.baseBranch;
+          const safe = base === null || isAncestor(project.realPath, task.branchName, base);
+          if (safe) {
+            try {
+              branchRemoved = removeBranch(project.realPath, task.branchName, {
+                ...(base !== null ? { mergedInto: base } : {}),
+              });
+            } catch (error) {
+              throw new RpcError('WORKSPACE_BUSY', 'the merged Task branch could not be removed', {
+                taskId,
+                ...(error instanceof WorktreeError ? error.details : {}),
+              });
+            }
+          }
+        }
+      }
+      const updated = store.markWorkspaceRemoved(taskId, expectedRevision, { branchRemoved });
       options.invalidate?.(task.chiefSessionId, 'task', taskId);
       options.notify();
       return {

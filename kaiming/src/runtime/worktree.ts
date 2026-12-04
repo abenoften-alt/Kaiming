@@ -3,8 +3,8 @@
  * returned workspace directory. Nothing here trusts a model-supplied path.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   executeSandboxedSync,
@@ -60,6 +60,106 @@ function git(cwd: string, args: readonly string[]): string {
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 15_000,
   }).trim();
+}
+
+function gitTry(cwd: string, args: readonly string[]): string | undefined {
+  try {
+    return git(cwd, args);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Host-owned mutations never execute project hooks. */
+function gitNoHooks(cwd: string, args: readonly string[]): string {
+  const hooks = mkdtempSync(join(tmpdir(), 'kaiming-nohooks-'));
+  try {
+    return execFileSync('git', ['-C', cwd, '-c', `core.hooksPath=${hooks}`, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 30_000,
+    }).trim();
+  } finally {
+    rmSync(hooks, { recursive: true, force: true });
+  }
+}
+
+export function repoRootOf(projectRoot: string): string {
+  return canonical(git(projectRoot, ['rev-parse', '--show-toplevel']));
+}
+
+/** Serialise host-side Git mutations per repository (single process, cheap and explicit). */
+const activeRepoLocks = new Set<string>();
+export function withRepoLock<T>(repoRoot: string, action: () => T): T {
+  const key = canonical(repoRoot);
+  if (activeRepoLocks.has(key)) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'another landing or worktree operation is running', {
+      repoRoot: key,
+    });
+  }
+  activeRepoLocks.add(key);
+  try {
+    return action();
+  } finally {
+    activeRepoLocks.delete(key);
+  }
+}
+
+export function branchTip(projectRoot: string, branchName: string): string | undefined {
+  return gitTry(projectRoot, ['rev-parse', '--verify', `refs/heads/${branchName}^{commit}`]);
+}
+
+export function branchExists(projectRoot: string, branchName: string): boolean {
+  return branchTip(projectRoot, branchName) !== undefined;
+}
+
+/** Delete a branch after verifying it is merged into the known base (HEAD-relative -d is not enough). */
+export function removeBranch(
+  projectRoot: string,
+  branchName: string,
+  options: { readonly force?: boolean; readonly mergedInto?: string } = {},
+): boolean {
+  if (!branchExists(projectRoot, branchName)) return false;
+  if (options.mergedInto !== undefined) {
+    if (!isAncestor(projectRoot, branchName, options.mergedInto)) return false;
+    // -D forces past HEAD's ancestry check; it still refuses a branch checked out in a worktree.
+    gitNoHooks(projectRoot, ['branch', '-D', branchName]);
+    return true;
+  }
+  gitNoHooks(projectRoot, ['branch', options.force === true ? '-D' : '-d', branchName]);
+  return true;
+}
+export function isAncestor(projectRoot: string, commit: string, branchName: string): boolean {
+  try {
+    git(projectRoot, ['merge-base', '--is-ancestor', commit, branchName]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function pruneWorktrees(projectRoot: string): void {
+  gitTry(projectRoot, ['worktree', 'prune']);
+}
+
+/** True when the path is a registered worktree of this repository. */
+export function worktreeRegistered(projectRoot: string, worktreeRoot: string): boolean {
+  const target = canonical(worktreeRoot);
+  const listing = gitTry(projectRoot, ['worktree', 'list', '--porcelain']);
+  if (listing === undefined) return false;
+  return listing.split('\n').some((line) => line.startsWith('worktree ') && canonical(line.slice(9)) === target);
+}
+
+export function worktreeHead(worktreeRoot: string): string | undefined {
+  return gitTry(worktreeRoot, ['rev-parse', 'HEAD']);
+}
+
+export function worktreeBranch(worktreeRoot: string): string | undefined {
+  return gitTry(worktreeRoot, ['symbolic-ref', '--short', 'HEAD']);
+}
+
+export function worktreeDirty(worktreeRoot: string): boolean {
+  return gitTry(worktreeRoot, ['status', '--porcelain']) !== '';
 }
 
 /**
@@ -168,7 +268,7 @@ export function createWorktree(params: CreateWorktreeParams): WorktreeLayout {
   }
   const branchName = `kaiming/${taskId}`;
   try {
-    git(projectRoot, ['worktree', 'add', '-b', branchName, target, baseCommit]);
+    gitNoHooks(projectRoot, ['worktree', 'add', '-b', branchName, target, baseCommit]);
   } catch (error) {
     throw new WorktreeError('WORKSPACE_UNSUPPORTED', 'the worktree could not be created', {
       target,
@@ -196,20 +296,55 @@ export function removeWorktree(params: {
   readonly branchName: string;
   readonly deleteBranch?: boolean;
   readonly force?: boolean;
+  /** The branch the caller verified as merged; deletion is forced with `git branch -D` after ancestry proof. */
+  readonly mergedInto?: string;
 }): void {
   const projectRoot = canonical(params.projectRoot);
-  try {
-    git(projectRoot, ['worktree', 'remove', ...(params.force === true ? ['--force'] : []), params.worktreeRoot]);
-  } catch (error) {
-    throw new WorktreeError('WORKSPACE_REMOVE_FAILED', 'the worktree could not be removed', {
-      target: params.worktreeRoot,
-      detail: error instanceof Error ? error.message : String(error),
+  const target = canonical(params.worktreeRoot);
+  if (
+    params.deleteBranch === true &&
+    params.mergedInto !== undefined &&
+    branchExists(projectRoot, params.branchName) &&
+    !isAncestor(projectRoot, params.branchName, params.mergedInto)
+  ) {
+    throw new WorktreeError('WORKSPACE_REMOVE_FAILED', 'the branch is not merged into the base branch', {
+      branch: params.branchName,
+      baseBranch: params.mergedInto,
     });
   }
-  if (params.deleteBranch === true) {
+  if (existsSync(target) || worktreeRegistered(projectRoot, target)) {
     try {
-      git(projectRoot, ['branch', '-D', params.branchName]);
+      gitNoHooks(projectRoot, [
+        'worktree',
+        'remove',
+        ...(params.force === true ? ['--force'] : []),
+        target,
+      ]);
     } catch (error) {
+      throw new WorktreeError('WORKSPACE_REMOVE_FAILED', 'the worktree could not be removed', {
+        target,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  gitTry(projectRoot, ['worktree', 'prune']);
+  if (params.deleteBranch === true && branchExists(projectRoot, params.branchName)) {
+    try {
+      if (
+        params.mergedInto !== undefined &&
+        !isAncestor(projectRoot, params.branchName, params.mergedInto)
+      ) {
+        throw new WorktreeError('WORKSPACE_REMOVE_FAILED', 'the branch is not merged into the base branch', {
+          branch: params.branchName,
+          baseBranch: params.mergedInto,
+        });
+      }
+      removeBranch(projectRoot, params.branchName, {
+        force: params.force === true,
+        ...(params.mergedInto !== undefined ? { mergedInto: params.mergedInto } : {}),
+      });
+    } catch (error) {
+      if (error instanceof WorktreeError) throw error;
       throw new WorktreeError('WORKSPACE_REMOVE_FAILED', 'the worktree branch could not be removed', {
         branch: params.branchName,
         detail: error instanceof Error ? error.message : String(error),
@@ -230,34 +365,67 @@ export function landWorktree(params: {
   readonly branchName: string;
   readonly baseBranch: string;
   readonly baseCommit: string;
+  /** The exact branch tip recorded before landing; a moved branch keeps the worktree. */
+  readonly expectedCommit?: string;
 }): LandingOutcome {
   const projectRoot = canonical(params.projectRoot);
-  const head = git(projectRoot, ['rev-parse', 'HEAD']);
-  const dirty = git(projectRoot, ['status', '--porcelain']);
-  let currentBranch = '';
   try {
-    currentBranch = git(projectRoot, ['symbolic-ref', '--short', 'HEAD']);
-  } catch {
-    return { outcome: 'branch_kept', detail: 'the main checkout is detached' };
-  }
-  if (currentBranch !== params.baseBranch) {
-    return { outcome: 'branch_kept', detail: 'the main checkout switched branches' };
-  }
-  if (head !== params.baseCommit) {
-    return { outcome: 'branch_kept', detail: 'main moved after the worktree was created' };
-  }
-  if (dirty !== '') {
-    return { outcome: 'branch_kept', detail: 'the main checkout has uncommitted changes' };
-  }
-  try {
-    git(projectRoot, ['merge', '--ff-only', params.branchName]);
+    if (!existsSync(params.worktreeRoot) || !worktreeRegistered(projectRoot, params.worktreeRoot)) {
+      return { outcome: 'branch_kept', detail: 'the worktree is missing or not registered' };
+    }
+    const actualBranch = worktreeBranch(params.worktreeRoot);
+    if (actualBranch !== params.branchName) {
+      return {
+        outcome: 'branch_kept',
+        detail: `the worktree is on ${actualBranch ?? 'a detached HEAD'}, not ${params.branchName}`,
+      };
+    }
+    const tip = branchTip(projectRoot, params.branchName);
+    if (tip === undefined) {
+      return { outcome: 'branch_kept', detail: 'the reviewed branch no longer exists' };
+    }
+    if (params.expectedCommit !== undefined && tip !== params.expectedCommit) {
+      return { outcome: 'branch_kept', detail: 'the reviewed branch moved after landing began' };
+    }
+    if (worktreeHead(params.worktreeRoot) !== tip) {
+      return { outcome: 'branch_kept', detail: 'the worktree HEAD is not the reviewed branch tip' };
+    }
+    if (worktreeDirty(params.worktreeRoot)) {
+      return { outcome: 'branch_kept', detail: 'the worktree has uncommitted changes' };
+    }
+    const head = gitTry(projectRoot, ['rev-parse', 'HEAD']);
+    const dirty = gitTry(projectRoot, ['status', '--porcelain']);
+    const currentBranch = gitTry(projectRoot, ['symbolic-ref', '--short', 'HEAD']);
+    if (currentBranch === undefined) {
+      return { outcome: 'branch_kept', detail: 'the main checkout is detached' };
+    }
+    if (currentBranch !== params.baseBranch) {
+      return { outcome: 'branch_kept', detail: 'the main checkout switched branches' };
+    }
+    if (head !== params.baseCommit) {
+      return { outcome: 'branch_kept', detail: 'main moved after the worktree was created' };
+    }
+    if (dirty !== '') {
+      return { outcome: 'branch_kept', detail: 'the main checkout has uncommitted changes' };
+    }
+    try {
+      gitNoHooks(projectRoot, ['merge', '--ff-only', params.branchName]);
+    } catch (error) {
+      return {
+        outcome: 'branch_kept',
+        detail: `the reviewed branch could not fast-forward main: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    if (gitTry(projectRoot, ['rev-parse', 'HEAD']) !== tip) {
+      return { outcome: 'branch_kept', detail: 'main did not reach the reviewed branch tip' };
+    }
+    return { outcome: 'merged', detail: 'main fast-forwarded to the reviewed branch' };
   } catch (error) {
-    throw new WorktreeError('COMPLETION_INCOMPLETE', 'the reviewed branch could not fast-forward main', {
-      branch: params.branchName,
-      detail: error instanceof Error ? error.message : String(error),
-    });
+    return {
+      outcome: 'branch_kept',
+      detail: `the landing check failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
-  return { outcome: 'merged', detail: 'main fast-forwarded to the reviewed branch' };
 }
 
 /** Read a committed project file from a retained branch; used by the branch_kept fallback. */

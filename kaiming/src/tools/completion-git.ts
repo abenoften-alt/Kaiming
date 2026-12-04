@@ -50,3 +50,34 @@ export function deliveryCommitGaps(store: Store, task: TaskRow): string[] {
   });
   return [...commitGaps(observeCommit(cwd, [...reviewedPaths, ...changedInherited]))];
 }
+
+/**
+ * The Task's own Plan and project-stored reports are part of the delivery record. A report that
+ * lives under `.dev` is skipped when the project ignores `.dev`; otherwise it must be committed so
+ * removing the worktree cannot silently destroy the evidence.
+ */
+export function recordCommitGaps(store: Store, task: TaskRow): string[] {
+  if (task.type !== 'write') return [];
+  const refs = [task.planRef, ...store.listTaskResults(task.id).map((result) => result.bodyRef)];
+  const paths = [
+    ...new Set(
+      refs
+        .filter((ref): ref is NonNullable<typeof ref> => ref !== null && ref.storage === 'project')
+        .map((ref) => ref.relativePath)
+        .filter((path): path is string => path !== undefined && path !== ''),
+    ),
+  ];
+  if (paths.length === 0) return [];
+  let cwd: string;
+  try {
+    cwd = store.resolveTaskCwd(task);
+  } catch {
+    return ['the Task workspace is unknown; its Plan and reports could not be checked; end again once it is known'];
+  }
+  const ignored = ignoredProjectPaths(cwd, paths);
+  if (ignored.detail !== undefined) {
+    return [`the Task Plan/report paths could not be checked against git (${ignored.detail}); restore git, then end again`];
+  }
+  const committed = paths.filter((path) => !ignored.ignored.has(path));
+  return [...commitGaps(observeCommit(cwd, committed))];
+}

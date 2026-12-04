@@ -1110,13 +1110,20 @@ function worktreesOf(
     phase: task.phase,
     revision: task.revision,
     branchName: task.branchName,
+    landedCommit: task.landedCommit,
     workspaceState: task.workspaceState,
     sessionIds: [task.chiefSessionId, ...store.listTaskSessions(task.id).map((member) => member.sessionId)],
   });
   const mainTasks = tasks
     .filter((task) => OPEN_TASK_STATUSES.includes(task.status) && (task.workspaceState === 'legacy' || task.workspaceState === 'in_place'))
     .map(usage);
-  const active = tasks.filter((task) => task.workspaceState === 'active' && task.workspacePath !== null);
+  const active = tasks.filter(
+    (task) =>
+      (task.workspaceState === 'active' ||
+        task.workspaceState === 'landing' ||
+        (task.workspaceState === 'merged' && OPEN_TASK_STATUSES.includes(task.status))) &&
+      task.workspacePath !== null,
+  );
   const worktrees = active.map((task) => {
     const path = task.workspacePath ?? '';
     const branch = task.branchName;
@@ -1152,20 +1159,27 @@ function worktreesOf(
     .filter(
       (task) =>
         (task.status === 'completed' || task.status === 'cancelled') &&
-        task.branchName !== null &&
-        (task.workspaceState === 'branch_kept' || task.workspaceState === 'removed'),
+        (task.workspaceState === 'branch_kept' ||
+          task.workspaceState === 'removed' ||
+          task.workspaceState === 'merged') &&
+        (task.branchName !== null ||
+          (task.workspaceState === 'merged' &&
+            task.workspacePath !== null && existsSync(task.workspacePath))),
     )
     .map((task) => {
-      const branch = task.branchName ?? '';
+      const branch = task.branchName;
+      const path = task.workspacePath ?? task.worktreeRoot;
+      const exists = path !== null && existsSync(path);
+      const dirtyPaths = exists && path !== null ? dirtyPathsOf(path) : null;
       return {
         ...usage(task),
-        path: task.workspacePath,
-        exists: task.workspacePath !== null && existsSync(task.workspacePath),
-        ahead: gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`),
-        behind: gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`),
-        dirtyFiles: 0,
-        dirtyPaths: [],
-        changedPaths: changedPathsOf(project.realPath, task.baseCommit, branch),
+        path,
+        exists,
+        ahead: branch === null ? null : gitCount(project.realPath, `${mainBranch ?? 'HEAD'}..${branch}`),
+        behind: branch === null ? null : gitCount(project.realPath, `${branch}..${mainBranch ?? 'HEAD'}`),
+        dirtyFiles: dirtyPaths === null ? (exists ? null : 0) : dirtyPaths.length,
+        dirtyPaths: dirtyPaths ?? [],
+        changedPaths: branch === null ? [] : changedPathsOf(project.realPath, task.baseCommit, branch),
         expected: 'manual_merge',
         removable: true,
       };

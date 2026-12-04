@@ -77,6 +77,7 @@ function task(overrides: Partial<TaskRow> = {}): TaskRow {
     workspacePath: null,
     workspaceRelPath: null,
     branchName: null,
+    landedCommit: null,
     baseCommit: null,
     baseBranch: null,
     sourceInputId: 'i-1',
