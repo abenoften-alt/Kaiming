@@ -22,8 +22,9 @@ export interface DeliveryState {
   readonly paths: readonly string[];
 }
 
-/** Directories that are never part of a delivery. */
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.dev']);
+/** Names that are never part of a delivery, as a directory or as a file (linked worktrees use a `.git` file). */
+const SKIP_NAMES = new Set(['.git', 'node_modules', '.dev']);
+const skipName = (name: string): boolean => SKIP_NAMES.has(name.toLowerCase());
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
@@ -54,15 +55,16 @@ function collect(cwd: string, dir: string, excluded: ReadonlySet<string>, out: s
     return;
   }
   for (const entry of entries.sort((left, right) => (left.name < right.name ? -1 : 1))) {
+    if (skipName(entry.name)) {
+      continue;
+    }
     const relativePath = dir === '' ? entry.name : join(dir, entry.name);
     const absolute = normalize(join(cwd, relativePath));
     if (excluded.has(absolute)) {
       continue;
     }
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) {
-        collect(cwd, relativePath, excluded, out);
-      }
+      collect(cwd, relativePath, excluded, out);
       continue;
     }
     if (entry.isSymbolicLink()) {
@@ -156,7 +158,7 @@ export type DirtyBaseline = Readonly<Record<string, string>>;
  * those would be unsatisfiable.
  */
 export function isWalkedProjectFile(cwd: string, path: string): boolean {
-  if (path.split('/').some((segment) => SKIP_DIRS.has(segment))) return false;
+  if (path.split('/').some((segment) => skipName(segment))) return false;
   return isObservedFile(cwd, path);
 }
 

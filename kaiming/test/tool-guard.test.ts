@@ -198,6 +198,36 @@ describe('project boundary guard', () => {
     expect(projectBoundaryBlockReason({ ...base, toolName: 'read', args: { path: 'inside-link.txt' } })).toBeUndefined();
   });
 
+  it('refuses write/edit into Git metadata, including linked and nested repositories', () => {
+    const { project, data } = layout();
+    const base = { cwd: project, projectRoot: project, privateDirs: [data] };
+    for (const path of ['.git/hooks/pre-commit', '.GIT/config', 'pkg/.git/config']) {
+      const write = projectBoundaryBlockReason({ ...base, toolName: 'write', args: { path, content: 'x' } });
+      expect(write, path).toMatch(/Git metadata/);
+      expect(
+        projectBoundaryBlockReason({ ...base, toolName: 'edit', args: { path, edits: [] } }),
+        path,
+      ).toMatch(/Git metadata/);
+    }
+    // A linked worktree's .git is a file at its root; it is still repository metadata.
+    expect(
+      projectBoundaryBlockReason({ ...base, toolName: 'write', args: { path: '.git', content: 'gitdir: elsewhere' } }),
+    ).toMatch(/Git metadata/);
+    // Reading Git metadata is not a write and is left to the tool's normal scope.
+    expect(projectBoundaryBlockReason({ ...base, toolName: 'read', args: { path: '.git/HEAD' } })).toBeUndefined();
+    // Names that merely start with .git are ordinary project files.
+    expect(
+      projectBoundaryBlockReason({ ...base, toolName: 'write', args: { path: '.gitignore', content: 'dist/' } }),
+    ).toBeUndefined();
+    expect(
+      projectBoundaryBlockReason({
+        ...base,
+        toolName: 'write',
+        args: { path: '.github/workflows/ci.yml', content: 'name: ci\n' },
+      }),
+    ).toBeUndefined();
+  });
+
   it('leaves shell commands to their own gate', () => {
     const { project, data } = layout();
     const base = { cwd: project, projectRoot: project, privateDirs: [data] };

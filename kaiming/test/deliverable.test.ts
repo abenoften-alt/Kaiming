@@ -8,6 +8,8 @@ import {
   digestOfPaths,
   isReviewableDeliveryPath,
   isUnchangedBaselineDirty,
+  isWalkedProjectFile,
+  projectFilePaths,
   snapshotDelivery,
 } from '../src/runtime/deliverable.ts';
 
@@ -45,6 +47,56 @@ describe('delivery observation', () => {
 
     expect([...snapshot.paths].sort()).toEqual(['a.ts', 'src/b.ts']);
     expect(snapshot.digest).toBe(digestOfPaths(cwd, snapshot.paths));
+  });
+
+  it('excludes bookkeeping names whatever their type or case', () => {
+    const cwd = project();
+    mkdirSync(join(cwd, '.GIT'));
+    writeFileSync(join(cwd, '.GIT', 'config'), 'x\n', 'utf8');
+    mkdirSync(join(cwd, 'NODE_MODULES'));
+    writeFileSync(join(cwd, 'NODE_MODULES', 'pkg.js'), 'x\n', 'utf8');
+    writeFileSync(join(cwd, '.DEV'), 'host record\n', 'utf8');
+    mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(cwd, '.github', 'workflows', 'ci.yml'), 'name: ci\n', 'utf8');
+
+    const paths = projectFilePaths(cwd);
+
+    expect(paths).not.toContain('.GIT/config');
+    expect(paths).not.toContain('NODE_MODULES/pkg.js');
+    expect(paths).not.toContain('.DEV');
+    expect(paths).toContain('.github/workflows/ci.yml');
+    expect(paths).toContain('a.ts');
+  });
+
+  it('uses the same skip names for dirty-baseline path checks', () => {
+    const cwd = project();
+    mkdirSync(join(cwd, '.GIT'));
+    writeFileSync(join(cwd, '.GIT', 'config'), 'x\n', 'utf8');
+    mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(cwd, '.github', 'workflows', 'ci.yml'), 'name: ci\n', 'utf8');
+
+    expect(isWalkedProjectFile(cwd, '.GIT/config')).toBe(false);
+    expect(isWalkedProjectFile(cwd, '.github/workflows/ci.yml')).toBe(true);
+    expect(isWalkedProjectFile(cwd, 'a.ts')).toBe(true);
+  });
+
+  it('does not treat a linked worktree .git pointer as delivery', () => {
+    const cwd = project();
+    git(cwd, ['init', '--quiet']);
+    git(cwd, ['config', 'user.email', 'test@example.com']);
+    git(cwd, ['config', 'user.name', 'Test']);
+    git(cwd, ['add', '-A']);
+    git(cwd, ['commit', '-m', 'base']);
+    const linked = mkdtempSync(join(tmpdir(), 'kaiming-linked-'));
+    dirs.push(linked);
+    rmSync(linked, { recursive: true, force: true });
+    git(cwd, ['worktree', 'add', '-b', 'linked-test', linked]);
+    writeFileSync(join(linked, 'delivery.txt'), 'delivery\n', 'utf8');
+
+    const snapshot = snapshotDelivery(linked);
+
+    expect(snapshot.paths).toContain('delivery.txt');
+    expect(snapshot.paths).not.toContain('.git');
   });
 
   it('leaves git-ignored untracked files out and keeps tracked files that match a pattern', () => {

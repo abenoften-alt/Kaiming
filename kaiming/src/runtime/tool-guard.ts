@@ -152,6 +152,14 @@ export function privatePathBlockReason(input: GuardInput): string | undefined {
   return undefined;
 }
 
+/** Native file tools that may change project bytes. */
+const WRITE_FILE_TOOLS = new Set(['write', 'edit']);
+
+/** A `.git` path segment names repository metadata, whatever its case on this filesystem. */
+function gitMetadataSegment(path: string): string | undefined {
+  return path.split(sep).find((segment) => segment.toLowerCase() === '.git');
+}
+
 /** File tools that only read; they may also reach the session work root (web_fetch output). */
 const READ_FILE_TOOLS = new Set(['read', 'ls', 'find', 'grep']);
 
@@ -180,6 +188,12 @@ export function projectBoundaryBlockReason(input: BoundaryInput): string | undef
   const target = normalize(value, input.cwd);
   const root = normalize(input.projectRoot, process.cwd());
   if (inside(target, root)) {
+    if (WRITE_FILE_TOOLS.has(input.toolName)) {
+      const segment = gitMetadataSegment(target);
+      if (segment !== undefined) {
+        return `${value} is inside Git metadata (${segment}); write/edit may not modify .git`;
+      }
+    }
     return undefined;
   }
   if (READ_FILE_TOOLS.has(input.toolName)) {

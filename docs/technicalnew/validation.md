@@ -645,3 +645,15 @@
 **验证**：新增 history cache/tail 8 例、长 idle prepare 1 例、slot 工作集 5 例。定向 **23/23**（history+stream）与 **37/37**（slot）；全量 Kaiming **78 文件 / 817 用例**，全量 Webapp **31 文件 / 195 用例**，webapp typecheck 通过；`npm --prefix kaiming run typecheck` 仍有既有 12 个 Web UI/i18n 测试诊断，未改相关文件。
 
 **边界**：本轮不删除、截断或迁移 Pi JSONL；`session.cleanup` 仍只删 SQLite 行，磁盘保留策略是后续独立工作。idle 尾部读取对扫描窗口外的旧畸形行只报告尾部问题，遇到尾部畸形会回退完整读取。
+
+### 2026-12-04 · Git 元数据写入与交付排除（A1）
+
+**问题**：成员原生 `write`/`edit` 只受项目边界约束，能写工作区内 `.git` 或 linked worktree 的 `.git` 指针文件；同时交付快照只在目录分支跳过 `.git`，linked worktree 的文件型 `.git` 被计入 `deliveryState.paths`。
+
+**实现**：`tool-guard.ts` 对 write/edit 的解析后路径按 `sep` 切段，任一段大小写不敏感等于 `.git` 即拒绝；read/ls/find/grep 不变，不解析 `gitdir:`。`deliverable.ts` 改为按名称集合跳过 `.git`、`node_modules`、`.dev`，目录和文件同规则，`isWalkedProjectFile` 复用同一规则。
+
+**验证**：定向 `tool-guard` + `deliverable` + `worktree` **43/43**；独立 Test 隔离全量 **78 文件 / 821 用例通过**，`tsc --noEmit` 仍为既有 12 条 Web UI/i18n 诊断，改动文件 0 条。真实 linked worktree 的 `.git` 确认为文件；基线 `eb7e9ef` 源码负向对照中，旧行为把 `.GIT/config`、linked `.git` 收入路径且四种 `.git` 写入放行，新增断言在旧代码上失败。开发全量首跑曾出现 `git-commit-gate` submodule 用例 5s 并行负载超时，单独 31/31 且独立重跑全量通过。
+
+**独立 Review/Test**：Review **passed**（无 P0–P2；确认 `.git` 大小写、符号链接、嵌套/linked 文件、`.gitignore`/`.github` 正负向）；独立 Test **passed**（报告 `.dev/work/worktree-guard-a1-20261204/test-independent.md`）。
+
+**边界**：只收紧原生 write/edit；bash 的 `.git` 约束仍由 OS 沙箱负责，A2 的合流/清理/启动对账不在本轮。大小写不敏感系统会把 `.GIT` 等名称一并排除，接受。
