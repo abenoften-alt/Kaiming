@@ -50,6 +50,10 @@
 - 旧 27G tempRoot：重启后启动 sweep + 30 分钟 TTL 会按活动时间回收；当前 active Task 的 24h 内目录保留。
 - `GRADLE_USER_HOME` 共享根为空时，prepdex 首次会重建；如需本机零二次下载，按文档一次性迁移 `~/.gradle/{caches,wrapper}`（不复制用户配置）。
 
+## 提交
+
+`743f7a8 feat: share toolchain caches and reclaim sandbox temp roots`（18 个交付文件；Kaiming、测试、docs、Plan/Review/Test/Settlement）。
+
 ## 完成条件
 
 Kaiming 代码、测试、文档、Review/Test 记录与提交完成；C1 作为 prepdex 外部工作包保留，不伪称已交付。
