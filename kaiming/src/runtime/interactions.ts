@@ -218,8 +218,14 @@ export function createUiAdapter(params: {
 }): Record<string, unknown> {
   const ask = (method: 'confirm' | 'select' | 'input') =>
     (title: string, second?: unknown, opts?: unknown) => {
-      const dialog = (typeof opts === 'object' && opts !== null ? opts : {}) as { signal?: AbortSignal };
+      const dialog = (typeof opts === 'object' && opts !== null ? opts : {}) as {
+        signal?: AbortSignal;
+        message?: unknown;
+      };
       const signal = dialog.signal;
+      const message = typeof dialog.message === 'string' && dialog.message.trim() !== ''
+        ? dialog.message
+        : undefined;
       const shared = {
         sessionId: params.sessionId,
         inputId: params.inputId,
@@ -227,14 +233,21 @@ export function createUiAdapter(params: {
         title,
         ...(signal !== undefined ? { signal } : {}),
       };
+      const withMessage = message === undefined ? {} : { message };
       if (method === 'confirm') {
         return params.bridge.ask({ ...shared, method, message: String(second ?? '') });
       }
       if (method === 'select') {
-        return params.bridge.ask({ ...shared, method, options: Array.isArray(second) ? (second as string[]) : [] });
+        return params.bridge.ask({
+          ...shared,
+          ...withMessage,
+          method,
+          options: Array.isArray(second) ? (second as string[]) : [],
+        });
       }
       return params.bridge.ask({
         ...shared,
+        ...withMessage,
         method,
         ...(second === undefined ? {} : { placeholder: String(second) }),
       });

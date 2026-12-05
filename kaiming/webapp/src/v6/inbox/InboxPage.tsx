@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type JSX } from 'react';
 import { newRequestId, RpcClient, RpcError } from '../data/rpc';
 import { StateGlyph } from '../design/Icon';
 import { roleLabel } from '../chat/task-view';
+import { QuestionMessage } from '../chat/QuestionMessage';
 import { useI18n } from '../i18n/I18nProvider';
 import type { Translate } from '../i18n/I18nProvider';
 
@@ -421,7 +422,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
               data-testid="v6-inbox-question"
               onKeyDown={(event) => {
                 const target = event.target as HTMLElement | null;
-                if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON')) return;
+                if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'SELECT')) return;
                 if (event.key === 'Escape') {
                   event.preventDefault();
                   setDeferred((previous) => ({ ...previous, [id]: true }));
@@ -463,7 +464,7 @@ export function InboxPage({ rpc, projectId, onNavigate }: InboxPageProps): JSX.E
                 destructive ? (
                   <div className="pre" style={{ whiteSpace: 'pre-wrap' }}>{interaction.message}</div>
                 ) : (
-                  <div className="v6p-qmessage" style={{ whiteSpace: 'pre-wrap' }}>{interaction.message}</div>
+                  <QuestionMessage text={interaction.message} className="v6p-qmessage" />
                 )
               )}
 

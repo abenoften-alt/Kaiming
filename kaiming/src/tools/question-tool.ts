@@ -127,8 +127,12 @@ export function createQuestionTool(interactionIdOf: () => string): ToolDefinitio
 
       // Sampled while this tool owns the run (an interaction is about to be requested).
       const idleAtToolEntry = ctx.isIdle();
-      // The abort signal travels with the dialog: a stopped input must not leave the model waiting.
-      const dialog = signal === undefined ? undefined : { signal };
+      // Pi forwards the third argument to the host untouched. `message` is not in Pi's
+      // `ExtensionUIDialogOptions` type, so it is a host extension carried in the same object.
+      const dialog = {
+        ...(signal === undefined ? {} : { signal }),
+        ...(request.message === undefined ? {} : { message: request.message }),
+      };
       let answer: string | boolean | undefined;
       try {
         if (request.method === 'confirm') {

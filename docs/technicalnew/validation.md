@@ -667,3 +667,15 @@
 **验证**：定向 7 文件 **148/148**；全量 Kaiming **79 文件 / 829 用例**，Webapp **31 文件 / 195 用例**，webapp typecheck 通过；`tsc --noEmit` 仍为既有 12 条 Web UI/i18n 诊断，改动文件 0 条。独立 Test 探针覆盖默认 branch_kept end、merged 恢复二次 end、错误 HEAD/dirty/moved branch、`.dev` 未提交/ignored、分支清理、WORKSPACE_GONE 与 rebind；独立 Review 最终 **passed**（无 P0–P2）。第二轮 Review 补丁后再次独立验证：merged 清理失败保持 merged、branch_kept 返回并保留 `landingDetail`/`blockReason`、目录缺失且分支未合入拒绝假成功；定向 5 文件 115/115、全量 829/829。
 
 **边界与遗留**：仓库内仍缺一条完整 `task(op=end)` 的 branch_kept/merged 恢复端到端回归，现有独立探针与 reconcile/store 分段测试为证据（non-blocking）。P3：极端情况下 baseBranch 为 null 的 branch_kept 分支清理会保留并返回 busy；未真实浏览器驱动 WorkspacePage 清理按钮；未在 Linux bwrap 复跑。这一点不影响本轮合流安全与收口。
+
+### 2026-12-05 · question select/input message 透传与可读展示
+
+**问题**：`question` 的 select/input 把模型填入的方案说明 `message` 在 `ctx.ui` 适配层丢弃，`interactions.message` 历史全为 NULL；Chat 卡片只显示标题和选项，Inbox 之外没有可读的事后记录。confirm 正常，是因为它走第二参数。
+
+**实现**：`question-tool.ts` 把 select/input 的 `message` 放进 Pi 原样转发的第三参数 opts；`createUiAdapter` 读取非空 message 写入 `bridge.ask`，confirm 保持第二参数；不改 Pi SDK/schema。Chat 卡片与 Inbox 普通 question 共用 `QuestionMessage`（现有 Markdown，40vh 滚动；Inbox 删除确认保留 raw pre-wrap），Chat 的 question tool activity 增加可读详情（message/options/结果）。键盘处理跳过 INPUT/TEXTAREA/BUTTON/A/SELECT，避免聚焦链接后 Enter 误答复。`base.md` 要求 select/input message 自包含，`chief.md` 要求方案决策先写主对话比较/推荐再发精简 message。
+
+**验证**：聚焦档。真实 stub 模型 + RPC 的 `test/server-interaction.test.ts` **12/12**（旧实现上 select/input message 断言 2 条红）；webapp 3 文件 **13/13**；webapp typecheck、构建通过；真实 Chromium `browser/question-message.spec.ts` **1/1**（Chat 卡片、Inbox、回答后工具详情；60 行探针确认 288px=40vh 且 scrollHeight>clientHeight，链接 Enter 不提交）；`check:prompts` **15/15**。独立 Test 通过，负向控制用错误期望 message 在目标字段失败，并用真实持久化行证明非恒真。`npm run typecheck` 仍为既有 12 条 Web UI/i18n 诊断，改动文件 0 条。
+
+**独立 Review/Test**：Review 三轮 **passed**（P3 聚焦链接 Enter 误答复已修并复审）；独立 Test **passed**（报告 `.dev/work/question-message-a-20261205/test-independent.md`）。
+
+**边界**：旧 `interactions.message = NULL` 不回填；旧 Pi tool call args 仍可在原工具记录查看。成员跨会话 resolved interaction 未新增 Chief 主频道独立历史入口；question 内链接仍是普通页面跳转。未跑全量套件（focused）；未在 Linux/其他浏览器复跑；prompt 只验证文本/结构，不证明模型运行时一定遵循。

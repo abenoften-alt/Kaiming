@@ -1,10 +1,12 @@
 import type { JSX } from 'react';
 import type { ContentBlock } from '../data/slot';
 import type { ToolGroup, ChatRow } from './transcript';
+import { parseArgs } from './transcript-model';
 import { StateGlyph, Icon } from '../design/Icon';
 import { MessageView } from './MessageView';
+import { QuestionMessage } from './QuestionMessage';
 import type { QueuedInput } from '../data/slot';
-import { useI18n } from '../i18n/I18nProvider';
+import { useI18n, type Translate } from '../i18n/I18nProvider';
 
 export interface TranscriptViewProps {
   readonly rows: readonly ChatRow[];
@@ -85,11 +87,54 @@ function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'too
   );
 }
 
+function textResult(group: ToolGroup, t: Translate): string {
+  return group.result === null
+    ? ''
+    : group.result.content.map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? t('chat.tool.imagePlaceholder') : '')).join('');
+}
+
+function questionArgs(group: ToolGroup): Record<string, unknown> | null {
+  const raw: unknown = group.callBlock?.arguments;
+  if (typeof raw === 'string') return parseArgs(raw);
+  if (typeof raw === 'object' && raw !== null) return raw as Record<string, unknown>;
+  return null;
+}
+
+function QuestionToolDetail({ group, args }: { readonly group: ToolGroup; readonly args: Record<string, unknown> }): JSX.Element {
+  const { t } = useI18n();
+  const title = typeof args['title'] === 'string' && args['title'] !== '' ? args['title'] : 'question';
+  const message = typeof args['message'] === 'string' ? args['message'] : '';
+  const options = Array.isArray(args['options'])
+    ? args['options'].filter((item): item is string => typeof item === 'string')
+    : [];
+  const resultText = textResult(group, t);
+  return (
+    <details className="tool-detail" data-testid="v6-question-tool">
+      <summary className="row t12 f2" style={{ gap: 6 }}>
+        <StateGlyph kind={group.result === null ? 'run' : group.result.isError === true ? 'block' : 'done'} size={12} />
+        <span className="mono b5">question</span>
+        <span className="ell sp">{title}</span>
+      </summary>
+      {message !== '' && <QuestionMessage text={message} />}
+      {options.length > 0 && (
+        <div className="question-tool-options">
+          {options.map((option, index) => <span key={`${String(index)}:${option}`}>{option}</span>)}
+        </div>
+      )}
+      {resultText !== '' && <pre className="pre tool-raw">{resultText.slice(0, 4000)}</pre>}
+    </details>
+  );
+}
+
 function ToolGroupDetail({ group }: { group: ToolGroup }): JSX.Element {
   const { t } = useI18n();
   const name = group.callBlock?.name ?? group.result?.toolName ?? 'tool';
+  if (name === 'question') {
+    const args = questionArgs(group);
+    if (args !== null) return <QuestionToolDetail group={group} args={args} />;
+  }
   const callText = group.callBlock?.arguments ?? '';
-  const resultText = group.result === null ? '' : group.result.content.map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? t('chat.tool.imagePlaceholder') : '')).join('');
+  const resultText = textResult(group, t);
   const summary = callText !== '' ? callText.replace(/\s+/g, ' ').slice(0, 120) : resultText.replace(/\s+/g, ' ').slice(0, 120);
   return (
     <details className="tool-detail">

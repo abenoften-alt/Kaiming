@@ -20,6 +20,8 @@ For questions you raise proactively to the user, use the built-in Pi question ex
 
 An interactive question MUST be a real `question` tool call. Never write `<question …>`, an `<options>` list, or tool-call JSON into assistant text: rendered text cannot be answered and reaches the user as ordinary chat.
 
+For a select or input question, the `message` must be self-contained: state the decision, its impact, the applicable trade-offs and the recommended option. Do not make the answer depend on assistant prose the user may not see; the interaction card is part of the question.
+
 Perform the applicable responsibilities according to the current Task's read-only/modify type and the applicable work scenario; do not treat self-checking as independent verification, and do not fabricate stages that do not apply. After the deliverable or the authority changes, re-check the affected parts; old results cannot prove new deliverables (D-04, D-08).
 
 Test division of labor follows D-05: the developer Agent builds in unit tests/TDD; the tester Agent preferentially performs end-to-end integration/E2E independently, validates APIs through the real interface chain, and validates the UI through real browser operations. Passing unit or Mock tests cannot replace end-to-end acceptance; report truthfully when the necessary environment is missing.

@@ -121,13 +121,13 @@ Review/Test checks are evidence only when actually run. A negative control is re
 
 ### question
 
-使用 [Pi v1.0.0 官方 question 扩展](https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/examples/extensions/question.ts) 的注册方式移植，extensionFactories 加载、pi.registerTool 一次、executionMode=sequential。浏览器版移除 TUI/custom 界面，参数对应通用原生交互：method=confirm/select/input、title、message?、options?、placeholder?；confirm 必需 message:string，select 必需 options:string[]。不增加业务确认类型。
+使用 [Pi v1.0.0 官方 question 扩展](https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/examples/extensions/question.ts) 的注册方式移植，extensionFactories 加载、pi.registerTool 一次、executionMode=sequential。浏览器版移除 TUI/custom 界面，参数对应通用原生交互：method=confirm/select/input、title、message?、options?、placeholder?；confirm 必需 message:string，select 必需 options:string[]；select/input 的 message 可选，但方案决策的 message 必须自包含，不能依赖用户看不到的 assistant 正文。不增加业务确认类型。
 
 ```json
 { "method": "select", "title": "是否把这条件记为待办？", "options": ["记下", "暂不记"] }
 ```
 
-execute 按 method 调用 ctx.ui.confirm/select/input，传入 signal，真实答复返回模型。UIAdapter 关联当前工具调用，接入层将 interactionId 放入模型可见返回；ctx.ui 原生返回类型不变。统一按 M5 经 WAL/主管通道展示和响应，无独立审批/恢复引擎。
+execute 按 method 调用 ctx.ui.confirm/select/input，传入 signal 和 message；select/input 的 message 放在 Pi 原样透传的第三参数 opts 中，confirm 仍用 message 第二参数。UIAdapter 从 opts 读取非空 message 写入 bridge.ask，因此 interaction 卡片和 Inbox 都能显示完整说明；不修改 Pi SDK 或 interactions schema。UIAdapter 关联当前工具调用，接入层将 interactionId 放入模型可见返回；ctx.ui 原生返回类型不变。统一按 M5 经 WAL/主管通道展示和响应，无独立审批/恢复引擎。
 
 ### project
 

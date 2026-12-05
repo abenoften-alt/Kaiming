@@ -178,7 +178,7 @@ const questionReply = (method: string, extra: Record<string, unknown>): StubRepl
 describe('interaction bridge', () => {
   it('asks through the real adapter, persists the question, and continues with the answer', async () => {
     const h = await harness([
-      questionReply('select', { options: ['加入', '暂不加入'] }),
+      questionReply('select', { message: '选择合并口径。\n\n- 方案 A：逐分支合并\n- 方案 B：队列合并\n\n推荐 A。', options: ['加入', '暂不加入'] }),
       { kind: 'text', text: '好的，按你说的办。' },
     ]);
 
@@ -192,7 +192,7 @@ describe('interaction bridge', () => {
 
     // The request is durable and visible in the snapshot: a reconnecting page sees it.
     const row = h.store.getInteraction(pending.interactionId);
-    expect(row).toMatchObject({ method: 'select', state: 'pending', inputId, sessionId: 's-chief' });
+    expect(row).toMatchObject({ method: 'select', state: 'pending', inputId, sessionId: 's-chief', message: '选择合并口径。\n\n- 方案 A：逐分支合并\n- 方案 B：队列合并\n\n推荐 A。' });
     expect(JSON.parse(row?.options ?? '[]')).toEqual(['加入', '暂不加入']);
 
     const prepared = await h.call('session.stream.prepare', { projectId: h.projectId, sessionId: 's-chief' });
@@ -217,6 +217,35 @@ describe('interaction bridge', () => {
     // The model really continued with the answer: the run's second turn produced text.
     const binding = h.store.getSessionBinding('s-chief');
     expect(binding?.piFile).toBeDefined();
+  }, 30_000);
+
+  it('persists an input message and placeholder through the adapter', async () => {
+    const h = await harness([
+      questionReply('input', { message: '请补充目标分支和验收边界。', placeholder: '目标分支' }),
+      { kind: 'text', text: '收到。' },
+    ]);
+
+    await h.call('session.input.submit', {
+      projectId: h.projectId,
+      sessionId: 's-chief',
+      content: [{ type: 'text', text: '开始输入' }],
+    });
+    const pending = await awaitPending(h.store, 's-chief');
+    expect(h.store.getInteraction(pending.interactionId)).toMatchObject({
+      method: 'input',
+      message: '请补充目标分支和验收边界。',
+      placeholder: '目标分支',
+    });
+
+    const answered = await h.call('interaction.respond', {
+      projectId: h.projectId,
+      chiefSessionId: 's-chief',
+      interactionId: pending.interactionId,
+      expectedRevision: pending.revision,
+      response: { value: 'main' },
+    });
+    expect(answered['error']).toBeUndefined();
+    await h.awaitRun();
   }, 30_000);
 
   it('never overwrites an answer and refuses a different one for the same interaction', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import type { PendingInteraction } from '../data/stream';
 import { responseFor, rowsFor } from './interaction-model';
+import { QuestionMessage } from './QuestionMessage';
 import { StateGlyph } from '../design/Icon';
 import { useI18n } from '../i18n/I18nProvider';
 
@@ -61,9 +62,10 @@ export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAn
       data-testid="question-panel"
       onKeyDown={(event) => {
         if (busy || doneEcho !== null) return;
+        const target = event.target as HTMLElement | null;
+        if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'SELECT')) return;
         if (event.key === 'Escape') { event.preventDefault(); onLater(); return; }
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-          if ((event.target as HTMLElement).tagName === 'INPUT') return;
           event.preventDefault();
           submitCurrent();
           return;
@@ -95,7 +97,7 @@ export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAn
         <button type="button" className="btn gh sm" onClick={onLater} disabled={busy}>{t('chat.answer.later')}</button>
       </div>
       <div className="b6" style={{ marginTop: 8 }}>{interaction.title}</div>
-      {interaction.message !== null && interaction.message !== '' && <p className="t13 f2" style={{ marginTop: 2 }}>{interaction.message}</p>}
+      {interaction.message !== null && interaction.message !== '' && <QuestionMessage text={interaction.message} className="t13 f2" />}
       {doneEcho !== null ? (
         <div className="t13 f2" style={{ marginTop: 8 }}>{t('chat.answer.delivered')}<b>{doneEcho}</b></div>
       ) : (
