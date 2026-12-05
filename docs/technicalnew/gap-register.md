@@ -1,6 +1,6 @@
 # 下一轮开发计划与缺口登记
 
-日期：2026-11-18（2026-11-22 增补 P3 安全沙箱与多任务并行路线；2026-12-02 增补 P2-3 受控合流待办）。本页是**下一轮开发路线图（P0 → P1 → P2 → P3）**、活动风险与历史缺口归档的唯一入口；实现证据见 [验证记录](validation.md)，产品验收标准见 [产品验收](../productnew/acceptance.md)。
+日期：2026-11-18（2026-11-22 增补 P3 安全沙箱与多任务并行路线；2026-12-02 增补 P2-3 受控合流待办；2026-12-04 增补 P2-4 ACP 外部会话后端待办并补充 P2-1 合规边界）。本页是**下一轮开发路线图（P0 → P1 → P2 → P3）**、活动风险与历史缺口归档的唯一入口；实现证据见 [验证记录](validation.md)，产品验收标准见 [产品验收](../productnew/acceptance.md)。
 
 维护规则：新增公开方法、删除界面入口、修正合同时同步本页；关闭一项时移入底部归档表并附提交或测试位置。
 
@@ -149,6 +149,8 @@
 
 #### P2-1：订阅账号 OAuth 接入（Claude Pro/Max、ChatGPT Plus/Pro，原 S8）
 
+**合规边界备注（2026-12-04 调研补充）**：Anthropic 已收紧消费级 Pro/Max OAuth 限制（禁止第三方编排器穿透消费级订阅 token，合规接入需用 Console API Key）；Google Antigravity 同样禁止抽取 OAuth token 或把官方 CLI 改装为裸模型代理。实施本项前须先复核各厂商最新条款，优先保留合规范围（如 API Key / 允许的官方方式）；需要合法复用本机已登录的 `agy`、`codex`、`gemini` 等官方编码 CLI 时，转入下方 **P2-4（ACP 会话后端适配）**。
+
 - **背景与代码基础**：
   - Pi 1.0.0 `ModelRuntime` 已内置 OAuth 登录、自动刷新与 `<agentDir>/auth.json` 存储，且 `src/runtime/pi-runtime.ts` 第 106 行已将 `authPath: join(this.defaults.agentDir, 'auth.json')` 传给 `ModelRuntime.create`。
   - 当前阻碍：设置页与 `config.save`（`src/server/methods.ts`、`src/runtime/provider-store.ts`）只支持“填 `baseUrl + api + apiKey` 写 `models.json` 并存 `providers` 表”；`saveModelAssignment`（`methods.ts` 第 568 行）校验 `store.getProvider(providerId)` 必须存在于 `providers` 表中。
@@ -216,6 +218,20 @@
   5. **入口顺序**：先有安全的查看/合流/重验证，再做看板推荐并行；不扩大当前 `session(op=spawn)` 的自动承诺。
 - **不做**：不给 developer 开放 `.git` 写权限；不新增“合流角色”；不自动解决语义冲突；不把 settler 改造成合流执行者；不在本项直接实现。
 - **验证档**：设计 Task 无验证档；后续实施为 `broad`，需独立 Review/Test，并包含“未经复核的静默 rebase/合流”和“脏主工作区被覆盖”的负向控制。
+
+#### P2-4：外部编码 Agent 的 ACP 会话后端适配（`agy` / `codex` / `gemini`，待设计，登记项）
+
+**状态**：待设计（2026-12-04）。当前 `docs/technicalnew/gap-register.md` 仅有 P2-1（Pi 直连 OAuth，未覆盖 ACP）；本项登记“在 Kaiming 内合法调用本机 `agy`、`codex`、`gemini` 等官方编码 CLI”的待实现路线，暂不实施。
+
+- **要解决的结果**：让用户在单人本地工作台中，无需抽离 OAuth token、也不篡改官方 runtime，就能把 Kaiming 的 Task 专业成员（Developer / Reviewer / Tester）无缝路由到本机已登录的 `agy acp`、`codex-acp`（`codex app-server`）或 `gemini --acp` 执行，并在前端模型配置与流式转录上保持与现有 Pi 后端一致的体验。
+- **设计必须先定的决策**：
+  1. **抽象层落点（核心红线）**：适配层落在 Kaiming 自己的 **`SessionHandle / RuntimeFactory` 会话执行层**（与 `PiRuntimeFactory` 并列，作为 `AcpSessionBackend`），**绝不**封装成 Pi 的 `Provider`（`stream(messages, tools)`）。后者会把官方 CLI 降格为无状态 Raw Model Proxy，既与 ACP 协议语义冲突，又直接违反 Antigravity Additional ToS Section 6 等官方条款。
+  2. **零凭据触碰与角色范围**：Kaiming 绝不读取、缓存或代理任何 OAuth token；仅检测并 spawn 本机未修改的官方二进制（如 `agy acp --stdio --sandbox --process-per-session`、`codex-acp`、`gemini --acp`）。首版仅对 Task 成员开放，Chief 留在 Pi（API Key）负责编排；消费级订阅后端默认独立限制并发（默认 `1`），团队/多人共享部署仅允许 API Key / Vertex AI 路径。
+  3. **领域工具与工作树闭环**：ACP `session/new` 传入 `cwd = task.workspacePath`，并通过 `mcpServers` 挂载一个仅绑定当前 `taskId + sessionId + role` 的轻量本地 MCP Server，暴露 `agent_report`、`question`、`task_get` 等 Kaiming 领域工具；文件读写与命令执行交给官方 CLI 原生 Loop。
+  4. **权限拦截与事后真值兜底**：默认不启用 `--dangerously-skip-permissions`；通过 ACP `session/request_permission` 按角色审批（例如 Reviewer 拒绝所有写入/破坏性操作，仅放行只读），并保留 Kaiming 宿主侧 Worktree 隔离、`git diff` 范围核验与提交门禁作为不可绕过的事后真值。
+  5. **生命周期与用量兼容**：会话恢复/中断映射为 `acpSessionId` + `session/load` / `session/cancel`（不强依赖 Pi JSONL 与 `INPUT_MARKER_CUSTOM_TYPE`）；上下文压缩由外部 Agent 内部处理（`compact()` 返回 `nothing`）；`usage-rollup` 允许外部后端用量缺省或标记估算。
+- **不做**：不做 Pi `Provider` 层的 ACP 伪装；不抽取或存储任何消费级订阅 OAuth token；不支持用个人消费级订阅搭多租户/共享推理网关；首版不把 Chief 迁到 ACP；不替 Claude Code 消费级订阅做 OAuth 穿透（Claude 走官方 Console API Key）；不在本项直接实现。
+- **验证档**：设计 Task 无验证档；后续实施为 `broad`（涉及运行时会话抽象、权限审批边界与成员报告闭环），需独立 Review/Test，并包含“Reviewer 收到写权限请求必被拒绝”、“未调 `agent_report` 仍按 `REPORT_MISSING` 失败”和“不读取/不外泄宿主机或 CLI 凭据”的负向控制。
 
 ---
 
