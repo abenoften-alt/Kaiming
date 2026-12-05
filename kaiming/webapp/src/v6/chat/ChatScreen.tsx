@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useI18n, type Translate } from '../i18n/I18nProvider';
 import type { ChiefSessionApi } from '../data/useSession';
 import { ContextMeter } from './ContextMeter';
@@ -74,6 +74,9 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
   const [recoveryTaskId, setRecoveryTaskId] = useState<string | null>(null);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  /** Synchronous tail intent: scroll events and ResizeObserver callbacks must not race React state. */
+  const followTailRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1279px)');
@@ -202,12 +205,49 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
     if (activeInteraction === null) setQuestionsHidden(false);
   }, [activeInteraction?.interactionId]);
 
-  useEffect(() => {
-    if (!atBottom) return;
+  // A new session starts at its tail; the previous session's manual scroll position must not leak.
+  useLayoutEffect(() => {
+    followTailRef.current = true;
+    lastScrollTopRef.current = 0;
+    setAtBottom(true);
+    const element = transcriptRef.current;
+    if (element !== null) element.scrollTop = element.scrollHeight;
+  }, [projectId, sessionId]);
+
+  const followTail = (behavior: ScrollBehavior = 'auto'): void => {
+    followTailRef.current = true;
+    setAtBottom(true);
+    const element = transcriptRef.current;
+    if (element === null) return;
+    if (behavior === 'smooth') element.scrollTo({ top: element.scrollHeight, behavior });
+    else element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+  };
+
+  // Streaming text grows inside one row, so rows.length alone never changes. A layout effect
+  // follows every committed row update before paint; the observer below catches async growth
+  // (images, Markdown layout) and container resizes from the composer/question panel.
+  useLayoutEffect(() => {
+    if (!followTailRef.current) return;
     const element = transcriptRef.current;
     if (element === null) return;
     element.scrollTop = element.scrollHeight;
-  }, [rows.length, session.slot.pending.length, session.slot.busy, atBottom]);
+    lastScrollTopRef.current = element.scrollTop;
+  }, [rows, session.slot.pending.length, session.slot.busy]);
+
+  useEffect(() => {
+    const element = transcriptRef.current;
+    const inner = element?.firstElementChild;
+    if (element === null || inner === null || inner === undefined) return;
+    const observer = new ResizeObserver(() => {
+      if (!followTailRef.current) return;
+      element.scrollTop = element.scrollHeight;
+      lastScrollTopRef.current = element.scrollTop;
+    });
+    observer.observe(element);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
 
   const openTask = async (taskId: string): Promise<void> => {
     const detail = await session.refreshTask(taskId);
@@ -405,7 +445,12 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         <div className="transcript" ref={transcriptRef} onScroll={() => {
           const element = transcriptRef.current;
           if (element === null) return;
-          setAtBottom(element.scrollHeight - element.scrollTop - element.clientHeight < 40);
+          const top = element.scrollTop;
+          const atTail = element.scrollHeight - top - element.clientHeight < 40;
+          if (top < lastScrollTopRef.current - 1) followTailRef.current = false;
+          else if (atTail) followTailRef.current = true;
+          lastScrollTopRef.current = top;
+          setAtBottom(atTail && followTailRef.current);
         }}>
           <div className="transcript-inner">
             {session.slot.hasEarlier && (
@@ -415,10 +460,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             <WorkingLine busy={session.slot.busy} />
             {task !== null && <TaskLive detail={task} pendingQuestions={pending.length} onOpen={() => setLedgerOpen(true)} onOpenMember={openMember} />}
             {!atBottom && (
-              <button type="button" className="scroll-latest" onClick={() => {
-                setAtBottom(true);
-                transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
-              }}>{t('chat.backToLatest')}</button>
+              <button type="button" className="scroll-latest" onClick={() => followTail('smooth')}>{t('chat.backToLatest')}</button>
             )}
             <div />
           </div>
@@ -463,7 +505,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
                 session.notify(inserted ? t('chat.seed.inserted') : t('chat.seed.kept'), inserted ? 'success' : 'info');
               }}
               onSubmit={async (text, attachments) => {
-                setAtBottom(true);
+                followTail();
                 try {
                   await session.submit(text, attachments);
                 } catch (error) {

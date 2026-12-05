@@ -679,3 +679,13 @@
 **独立 Review/Test**：Review 四轮 **passed**（P3 链接 Enter、input Escape 与 question onLink 已修并复审）；独立 Test **passed**（报告 `.dev/work/question-message-a-20261205/test-independent.md`）。
 
 **边界**：旧 `interactions.message = NULL` 不回填；旧 Pi tool call args 仍可在原工具记录查看。成员跨会话 resolved interaction 未新增 Chief 主频道独立历史入口；Inbox 普通 question 的链接仍按浏览器默认行为（Chat 卡片与历史详情已接入 `openChatLink`；成员来源问题的 worktree 相对路径按主 checkout 打开）。未跑全量套件（focused）；未在 Linux/其他浏览器复跑；prompt 只验证文本/结构，不证明模型运行时一定遵循。Prompt 按进程缓存，生效前需 build 并重启工作台。
+
+### 2026-12-05 · V6 chat 流式自动跟底
+
+**问题**：V6 的跟随 effect 只依赖 `rows.length`/pending/busy；流式文本在同一 row 内增高时依赖不变，内容增长不触发 scroll，视图停在旧位置。用户上滚 1–39px 时还会出现 `follow=false` 但 `atBottom=true`、没有“回到最新”按钮的死状态。
+
+**实现**：`ChatScreen.tsx` 用同步 `followTailRef` 记录尾部意图；`useLayoutEffect` 在 rows/pending/busy 提交后绘制前滚底；ResizeObserver 观察 transcript 容器与 `transcript-inner`，覆盖流式文本、Markdown/图片异步布局和 composer/question 面板尺寸变化。用户上滚（含 1–39px）立即释放并显示 `scroll-latest`，`atBottom = atTail && followTailRef`；点击或提交新输入同步回尾；切换 project/session 重置跟随并回到新会话尾部。classic 不变。
+
+**验证**：聚焦档。新增真实 V6 Chromium `browser/v6-scroll-follow.spec.ts` **1/1**；旧代码上同一采样出现大量增长帧尾部距离（432、454…1193），修复后 58 个增长帧 0 违规 / max gap 0；24px 轻上滚后内容继续增长而 scrollTop 不动、`scroll-latest` 可见，点击后 gap 回 0。相关 webapp **3 文件 / 13 用例**；webapp typecheck、构建通过。独立 Test 通过，负向控制用错误 gap 期望在目标值失败。Review 首轮 P2（轻上滚无回尾按钮）已修并复审通过。
+
+**边界**：只修 V6，classic 继续用 `createAutoscroll`；未跑全量套件；未在 Linux/Firefox/WebKit 或后台标签节流下复跑；session/project 切换、异步图片/Markdown/panel resize 仅静态核对；ResizeObserver 依赖现代 Chromium。
