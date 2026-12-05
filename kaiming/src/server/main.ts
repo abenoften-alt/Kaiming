@@ -33,6 +33,7 @@ import { SessionRegistry } from '../runtime/registry.ts';
 import { InputRunner } from '../runtime/runner.ts';
 import type { RunOutcome } from '../runtime/runner.ts';
 import { createSandboxRuntime, type SandboxMode } from '../runtime/os-sandbox.ts';
+import { disposeAndRemoveSession, sweepTempRoots } from '../runtime/temp-cleanup.ts';
 import { removeWorktree } from '../runtime/worktree.ts';
 import { reconcileWorkspaces } from '../runtime/workspace-reconcile.ts';
 import { isHiddenRawQuestionAnswerEvent } from '../runtime/raw-question.ts';
@@ -482,6 +483,9 @@ export async function startWorkbench(options: StartOptions): Promise<{
     compactSession: (sessionId) => runner.compactManually(sessionId),
     controlTask: (control) => runner.controlTask(control),
     forkSessionFile: (params) => factory.branchSessionFile(params),
+    cleanupSession: (sessionId) => {
+      disposeAndRemoveSession(registry, sandbox, sessionId);
+    },
     invalidate: (sessionId, entity, id) => {
       hub.publish(sessionId, { type: 'invalidate', entity, id });
     },
@@ -502,6 +506,24 @@ export async function startWorkbench(options: StartOptions): Promise<{
       return liveHistoryRead(handle.sessionManager, server.agentDir);
     },
   });
+
+  // Last-resort cleanup for idle temp roots of a long-lived workbench. Exact Task/Session cleanup
+  // already ran above; this catches interrupted or forgotten sessions without scanning SQLite rows.
+  const sweep = (): void => {
+    try {
+      const result = sweepTempRoots({ store, registry, sandbox });
+      if (result.removedSessions > 0 || result.removedTasks > 0) {
+        log(
+          `temp sweep: removed_sessions=${String(result.removedSessions)} ` +
+            `removed_tasks=${String(result.removedTasks)} skipped=${String(result.skipped)}`,
+        );
+      }
+    } catch (error) {
+      log(`temp sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  sweep();
+  setInterval(sweep, 30 * 60 * 1000).unref();
 
   /**
    * The MCP endpoint (product module external-agents): other coding agents call the same router in

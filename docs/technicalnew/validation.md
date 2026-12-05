@@ -689,3 +689,11 @@
 **验证**：聚焦档。新增真实 V6 Chromium `browser/v6-scroll-follow.spec.ts` **1/1**；旧代码上同一采样出现大量增长帧尾部距离（432、454…1193），修复后 58 个增长帧 0 违规 / max gap 0；24px 轻上滚后内容继续增长而 scrollTop 不动、`scroll-latest` 可见，点击后 gap 回 0。相关 webapp **3 文件 / 13 用例**；webapp typecheck、构建通过。独立 Test 通过，负向控制用错误 gap 期望在目标值失败。Review 首轮 P2（轻上滚无回尾按钮）已修并复审通过。
 
 **边界**：只修 V6，classic 继续用 `createAutoscroll`；未跑全量套件；未在 Linux/Firefox/WebKit 或后台标签节流下复跑；session/project 切换、异步图片/Markdown/panel resize 仅静态核对；ResizeObserver 依赖现代 Chromium。
+
+### 2026-12-05 · 沙箱共享缓存与 tempRoot 生命周期
+
+**问题**：`cacheRoots()` 漏掉 `~/.gradle`/`~/.m2` 等工具链目录，`BASE_ENV` 漏掉缓存变量，导致 prepdex/aibuss 会话把缓存复制到每会话 tempRoot；同时活进程内的 `s-*`/`t-*` 没有回收，服务长期运行后磁盘只增不减；OpenJDK 的 `java.io.tmpdir` 不认 `$TMPDIR`，C1 需在 prepdex 项目侧收口。
+
+**实现**：`createSandboxRuntime` 建 `${XDG_CACHE_HOME:-~/.cache}/kaiming-toolchains`（`KAIMING_TOOLCHAIN_CACHE_DIR` 可覆盖），只给 `workspace-write`/`workspace-write-git`；注入 Go/npm/pnpm/Playwright/Gradle 4 组；宿主 `KAIMING_SANDBOX_WRITABLE_ROOTS`/`KAIMING_SANDBOX_EXTRA_ENV`，privatePaths 后置优先，secret 硬拒绝。新增 `temp-cleanup.ts`：Task 终态、session delete/archive(true) 精确 dispose+删除；30 分钟 TTL 取 session 与 inputs（Task 合并成员 session）最新 `updatedAt`，跳过 processing/queued；执行前重建 tempDir。`store.getSession` 返回 `updatedAt`。
+
+**验证**：`test/os-sandbox.test.ts` **13/13**（真实内核：extra root 内 private 文件仍拒绝、删除 tempDir 后自动重建、角色缓存范围、环境 secret 硬拒绝）；`test/temp-cleanup.test.ts` **5/5**；`test/server-write.test.ts` **32/32**；全量 `npm test` **80 files / 838 tests passed**；源码 typecheck 无新增错误（webapp i18n 既有诊断未计入）。独立 Test **passed**：真实 `sandbox-exec` 下 3 个错误预期（private 可读、cancel 后目录存活、旧 session 时间清理）均失败，`KAIMING_SANDBOX_EXTRA_ENV` secret 拒绝与 `KAIMING_SANDBOX_WRITABLE_ROOTS`/worktree setup 合并经真实 child 通过，真实 SQLite TTL 通过；报告 `.dev/work/sandbox-cache-lifecycle-20261205/test-independent.md`。未在 Linux bwrap 复跑；prepdex C1 未在本仓库修改，prepdex 当前有 active Task `t-7f492bec977e`。

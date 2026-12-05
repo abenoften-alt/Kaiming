@@ -464,9 +464,10 @@ export function runWorktreeSetup(params: {
       script,
     });
   }
+  const basePolicy = sandboxPolicyFor('developer', params.layout.workspacePath, params.sandbox, params.taskId);
   const policy = {
-    ...sandboxPolicyFor('developer', params.layout.workspacePath, params.sandbox, params.taskId),
-    envAllowlist: ['KAIMING_MAIN_WORKTREE'],
+    ...basePolicy,
+    envAllowlist: [...new Set([...(basePolicy.envAllowlist ?? []), 'KAIMING_MAIN_WORKTREE'])],
   };
   const quoted = `'${script.replace(/'/g, `'\\''`)}'`;
   const result = executeSandboxedSync({

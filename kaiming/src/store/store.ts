@@ -2551,8 +2551,9 @@ export class Store {
     channel: string | null;
     archivedAt: string | null;
     revision: number;
+    updatedAt: string;
   } | undefined {
-    return this.stmt('SELECT id, projectId, roleId, specialization, cwd, configRef, currentTaskId, title, channel, archivedAt, revision FROM sessions WHERE id = ?',)
+    return this.stmt('SELECT id, projectId, roleId, specialization, cwd, configRef, currentTaskId, title, channel, archivedAt, revision, updatedAt FROM sessions WHERE id = ?',)
       .get(sessionId) as
       | {
           id: string;
@@ -2566,6 +2567,7 @@ export class Store {
           channel: string | null;
           archivedAt: string | null;
           revision: number;
+          updatedAt: string;
         }
       | undefined;
   }

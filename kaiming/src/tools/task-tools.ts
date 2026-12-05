@@ -68,6 +68,8 @@ export interface TaskToolContext {
   /** Host data/credential paths a worktree must never be created inside. */
   readonly privateDirs?: readonly string[];
   readonly sandbox?: SandboxRuntime;
+  /** Host cleanup for a terminal Task: dispose member instances, then remove their temp dirs. */
+  readonly cleanupTask?: (taskId: string) => void;
   /** Host control hook: stops the Task's own work before the final status is written. */
   readonly controlTask?: (params: {
     taskId: string;
@@ -917,6 +919,11 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
             // The completed record is still truthful; the residual remains visible to A2b.
           }
         }
+      }
+      try {
+        context.cleanupTask?.(task.id);
+      } catch {
+        // Temp cleanup is best-effort; the completed Task must not be turned into a failure.
       }
       return ok(`Task ${task.id} completed`, {
         taskId: task.id,

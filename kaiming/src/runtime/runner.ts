@@ -23,6 +23,7 @@ import {
   sandboxPolicyFor,
   type SandboxRuntime,
 } from './os-sandbox.ts';
+import { cleanupTaskTemp } from './temp-cleanup.ts';
 import {
   assembleSystemPrompt,
   isPromptRoleId,
@@ -693,6 +694,7 @@ export class InputRunner {
           inputId: live?.inputId ?? input.inputId,
           serverWorkDir: live?.serverWorkDir ?? serverWorkDir,
           controlTask: (control) => this.controlTask(control),
+          cleanupTask: (taskId) => this.cleanupTerminalTask(taskId),
           ...(currentTaskId != null ? { currentTaskId } : {}),
         };
       };
@@ -1186,8 +1188,12 @@ export class InputRunner {
     if (params.command === 'resume') {
       return intent;
     }
-    if (intent.status === 'paused' || intent.status === 'cancelled') {
-      // Nothing was unfinished, so the intent is already final.
+    if (intent.status === 'cancelled') {
+      if (params.command === 'cancel') this.cleanupTerminalTask(params.taskId);
+      return intent;
+    }
+    if (intent.status === 'paused') {
+      // Pause keeps the member temp roots for a resume; only a terminal status releases them.
       return intent;
     }
     for (const member of this.options.store.listTaskSessions(params.taskId)) {
@@ -1207,10 +1213,22 @@ export class InputRunner {
         reason: `the Task was asked to ${params.command}`,
       });
     }
-    return this.options.store.finalizeControl({
+    const result = this.options.store.finalizeControl({
       taskId: params.taskId,
       status: params.command === 'pause' ? 'paused' : 'cancelled',
     });
+    if (params.command === 'cancel') this.cleanupTerminalTask(params.taskId);
+    return result;
+  }
+
+  /** Best-effort cleanup after a Task can no longer run; never changes the Task's final status. */
+  private cleanupTerminalTask(taskId: string): void {
+    if (this.options.sandbox === undefined) return;
+    try {
+      cleanupTaskTemp(this.options.store, this.options.registry, this.options.sandbox, taskId);
+    } catch {
+      // A failed removal is a residual temp dir, not a failed completion or cancellation.
+    }
   }
 
   /**

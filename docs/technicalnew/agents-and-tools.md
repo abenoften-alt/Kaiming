@@ -27,6 +27,8 @@
 
 **P3-1 OS 执行沙箱（已实现）**：`KAIMING_SANDBOX=auto|strict|off` 是服务端启动环境变量（默认 auto，重启后生效）。`auto`/`strict` 在缺少 macOS `sandbox-exec` / Linux `bwrap` 或启动探针失败时 Fail-Closed 拒绝 bash，绝不静默降级；只有显式 `off` 允许无沙箱执行并在当前工作/会话详情标「保护已关闭」。`auto` 放行 Docker socket，`strict` 禁止；两者都保留网络与 SSH agent，唯一差异是 Docker。角色边界：主管项目与 `.git` 只读；设计/开发/测试工作区可写、`.git` 只读；结算 `.git` 可写、hooks 只读；审核/调查/read Task/paused 无 bash。私有数据目录、credential dir 与实际加载的工作台 `.env` 精确禁读/写，仅 `agentDir/work` 只读；子进程环境按 allowlist 清洗（去掉口令、provider key、`PI_SESSION_FILE`）。实时状态由启动探针经 `session.get` / `session.stream.prepare` 返回，历史 `effectiveConfig.sandbox` 只作审计，不能驱动实时徽标。这是本机文件系统边界，不是恶意代码隔离：不可信仓库使用容器/VM/独立用户。
 
+**P3-1a 共享工具链缓存与 tempRoot 生命周期（已实现）**：服务启动建单一共享根 `${XDG_CACHE_HOME:-~/.cache}/kaiming-toolchains`（`KAIMING_TOOLCHAIN_CACHE_DIR` 可覆盖），只对 `workspace-write` 与 `workspace-write-git` 可写；`read-only` 角色不加。默认注入 Go（`GOMODCACHE`/`GOCACHE`）、npm/pnpm（`npm_config_cache`、`npm_config_store_dir`、`pnpm_config_store_dir/cache_dir/state_dir`）、Playwright（`PLAYWRIGHT_BROWSERS_PATH`）、Gradle（`GRADLE_USER_HOME`、`GRADLE_OPTS=-Dorg.gradle.daemon=false`）；`XDG_CACHE_HOME` 指向共享根，不设置 `XDG_CONFIG_HOME`/`XDG_DATA_HOME`。宿主可用 `KAIMING_SANDBOX_WRITABLE_ROOTS`（绝对、已存在、`privatePaths` 后置优先）与 `KAIMING_SANDBOX_EXTRA_ENV`（变量名白名单，值来自宿主 `.env`）扩展；secret 名称即使列入 allowlist 也硬拒绝。共享根只放缓存，不混入宿主 `~/.gradle`/`~/.m2` 配置。显式传入 `tempRoot` 且未给 `cacheRoot` 的测试/嵌入调用把缓存放在 `tempRoot/toolchains`；正式 Server 不传 `tempRoot`，使用持久默认根。Task 终态、`session.delete`、`session.archive(true)` 先 dispose 再删对应 `tempRoot/<s-*|t-*>`；30 分钟 TTL 取 session/input（Task 还要合并成员 session）最新 `updatedAt`，扫 idle 目录并跳过 `processing/queued`；`executeInSandbox` 执行前重建被删的 tempDir。真实内核证据见验证记录 2026-12-05 条目。
+
 
 ## G2 模型工具
 

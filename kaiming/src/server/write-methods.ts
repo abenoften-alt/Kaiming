@@ -58,10 +58,19 @@ export interface WriteMethodsOptions {
     expectedRevision: number;
     command: 'pause' | 'resume' | 'cancel';
   }) => Promise<{ readonly status: string; readonly revision: number; readonly currentSessionIds: readonly string[] }>;
+  /** Host cleanup after a session is deleted or archived; best-effort and never fails the write. */
+  readonly cleanupSession?: (sessionId: string) => void;
 }
 
 export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOptions): void {
   const { store } = options;
+  const cleanupSession = (sessionId: string): void => {
+    try {
+      options.cleanupSession?.(sessionId);
+    } catch {
+      // The Session row is already deleted/archived; a failed temp removal is a residual only.
+    }
+  };
 
   router.register('session.input.submit', {
     write: true,
@@ -380,6 +389,7 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
       }
       options.invalidate?.(sessionId, 'session', sessionId);
       store.deleteSession({ sessionId, expectedRevision });
+      cleanupSession(sessionId);
       return { sessionId, deleted: true };
     },
   });
@@ -399,6 +409,7 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
         throw new RpcError('NOT_FOUND', `session ${sessionId} does not exist in this project`, { sessionId });
       }
       const updated = store.archiveSession({ sessionId, expectedRevision, archived });
+      if (archived) cleanupSession(sessionId);
       options.invalidate?.(sessionId, 'session', sessionId);
       return { sessionId, ...updated };
     },

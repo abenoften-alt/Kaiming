@@ -76,31 +76,74 @@ describe('sandbox policy and environment', () => {
     expect(env['GIT_TERMINAL_PROMPT']).toBe('0');
   });
 
-  it('maps the chief read-only, development workspace and settler git scopes', async () => {
+  it('injects the shared toolchain environment while hard-denying secrets', () => {
+    const env = sandboxEnvironment(
+      {
+        CUSTOM_CACHE: '/opt/custom-cache',
+        GRADLE_OPTS: '-Xmx1g',
+        TMPDIR: '/host-tmp',
+        KAIMING_ACCESS_PASSWORD: 'secret',
+        OPENAI_API_KEY: 'sk-secret',
+      },
+      policy({
+        envAllowlist: ['CUSTOM_CACHE', 'KAIMING_ACCESS_PASSWORD', 'OPENAI_API_KEY', 'TMPDIR'],
+        toolchainEnv: {
+          XDG_CACHE_HOME: '/cache/root',
+          GOMODCACHE: '/cache/root/go/mod',
+          GRADLE_USER_HOME: '/cache/root/gradle',
+          GRADLE_OPTS: '-Dorg.gradle.daemon=false',
+        },
+      }),
+    );
+    expect(env['CUSTOM_CACHE']).toBe('/opt/custom-cache');
+    expect(env['XDG_CACHE_HOME']).toBe('/cache/root');
+    expect(env['GOMODCACHE']).toBe('/cache/root/go/mod');
+    expect(env['GRADLE_USER_HOME']).toBe('/cache/root/gradle');
+    expect(env['GRADLE_OPTS']).toBe('-Xmx1g -Dorg.gradle.daemon=false');
+    expect(env['TMPDIR']).toBe('/tmp/kaiming-test');
+    expect(env['KAIMING_ACCESS_PASSWORD']).toBeUndefined();
+    expect(env['OPENAI_API_KEY']).toBeUndefined();
+  });
+
+  it('maps cache and host extra roots only to workspace-write roles', async () => {
     const dataDir = join(root(), 'data');
     const project = join(root(), 'project');
     const agentDir = join(root(), 'agent');
+    const cacheRoot = join(root(), 'cache');
+    const extraRoot = join(root(), 'extra');
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(project, { recursive: true });
     mkdirSync(agentDir, { recursive: true });
+    mkdirSync(extraRoot, { recursive: true });
     const runtime = await createSandboxRuntime({
       dataDir,
       agentDir,
       tempRoot: join(root(), 'tmp'),
+      cacheRoot,
+      extraWritableRoots: [extraRoot],
+      extraEnvKeys: ['CUSTOM_CACHE'],
       mode: 'off',
     });
     const chief = sandboxPolicyFor('chief', project, runtime, 'chief-1');
     expect(chief.kind).toBe('read-only');
     expect(chief.writableRoots).toEqual([chief.tempDir]);
+    expect(chief.writableRoots).not.toContain(realpathSync(cacheRoot));
+    expect(chief.writableRoots).not.toContain(realpathSync(extraRoot));
     expect(chief.privatePaths).toEqual(expect.arrayContaining([expect.stringContaining('data')]));
 
     const developer = sandboxPolicyFor('developer', project, runtime, 'dev-1');
     expect(developer.kind).toBe('workspace-write');
     expect(developer.writableRoots).toEqual(expect.arrayContaining([realpathSync(project)]));
+    expect(developer.writableRoots).toEqual(expect.arrayContaining([realpathSync(cacheRoot)]));
+    expect(developer.writableRoots).toEqual(expect.arrayContaining([realpathSync(extraRoot)]));
+    expect(developer.envAllowlist).toEqual(expect.arrayContaining(['CUSTOM_CACHE']));
     expect(developer.readOnlySubpaths).toEqual([]);
 
     const settler = sandboxPolicyFor('settler', project, runtime, 'set-1');
+    expect(settler.kind).toBe('workspace-write-git');
     expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(project)]));
+    expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(cacheRoot)]));
+    expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(extraRoot)]));
   });
 
   it('fails closed on a missing backend and only off is unsandboxed', async () => {
@@ -174,6 +217,43 @@ describe.skipIf(realBackend === 'none')('real kernel boundary', () => {
     expect(await run(`touch ${JSON.stringify(join(project, 'evil.ts'))}`)).not.toBe(0);
     expect(await run(`touch ${JSON.stringify(join(chief.tempDir, 'ok'))}`)).toBe(0);
     expect(await run('pwd')).toBe(0);
+  });
+
+  it('keeps private files inside an extra root read-only and recreates a deleted temp dir', async () => {
+    const base = root();
+    const dataDir = join(base, 'data');
+    const agentDir = join(base, 'agent');
+    const project = join(base, 'project');
+    const extraRoot = join(base, 'extra');
+    const envFile = join(extraRoot, 'secret.env');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(agentDir, { recursive: true });
+    mkdirSync(project, { recursive: true });
+    mkdirSync(extraRoot, { recursive: true });
+    writeFileSync(envFile, 'PRIVATE=1\n');
+    const runtime = await createSandboxRuntime({
+      dataDir,
+      agentDir,
+      envFile,
+      tempRoot: join(base, 'tmp'),
+      cacheRoot: join(base, 'cache'),
+      extraWritableRoots: [extraRoot],
+      mode: 'auto',
+    });
+    const developer = sandboxPolicyFor('developer', project, runtime, 'dev-extra');
+    const operations = createSandboxedBashOperations(developer);
+    const run = async (command: string): Promise<number | null> => {
+      const result = await operations.exec(command, project, {
+        onData: () => undefined,
+        timeout: 10,
+      });
+      return result.exitCode;
+    };
+    expect(await run(`touch ${JSON.stringify(join(extraRoot, 'allowed'))}`)).toBe(0);
+    expect(await run(`cat ${JSON.stringify(envFile)}`)).not.toBe(0);
+    expect(await run(`touch ${JSON.stringify(envFile)}`)).not.toBe(0);
+    rmSync(developer.tempDir, { recursive: true, force: true });
+    expect(await run('touch "$TMPDIR/recreated"')).toBe(0);
   });
 
   it('keeps a business .env readable while the loaded workbench .env stays private', async () => {

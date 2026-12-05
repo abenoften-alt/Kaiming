@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { getShellConfig, type BashOperations } from '@earendil-works/pi-coding-agent';
 
 export type SandboxMode = 'auto' | 'strict' | 'off';
@@ -48,7 +48,8 @@ export interface SandboxPolicy {
   readonly readOnlySubpaths: readonly string[];
   readonly tempDir: string;
   readonly allowDockerSocket: boolean;
-  /** Explicit non-secret variables a host-owned setup command may receive. */
+  /** Host-owned environment pointing at the shared, disposable toolchain cache. */
+  readonly toolchainEnv?: Readonly<Record<string, string>>;
   readonly envAllowlist?: readonly string[];
   readonly allowSshAgent: boolean;
   /** Structural slot only: this layer is not an egress control. */
@@ -63,16 +64,24 @@ export interface SandboxRuntime {
   readonly dataDir: string;
   readonly agentDir: string;
   readonly tempRoot: string;
+  /** Persistent shared cache root; never a private path. */
+  readonly cacheRoot: string;
+  /** Host-configured additional writable roots; workspace-write roles only. */
+  readonly extraWritableRoots: readonly string[];
+  /** Host-configured non-secret environment keys to pass through from the loaded .env. */
+  readonly extraEnvKeys: readonly string[];
   readonly envFile?: string;
   readonly shellPath?: string;
 }
-
 export interface SandboxRuntimeOptions {
   readonly dataDir: string;
   readonly agentDir: string;
   readonly envFile?: string;
   readonly mode?: SandboxMode;
   readonly tempRoot?: string;
+  readonly cacheRoot?: string;
+  readonly extraWritableRoots?: readonly string[];
+  readonly extraEnvKeys?: readonly string[];
   readonly shellPath?: string;
   readonly backend?: SandboxBackend;
 }
@@ -122,6 +131,16 @@ const BASE_ENV = new Set([
   'JAVA_HOME',
   'MAVEN_HOME',
   'GRADLE_HOME',
+  'GRADLE_USER_HOME',
+  'GRADLE_OPTS',
+  'GOMODCACHE',
+  'GOCACHE',
+  'PLAYWRIGHT_BROWSERS_PATH',
+  'npm_config_cache',
+  'npm_config_store_dir',
+  'pnpm_config_store_dir',
+  'pnpm_config_cache_dir',
+  'pnpm_config_state_dir',
   'PNPM_HOME',
   'NVM_DIR',
   'BUN_INSTALL',
@@ -139,6 +158,36 @@ const BASE_ENV = new Set([
   'no_proxy',
 ]);
 const BASE_ENV_PREFIX = ['LC_', 'XDG_'];
+
+/**
+ * Secrets never travel through the host-passed environment, even if an operator lists one in
+ * KAIMING_SANDBOX_EXTRA_ENV. The allowlist is a capability, not a permission to leak credentials.
+ */
+const SECRET_ENV = new Set([
+  'KAIMING_ACCESS_PASSWORD',
+  'KAIMING_SANDBOX_EXTRA_ENV',
+  'KAIMING_SANDBOX_WRITABLE_ROOTS',
+  'KAIMING_TOOLCHAIN_CACHE_DIR',
+  'PI_SESSION_FILE',
+  'NPM_CONFIG__AUTH',
+  'NPM_CONFIG__AUTHTOKEN',
+]);
+const SECRET_ENV_SUFFIX = /(^|_)(API_KEY|TOKEN|SECRET|PASSWORD)$/;
+
+function isSecretEnv(key: string): boolean {
+  return SECRET_ENV.has(key) || SECRET_ENV_SUFFIX.test(key);
+}
+
+const TOOLCHAIN_SUBDIRS = [
+  'go/mod',
+  'go/build',
+  'npm',
+  'pnpm/store',
+  'pnpm/cache',
+  'pnpm/state',
+  'playwright',
+  'gradle',
+] as const;
 
 /** Read the mode from the service environment; an invalid value is reported as auto. */
 export function resolveSandboxMode(value = process.env['KAIMING_SANDBOX']): SandboxMode {
@@ -200,15 +249,71 @@ function canonical(path: string): string {
 }
 
 /** Cache roots that are safe to keep writable for normal development toolchains. */
-function cacheRoots(): string[] {
+function cacheRoots(runtime: SandboxRuntime): string[] {
   const candidates = [
     join(homedir(), '.npm'),
     join(homedir(), '.cache'),
     join(homedir(), '.pnpm-store'),
     process.env['XDG_CACHE_HOME'],
+    runtime.cacheRoot,
   ];
   return [...new Set(candidates.filter((path): path is string => path !== undefined && path !== ''))]
     .filter((path) => existsSync(path) && isDirectory(path));
+}
+
+/** The persistent shared root; the service may override it explicitly for deployment. */
+export function defaultToolchainCacheRoot(): string {
+  const configured = process.env['KAIMING_TOOLCHAIN_CACHE_DIR']?.trim();
+  if (configured !== undefined && configured !== '') {
+    if (!isAbsolute(configured)) {
+      throw new Error('KAIMING_TOOLCHAIN_CACHE_DIR must be an absolute path');
+    }
+    return resolve(configured);
+  }
+  const xdg = process.env['XDG_CACHE_HOME']?.trim();
+  const base = xdg !== undefined && xdg !== '' ? resolve(xdg) : join(homedir(), '.cache');
+  return join(base, 'kaiming-toolchains');
+}
+
+function listEnvValue(value: string | undefined): string[] {
+  if (value === undefined) return [];
+  return [...new Set(value.split(',').map((entry) => entry.trim()).filter((entry) => entry !== ''))];
+}
+
+function extraEnvKeys(value: string | undefined): string[] {
+  return listEnvValue(value).filter((key) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
+}
+
+function extraWritableRoots(
+  values: readonly string[],
+  privatePaths: readonly string[],
+): string[] {
+  const roots: string[] = [];
+  for (const value of values) {
+    if (!isAbsolute(value)) continue;
+    const path = canonical(value);
+    if (!isDirectory(path)) continue;
+    if (privatePaths.some((privatePath) => within(path, privatePath))) continue;
+    roots.push(path);
+  }
+  return [...new Set(roots)];
+}
+
+function toolchainEnvFor(cacheRoot: string): Readonly<Record<string, string>> {
+  const path = (...parts: string[]): string => join(cacheRoot, ...parts);
+  return {
+    XDG_CACHE_HOME: cacheRoot,
+    GOMODCACHE: path('go', 'mod'),
+    GOCACHE: path('go', 'build'),
+    npm_config_cache: path('npm'),
+    npm_config_store_dir: path('pnpm', 'store'),
+    pnpm_config_store_dir: path('pnpm', 'store'),
+    pnpm_config_cache_dir: path('pnpm', 'cache'),
+    pnpm_config_state_dir: path('pnpm', 'state'),
+    PLAYWRIGHT_BROWSERS_PATH: path('playwright'),
+    GRADLE_USER_HOME: path('gradle'),
+    GRADLE_OPTS: '-Dorg.gradle.daemon=false',
+  };
 }
 
 /** The git dirs a project writes through; linked worktrees also have a common dir. */
@@ -271,6 +376,8 @@ export function sandboxPolicyFor(
     tempDir,
     allowSshAgent: true,
     networkAccess: 'allow' as const,
+    toolchainEnv: toolchainEnvFor(runtime.cacheRoot),
+    envAllowlist: runtime.extraEnvKeys,
   };
   if (roleId === 'chief') {
     return {
@@ -294,7 +401,8 @@ export function sandboxPolicyFor(
         ...(gitDir !== null ? [gitDir] : []),
         ...(commonDir !== null ? [commonDir] : []),
         tempDir,
-        ...cacheRoots(),
+        ...cacheRoots(runtime),
+        ...runtime.extraWritableRoots,
       ].map(canonical),
       readOnlySubpaths: hooks,
       allowDockerSocket: runtime.mode !== 'strict',
@@ -305,7 +413,7 @@ export function sandboxPolicyFor(
     return {
       ...base,
       kind: 'workspace-write',
-      writableRoots: [projectCwd, tempDir, ...cacheRoots()].map(canonical),
+      writableRoots: [projectCwd, tempDir, ...cacheRoots(runtime), ...runtime.extraWritableRoots].map(canonical),
       readOnlySubpaths: [gitDir, commonDir]
         .filter((path): path is string => path !== null)
         .map(canonical),
@@ -326,7 +434,7 @@ export function sandboxPolicyFor(
 export function sandboxEnvironment(base: NodeJS.ProcessEnv, policy: SandboxPolicy): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) {
-    if (value === undefined) continue;
+    if (value === undefined || isSecretEnv(key)) continue;
     if (!BASE_ENV.has(key) && !BASE_ENV_PREFIX.some((prefix) => key.startsWith(prefix)) && !(policy.envAllowlist ?? []).includes(key)) continue;
     if (key === 'DOCKER_HOST' && !policy.allowDockerSocket) continue;
     if (key === 'SSH_AUTH_SOCK' && !policy.allowSshAgent) continue;
@@ -338,6 +446,14 @@ export function sandboxEnvironment(base: NodeJS.ProcessEnv, policy: SandboxPolic
   env['GIT_TERMINAL_PROMPT'] = '0';
   if (policy.kind === 'workspace-write' || policy.kind === 'workspace-write-git') {
     env['GIT_OPTIONAL_LOCKS'] = '0';
+  }
+  for (const [key, value] of Object.entries(policy.toolchainEnv ?? {})) {
+    if (isSecretEnv(key)) continue;
+    if (key === 'GRADLE_OPTS' && env['GRADLE_OPTS'] !== undefined && env['GRADLE_OPTS'] !== '') {
+      env[key] = `${env['GRADLE_OPTS']} ${value}`;
+    } else {
+      env[key] = value;
+    }
   }
   return env;
 }
@@ -541,6 +657,16 @@ function waitForChildProcess(child: ReturnType<typeof spawn>): Promise<number | 
     child.once('close', onClose);
   });
 }
+/** Recreate a temp dir that a TTL sweep or an earlier cleanup removed from under a cached policy. */
+function ensurePolicyTempDir(policy: SandboxPolicy): Error | null {
+  try {
+    mkdirSync(policy.tempDir, { recursive: true, mode: 0o700 });
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
 /** Execute one command inside the selected OS sandbox. */
 const executeInSandbox: SandboxExecutor = (
   policy,
@@ -553,6 +679,11 @@ const executeInSandbox: SandboxExecutor = (
     const timeoutMs = resolveTimeoutMs(options.timeout ?? DEFAULT_TIMEOUT_SECONDS);
     if (options.signal?.aborted) {
       reject(new Error('aborted'));
+      return;
+    }
+    const tempError = ensurePolicyTempDir(policy);
+    if (tempError !== null) {
+      reject(tempError);
       return;
     }
     if (!existsSync(cwd)) {
@@ -645,6 +776,10 @@ export function executeSandboxedSync(params: {
   readonly timeoutSeconds?: number;
   readonly backend?: SandboxBackend;
 }): { readonly exitCode: number; readonly stderr: string } {
+  const tempError = ensurePolicyTempDir(params.policy);
+  if (tempError !== null) {
+    return { exitCode: 1, stderr: tempError.message };
+  }
   const built = sandboxCommand(params.policy, params.command, params.backend ?? detectSandboxBackend());
   try {
     const result = spawnSync(built.file, built.args, {
@@ -747,6 +882,21 @@ export async function createSandboxRuntime(options: SandboxRuntimeOptions): Prom
       ].map(canonical),
     ),
   ];
+  const cacheRoot = canonical(
+    options.cacheRoot ?? (options.tempRoot !== undefined ? join(options.tempRoot, 'toolchains') : defaultToolchainCacheRoot()),
+  );
+  if (privatePaths.some((path) => within(cacheRoot, path) || within(path, cacheRoot))) {
+    throw new Error('the toolchain cache root must not overlap a private path');
+  }
+  mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+  for (const subdir of TOOLCHAIN_SUBDIRS) {
+    mkdirSync(join(cacheRoot, subdir), { recursive: true, mode: 0o700 });
+  }
+  const extraRoots = extraWritableRoots(
+    options.extraWritableRoots ?? listEnvValue(process.env['KAIMING_SANDBOX_WRITABLE_ROOTS']),
+    privatePaths,
+  );
+  const extraKeys = options.extraEnvKeys ?? extraEnvKeys(process.env['KAIMING_SANDBOX_EXTRA_ENV']);
   const status =
     mode === 'off'
       ? { mode, backend: 'none' as const, active: false, reason: 'protection is off (KAIMING_SANDBOX=off)' }
@@ -759,6 +909,9 @@ export async function createSandboxRuntime(options: SandboxRuntimeOptions): Prom
     dataDir,
     agentDir,
     tempRoot,
+    cacheRoot,
+    extraWritableRoots: extraRoots,
+    extraEnvKeys: extraKeys,
     ...(options.envFile !== undefined ? { envFile: canonical(options.envFile) } : {}),
     ...(options.shellPath !== undefined ? { shellPath: options.shellPath } : {}),
   };

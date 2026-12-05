@@ -47,7 +47,7 @@ interface Harness {
 /** A workbench wired like the entry point: store, runner, worker (unless the test drives it), HTTP. */
 async function harness(
   replies: readonly StubReply[] = [],
-  options: { startWorker?: boolean; sessionExtras?: RunnerOptions['sessionExtras'] } = {},
+  options: { startWorker?: boolean; sessionExtras?: RunnerOptions['sessionExtras']; cleanupSession?: (sessionId: string) => void } = {},
 ): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'kaiming-write-'));
   const projectRoot = join(root, 'project');
@@ -111,6 +111,7 @@ async function harness(
     compactSession: (sessionId) => runner.compactManually(sessionId),
     controlTask: (control) => runner.controlTask(control),
     forkSessionFile: (params) => factory.branchSessionFile(params),
+    ...(options.cleanupSession !== undefined ? { cleanupSession: options.cleanupSession } : {}),
     invalidate: (sessionId, entity, id) => invalidations.push({ sessionId, entity, id }),
   });
   const workbench = createWorkbenchServer({ store, auth, router });
@@ -730,6 +731,29 @@ describe('step wake on non-run transitions (C8)', () => {
     expect(errorCode(stale.body)).toBe('VERSION_CONFLICT');
     expect(h.store.getSession(spareId)).toBeDefined();
   }, 30_000);
+
+  it('notifies host cleanup after session delete and archive', async () => {
+    const cleaned: string[] = [];
+    const h = await harness([], { startWorker: false, cleanupSession: (id) => cleaned.push(id) });
+    const created = await h.call('session.create', { projectId: h.projectId });
+    const fresh = resultOf<{ session: { sessionId: string } }>(created.body).session.sessionId;
+    const deleted = await h.call('session.cleanup', {
+      projectId: h.projectId,
+      sessionId: fresh,
+      expectedRevision: h.store.getSession(fresh)?.revision ?? 1,
+    });
+    expect(deleted.status).toBe(200);
+    expect(cleaned).toContain(fresh);
+
+    const archived = await h.call('session.archive', {
+      projectId: h.projectId,
+      sessionId: 's-chief',
+      expectedRevision: h.store.getSession('s-chief')?.revision ?? 1,
+      archived: true,
+    });
+    expect(archived.status).toBe(200);
+    expect(cleaned).toContain('s-chief');
+  });
 
   it('archives and restores a settled conversation without deleting it', async () => {
     const h = await harness();
