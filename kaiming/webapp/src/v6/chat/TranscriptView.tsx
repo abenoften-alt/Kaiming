@@ -32,7 +32,7 @@ export function TranscriptView({ rows, queued, pendingEcho, onCancelQueued, onOp
         if (row.kind === 'task-event') {
           return <TaskEventRow key={row.key} event={row} onOpenTask={onOpenTask} />;
         }
-        return <ToolActivityRow key={row.key} activity={row} />;
+        return <ToolActivityRow key={row.key} activity={row} onLink={onLink} />;
       })}
       {pendingEcho !== null && (
         <div className="message user">
@@ -69,7 +69,7 @@ function TaskEventRow({ event, onOpenTask }: { event: Extract<ChatRow, { kind: '
   );
 }
 
-function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'tool-activity' }> }): JSX.Element {
+function ToolActivityRow({ activity, onLink }: { activity: Extract<ChatRow, { kind: 'tool-activity' }>; onLink?: (href: string) => boolean }): JSX.Element {
   const { t } = useI18n();
   return (
     <details className="activity" data-testid="v6-tool-activity">
@@ -81,7 +81,7 @@ function ToolActivityRow({ activity }: { activity: Extract<ChatRow, { kind: 'too
         {activity.duration !== null && <span className="mono t11 f3">{activity.duration}</span>}
       </summary>
       <div className="activity-body">
-        {activity.groups.map((group) => <ToolGroupDetail key={group.key} group={group} />)}
+        {activity.groups.map((group) => <ToolGroupDetail key={group.key} group={group} onLink={onLink} />)}
       </div>
     </details>
   );
@@ -100,7 +100,7 @@ function questionArgs(group: ToolGroup): Record<string, unknown> | null {
   return null;
 }
 
-function QuestionToolDetail({ group, args }: { readonly group: ToolGroup; readonly args: Record<string, unknown> }): JSX.Element {
+function QuestionToolDetail({ group, args, onLink }: { readonly group: ToolGroup; readonly args: Record<string, unknown>; readonly onLink?: (href: string) => boolean }): JSX.Element {
   const { t } = useI18n();
   const title = typeof args['title'] === 'string' && args['title'] !== '' ? args['title'] : 'question';
   const message = typeof args['message'] === 'string' ? args['message'] : '';
@@ -115,7 +115,7 @@ function QuestionToolDetail({ group, args }: { readonly group: ToolGroup; readon
         <span className="mono b5">question</span>
         <span className="ell sp">{title}</span>
       </summary>
-      {message !== '' && <QuestionMessage text={message} />}
+      {message !== '' && <QuestionMessage text={message} onLink={onLink} />}
       {options.length > 0 && (
         <div className="question-tool-options">
           {options.map((option, index) => <span key={`${String(index)}:${option}`}>{option}</span>)}
@@ -126,12 +126,12 @@ function QuestionToolDetail({ group, args }: { readonly group: ToolGroup; readon
   );
 }
 
-function ToolGroupDetail({ group }: { group: ToolGroup }): JSX.Element {
+function ToolGroupDetail({ group, onLink }: { group: ToolGroup; onLink?: (href: string) => boolean }): JSX.Element {
   const { t } = useI18n();
   const name = group.callBlock?.name ?? group.result?.toolName ?? 'tool';
   if (name === 'question') {
     const args = questionArgs(group);
-    if (args !== null) return <QuestionToolDetail group={group} args={args} />;
+    if (args !== null) return <QuestionToolDetail group={group} args={args} onLink={onLink} />;
   }
   const callText = group.callBlock?.arguments ?? '';
   const resultText = textResult(group, t);

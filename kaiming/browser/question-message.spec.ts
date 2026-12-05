@@ -13,8 +13,21 @@ const selectReply: StubReply = {
     arguments: JSON.stringify({
       method: 'select',
       title: '选择合并口径',
-      message: '**推荐 A**\n\n- 方案 A：逐分支合并\n- 方案 B：队列合并\n\n推荐 A，因为当前只有单个写入分支。',
+      message: '**推荐 A**\n\n- 方案 A：逐分支合并\n- 方案 B：队列合并\n\n推荐 A，因为当前只有单个写入分支。参考 [方案说明](docs/merge.md)。',
       options: ['方案 A', '方案 B'],
+    }),
+  }],
+};
+
+const inputReply: StubReply = {
+  kind: 'tool_calls',
+  calls: [{
+    name: 'question',
+    arguments: JSON.stringify({
+      method: 'input',
+      title: '补充目标分支',
+      message: '请输入目标分支；按 Esc 稍后再回答。',
+      placeholder: '目标分支',
     }),
   }],
 };
@@ -57,6 +70,10 @@ test('a long question message is readable before and after the answer', async ({
 
     mkdirSync(ARTIFACTS, { recursive: true });
     await attachScreenshot(page, testInfo, 'question-message-before');
+    await card.getByRole('link', { name: '方案说明' }).click();
+    await expect(page).toHaveURL(/\/v6\/files/);
+    await page.goto(`${harness.baseUrl}/v6?project=${encodeURIComponent(harness.project.projectId)}`, { waitUntil: 'domcontentloaded' });
+    await expect(card).toBeVisible();
     await page.goto(`${harness.baseUrl}/v6/inbox?project=${encodeURIComponent(harness.project.projectId)}`, { waitUntil: 'domcontentloaded' });
     const inbox = page.locator('[data-testid="v6-inbox-question"]').first();
     await expect(inbox).toContainText('推荐 A');
@@ -77,6 +94,39 @@ test('a long question message is readable before and after the answer', async ({
     await expect(detail).toContainText('推荐 A');
     await expect(detail).toContainText('方案 A');
     await attachScreenshot(page, testInfo, 'question-message-after');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('Escape in an input question defers the card instead of hiding its only input', async ({ page }) => {
+  const harness: Harness = await startHarness({ model: [inputReply, { kind: 'text', text: '已记录。' }] });
+  try {
+    if (harness.project === null) throw new Error('the input test needs a project');
+    await page.addInitScript((seed: { path: string; id: string }) => {
+      sessionStorage.setItem('kaiming.projectPath', seed.path);
+      sessionStorage.setItem('kaiming.sessionId', seed.id);
+      localStorage.setItem('kaiming.locale', 'zh-CN');
+    }, { path: harness.project.projectPath, id: harness.project.sessionId });
+    await page.goto(`${harness.baseUrl}/v6?project=${encodeURIComponent(harness.project.projectId)}`, { waitUntil: 'domcontentloaded' });
+    await loginThroughUi(page, harness.accessPassword);
+    await expect(page.locator('[data-testid="v6-top"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-testid="composer"]')).toBeVisible({ timeout: 20_000 });
+
+    await harness.submitInput('请补充信息');
+    const card = page.locator('[data-testid="question-panel"]');
+    await expect(card).toBeVisible();
+    const input = card.locator('input');
+    await expect(input).toBeVisible();
+    await input.focus();
+    await page.keyboard.press('Escape');
+
+    await expect(card).toHaveCount(0);
+    await expect(page.locator('[data-testid="composer"]')).toBeVisible();
+    const hidden = page.locator('.composer-area > .composer-inner > button').first();
+    await expect(hidden).toBeVisible();
+    await hidden.click();
+    await expect(card.locator('input')).toBeVisible();
   } finally {
     await harness.close();
   }

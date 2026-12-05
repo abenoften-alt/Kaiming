@@ -134,3 +134,70 @@ npm --prefix webapp test -- test/v6-question-message.test.tsx test/v6-chat-live.
 - prompt 检查只验证文本/结构；未验证模型运行时行为。
 - 独立浏览器探针观察到 Chat 页面 DOM 中存在两个 `question-message` 节点：卡片内那个是实际 40vh 滚动节点（288px）；另一个为 0 clientHeight、位于卡片外，未影响卡片可读性，本次未进一步定位其来源（推测为收起态 transcript 相关节点）。
 - 未修改产品源码、已有测试或文档；临时服务端探针与浏览器探针均已删除。`git status` 仍只包含任务原有改动。
+
+## 7. 第二轮独立验证（P2 input Escape + P3 链接路由落地后）
+
+- 触发：首轮之后新增 P2/P3 修复，Review 第四轮为 `passed`；对当前工作树重跑 focused 验收。环境同首轮（macOS 26.5.1/arm64，Node `v24.8.0`，Playwright `1.64.0`，Chromium）。
+
+### 7.1 命令与计数
+
+```text
+cd kaiming
+npm run build
+# Vite 生产构建成功：278 modules transformed，built in 6.49s（仅既存 >500kB chunk 警告）
+
+npx playwright test browser/question-message.spec.ts
+# 2 passed (5.6s)，1 worker，无 retry
+#   ✓ a long question message is readable before and after the answer
+#   ✓ Escape in an input question defers the card instead of hiding its only input
+
+npx vitest run test/server-interaction.test.ts
+# 1 passed (1)；12 tests passed (12)
+
+npm --prefix webapp test -- test/v6-question-message.test.tsx test/v6-chat-live.test.tsx test/v6-transcript.test.ts
+# 3 files passed；13 tests passed (13)
+```
+
+浏览器用例新增的 link 断言已实际点击 `方案说明` 并命中 `/v6/files`；input 用例已实际聚焦 input、按 Escape、断言卡片消失与隐藏入口出现、点击隐藏入口后 input 恢复。
+
+### 7.2 独立探针（临时 spec，已删除）
+
+为避免只复述测试名称，另写临时浏览器探针读取实际状态：
+
+```text
+PROBE_INPUT_ESCAPE {"cardCount":0,"hiddenCount":1,
+ "hiddenText":"1 个问题需要你回答，工作暂停在这里。 展开",
+ "url":"http://127.0.0.1:51033/v6?project=..."}
+PROBE_INPUT_REOPEN_ANSWERED {"cardCountAfterAnswer":0}
+PROBE_LINK_ROUTE {"pathname":"/v6/files","file":"docs/merge.md","project":"p-86730fcf460b"}
+PROBE_LINK_DID_NOT_ANSWER {"cardVisibleAfterReturn":true}
+```
+
+- input Escape 后卡片确实移除（count 0），出现唯一“展开”入口；点击后 input 恢复，可输入 `main` 并按 Enter 完成回答。
+- question 链接实际路由到 `/v6/files`，查询参数 `path=docs/merge.md` 与 project 正确；重新打开 Chat 卡片仍在，说明链接点击没有误提交答案。
+
+### 7.3 新 P2 路径的负向控制说明
+
+- 第三轮实现中，input 方法的输入框自己处理 Escape 时执行 `setOther(false)`。因为 input 方法的唯一输入控件只在 `other === true` 时渲染，且该分支没有把 `other` 重新置 true 的入口，结果会是：**卡片仍留在页面上（cardCount 1），但唯一输入框消失，也无“展开”入口可恢复**。
+- 当前实现的 Escape 对 `method === 'input'` 调用 `onLater()`，卡片隐藏（count 0），Chat 出现“N 个问题需要你回答 / 展开”按钮；点击后 `questionsHidden` 复位，input 重新渲染。
+- 因此新用例中的两条断言是可失败的判别器，而不是恒真：
+  1. Escape 后 `card` 计数为 0（旧行为为 1）；
+  2. 隐藏入口可见，点击后 input 可见（旧行为没有隐藏入口，且 input 保持消失）。
+- 说明：未实际检出并运行第三轮旧代码（不允许改产品源）；该负向判断来自 `git diff 3fb6df4` 的静态对照和交互状态推导，**不宣称观察到旧代码的红色运行**。
+- 旧行为若只做“卡片消失”而没有展开入口，也会使第 2 条断言失败；两条一起才能区分“真正可恢复的稍后处理”。
+
+### 7.4 新 P3 链接路由的负向控制说明
+
+- 无 `onLink` 时，Markdown `<a href="docs/merge.md">` 按浏览器文档相对 URL 解析为 `/docs/merge.md`，不会命中 `/v6/files`；当前接线后实际 URL 为 `/v6/files?project=...&path=docs/merge.md`。
+- 所以浏览器用例的 `toHaveURL(/\/v6\/files/)` 与探针的 `pathname=="/v6/files"`、`path=="docs/merge.md"` 能真实区分“被 Chat 链接解析器接管”和“整页跳走”。
+
+### 7.5 未覆盖
+
+- 未跑全量套件；仍为 `focused`。
+- Inbox 普通 question 的链接未接 `onLink`，仍按浏览器默认行为；本轮浏览器路径只覆盖 Chat 卡片。
+- 成员提问若使用 worktree 相对路径，Chat 卡片统一用无 task 的 `openChatLink`，按主检出解析；本轮未覆盖。
+- 未在 Linux/其他浏览器、真实外部模型输出上复跑。
+
+## 8. 最终判定（第二轮）
+
+**passed** —— 当前工作树上 build 成功；浏览器 focused 验收 **2/2** 通过，并独立确认 input Escape 的隐藏 → 展开 → 恢复输入 → 回答链路，以及 question 链接路由到 `/v6/files` 且不误答复；服务端 **12/12**、webapp 相关回归 **13/13** 通过。新增 P2/P3 判别器具有明确的旧行为失败路径；首轮的 message 透传、40vh 滚动、Inbox、tool detail 与 prompt 证据继续有效。未发现新增阻断问题。

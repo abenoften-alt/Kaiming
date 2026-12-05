@@ -3,8 +3,8 @@
 - 日期：2026-12-05
 - 基线：`342b54d`（审查未提交工作树）
 - 验证档：`focused`（审查为只读静态核对；未重跑套件，已执行证据见 `implementation.md`）
-- 结论：**passed**（0 × P0/P1/P2；首轮 1 × P3 已于第二轮修复，第二轮残余数字快捷键已于第三轮修复；无新增阻断项）
-- 总体置信度：0.89
+- 结论：**passed**（0 × 未关闭 P0/P1/P2；首轮 P3、第二轮数字快捷键残余、第四轮 P2 input Escape / P3 链接路由均已修复并复核；无新增阻断项）
+- 总体置信度：0.90
 
 ## 1. 逐跳核对（message 透传）
 
@@ -114,3 +114,22 @@ confirm 不回归：`src/runtime/interactions.ts:237-238` 仍只取第二参数�
   - 数字快捷键在卡片本体作为事件目标时不受影响，仍按 `1-9` 选择/提交；仅在交互元素聚焦时被跳过，正是本次目标。
 - **验证口径**：Main 报告 webapp typecheck、build 与 `npx playwright test browser/question-message.spec.ts` 通过（1/1）。本复核为只读静态核对，未重跑套件；结论由完整 diff、键盘事件路径与既有测试目标推导。
 - **第三轮最终判定：passed** —— 首轮 P3 与第二轮残余均已消除；本轮无新增缺陷、无有效回归；无需再改。
+
+## 11. 第四轮复核（P2 input Escape + P3 链接路由，2026-12-05）
+
+- **增量范围（vs HEAD `3fb6df4`）**：`git diff HEAD --stat` 共 9 个文件；产品代码仅 4 个 chat 文件（`ChatScreen.tsx` +1、`InteractionCard.tsx` +8/−3、`QuestionMessage.tsx` 2/2、`TranscriptView.tsx` +7/−7），另加浏览器用例 +51/−1、`validation.md` 与任务记录（`gap-register.md` 仍为用户既有改动，未纳入本次增量）；无 schema/SDK/其他模块改动。
+- **P2（input 卡片 Escape）核对**：
+  - `InteractionCard.tsx:136-140`：`method === 'input'` 时 Escape 走 `onLater()`，select 的自定义输入仍 `setOther(false)`；卡片顶部守卫（`:65-66`）对 `INPUT` 直接 return，因此不会双触发。主对话卡片所在路径上没有其他常驻 Escape 监听会叠加（`ChatScreen.tsx:308` 只在标题编辑态生效；抽屉/对话框的 Escape 监听仅在各自打开时存在，此时焦点不在卡片）。
+  - 为什么这是缺陷：input 方法的输入框只在 `other === true` 时渲染，而该分支没有把 `other` 置 false 的入口；第三轮实现里的 `setOther(false)` 会移除唯一的作答控件，卡片留在页面上但无法继续输入（只能先“稍后”再展开）。`onLater` 复用既有的 “N 个问题已隐藏 / 展开” 入口，语义一致。
+  - 浏览器负向控制有效：`browser/question-message.spec.ts:101-133` 聚焦输入框 → Escape → 断言卡片计数 0、隐藏入口可见、点击后输入框恢复；在第三轮代码上卡片不会消失、隐藏入口不存在，两条断言都会失败。
+  - 细节：input 自己的 Escape 处理不检查 `busy`（卡片级 Escape 会检查），但只改本地显隐状态，无数据影响；与“稍后”按钮的既有语义一致，不作为缺陷。
+- **P3（链接路由）核对**：
+  - 透传链：`QuestionMessage.tsx:9-12` → `Markdown onLink`；`InteractionCard.tsx:101`（Chat 卡片）与 `TranscriptView.tsx:35/84/118`（tool activity → group → question detail）完整传递；`ChatScreen.tsx:111` 提供 `openChatLink`（`useMarkdownFileLinks(projectId, projectRoot, null, onNavigate)`），成员抽屉用 `openTaskLink`（`ChatScreen.tsx:511` → `MemberChat.tsx:98`），两个 Chat 转录都有解析器。
+  - 解析语义：`files/file-links.ts:12-36` 的 hook 对 relative href 走 `link-target.ts` 的 `classifyRelative` → 项目内路径 → `fileHref` → `/v6/files?project=...&path=...`；external 新标签打开、outside toast、anchor 交回默认行为。
+  - 浏览器回归的判别力：没有 `onLink` 时 `<a href="docs/merge.md">` 会按文档相对 URL 解析为 `/docs/merge.md`，不会命中 `/v6/files`；因此 `toHaveURL(/\/v6\/files/)` 能真实区分“已拦截”与“整页跳走”。点击后重新 goto 并再次看到卡片，也覆盖了状态未丢。
+  - Inbox 未接 `onLink`（`InboxPage.tsx:467` 只传 text/className），与 Main 的边界声明一致；`validation.md` 边界已写明“Inbox 普通 question 的链接仍按浏览器默认行为（Chat 卡片与历史详情已接入 openChatLink）”，与代码一致。
+  - 回归面：`onLink` 只被 `QuestionToolDetail` 消费，非 question 工具详情不受影响；`TranscriptView` 的两个调用点（ChatScreen、MemberChat）都已提供解析器；`QuestionMessage` 的 `onLink` 可选，Inbox/单测调用不传也保持原行为。
+  - **边界（非阻断，未覆盖）**：Chat 卡片统一用无 task 的 `openChatLink`；若成员提问的说明里是 worktree 相对路径，打开 `/v6/files` 时会按主检出解析（`fileHref` 不带 `task`，`FilesPage` 的 `currentWorktree` 为 null）。本轮浏览器回归只覆盖 Chief 自身提问；该场景与 Inbox 边界同属未覆盖，建议在 validation 边界登记，不影响本轮结论。
+- **文档**：`ui-design.md` 的模块清单与“交互问题”行、`validation.md` 的实现/验证/边界段与代码一致。**P3（非阻断，文档）**：任务记录仍写“Review 三轮”而本轮已是第四轮——`implementation.md:45`、`settlement.md:36`、`validation.md:679` 建议在收口时改为四轮并补记 input Escape 与链接路由两项修复（`validation.md:357` 的“三轮”属于另一个历史任务，不要改）。
+- **验证口径**：Main 报告 webapp typecheck、build 与 `browser/question-message.spec.ts` **2/2** 通过；本复核为只读静态核对，未重跑套件。
+- **第四轮最终判定：passed** —— P2/P3 均按声明落地，P2 有可失败的浏览器负向控制，P3 的透传/解析/边界与文档一致；无新增有效回归。唯一遗留是非阻断的任务记录轮次文案。

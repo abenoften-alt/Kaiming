@@ -6,10 +6,10 @@ import { Markdown } from './Markdown';
  * transcript; the wrapper bounds its height so a long design comparison cannot push the composer
  * or the Inbox options off screen.
  */
-export function QuestionMessage({ text, className }: { readonly text: string; readonly className?: string }): JSX.Element {
+export function QuestionMessage({ text, className, onLink }: { readonly text: string; readonly className?: string; readonly onLink?: (href: string) => boolean }): JSX.Element {
   return (
     <div className={`question-message${className === undefined ? '' : ` ${className}`}`} data-testid="question-message">
-      <Markdown text={text} />
+      <Markdown text={text} onLink={onLink} />
     </div>
   );
 }

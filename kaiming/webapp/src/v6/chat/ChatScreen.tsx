@@ -443,6 +443,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
                 busy={answer?.busy === true}
                 doneEcho={answer?.echo ?? null}
                 onAnswer={answerQuestion}
+                onLink={openChatLink}
                 onLater={() => setQuestionsHidden(true)}
               />
               {answer?.error !== null && answer?.error !== undefined && <div className="err t12" style={{ marginTop: 4 }}>{answer.error}</div>}

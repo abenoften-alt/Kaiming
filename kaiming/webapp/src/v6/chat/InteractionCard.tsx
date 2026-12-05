@@ -11,10 +11,11 @@ export interface InteractionCardProps {
   readonly busy: boolean;
   readonly doneEcho: string | null;
   readonly onAnswer: (interaction: PendingInteraction, response: unknown) => Promise<void>;
+  readonly onLink?: (href: string) => boolean;
   readonly onLater: () => void;
 }
 
-export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAnswer, onLater }: InteractionCardProps): JSX.Element {
+export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAnswer, onLink, onLater }: InteractionCardProps): JSX.Element {
   const { t } = useI18n();
   const [selected, setSelected] = useState(0);
   const [other, setOther] = useState(interaction.method === 'input');
@@ -97,7 +98,7 @@ export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAn
         <button type="button" className="btn gh sm" onClick={onLater} disabled={busy}>{t('chat.answer.later')}</button>
       </div>
       <div className="b6" style={{ marginTop: 8 }}>{interaction.title}</div>
-      {interaction.message !== null && interaction.message !== '' && <QuestionMessage text={interaction.message} className="t13 f2" />}
+      {interaction.message !== null && interaction.message !== '' && <QuestionMessage text={interaction.message} className="t13 f2" onLink={onLink} />}
       {doneEcho !== null ? (
         <div className="t13 f2" style={{ marginTop: 8 }}>{t('chat.answer.delivered')}<b>{doneEcho}</b></div>
       ) : (
@@ -132,7 +133,11 @@ export function InteractionCard({ interaction, sourceLabel, busy, doneEcho, onAn
                           event.preventDefault();
                           submitCurrent();
                         }
-                        if (event.key === 'Escape') { event.preventDefault(); setOther(false); }
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          if (interaction.method === 'input') onLater();
+                          else setOther(false);
+                        }
                       }}
                     />
                   )}
