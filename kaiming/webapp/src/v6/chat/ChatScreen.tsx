@@ -446,9 +446,22 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
           const element = transcriptRef.current;
           if (element === null) return;
           const top = element.scrollTop;
-          const atTail = element.scrollHeight - top - element.clientHeight < 40;
-          if (top < lastScrollTopRef.current - 1) followTailRef.current = false;
-          else if (atTail) followTailRef.current = true;
+          const gap = element.scrollHeight - top - element.clientHeight;
+          const atTail = gap < 40;
+          /*
+           * A scroll event is not always the reader's hand. When a session switch installs a
+           * shorter snapshot, the browser clamps scrollTop to the new maximum; when the new
+           * content is short that clamp lands at 0 while the previous session was at its tail.
+           * Reading that as "scrolled up" released the follow and left the pill pinned above the
+           * real tail. Only a move that ends ABOVE the end is an upward gesture; a clamp that
+           * lands exactly at the end keeps following. A downward move into the near-tail range
+           * re-engages, as the previous near-bottom rule did.
+           */
+          const atEnd = gap < 1;
+          const goingUp = top < lastScrollTopRef.current - 1;
+          const goingDown = top > lastScrollTopRef.current + 1;
+          if (goingUp && !atEnd) followTailRef.current = false;
+          else if (atEnd || (goingDown && atTail)) followTailRef.current = true;
           lastScrollTopRef.current = top;
           setAtBottom(atTail && followTailRef.current);
         }}>

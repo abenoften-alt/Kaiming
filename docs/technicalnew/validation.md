@@ -697,3 +697,13 @@
 **实现**：`createSandboxRuntime` 建 `${XDG_CACHE_HOME:-~/.cache}/kaiming-toolchains`（`KAIMING_TOOLCHAIN_CACHE_DIR` 可覆盖），只给 `workspace-write`/`workspace-write-git`；注入 Go/npm/pnpm/Playwright/Gradle 4 组；宿主 `KAIMING_SANDBOX_WRITABLE_ROOTS`/`KAIMING_SANDBOX_EXTRA_ENV`，privatePaths 后置优先，secret 硬拒绝。新增 `temp-cleanup.ts`：Task 终态、session delete/archive(true) 精确 dispose+删除；30 分钟 TTL 取 session 与 inputs（Task 合并成员 session）最新 `updatedAt`，跳过 processing/queued；执行前重建 tempDir。`store.getSession` 返回 `updatedAt`。
 
 **验证**：`test/os-sandbox.test.ts` **14/14**（真实内核：extra root 内 private 文件仍拒绝、删除 tempDir 后自动重建、角色缓存范围、环境 secret 硬拒绝、缺失 cacheRoot 位于 dataDir 内拒绝）；`test/temp-cleanup.test.ts` **5/5**；`test/server-write.test.ts` **32/32**；全量 `npm test` **80 files / 839 tests passed**（开发机；独立 Test 在 load 38–56 下复跑出现无关 git 超时，隔离重跑 32/32）；源码 typecheck 无新增错误（webapp i18n 既有诊断未计入）。独立 Test **passed**：真实 `sandbox-exec` 下 6 个错误预期（private 可读、cancel 后目录存活、旧 session 时间清理、cacheRoot 应接受、secret 应透传、tempDir 应缺失）均失败，`KAIMING_SANDBOX_EXTRA_ENV` secret 拒绝与 `KAIMING_SANDBOX_WRITABLE_ROOTS`/worktree setup 合并经真实 child 通过，真实 SQLite TTL 通过；报告 `.dev/work/sandbox-cache-lifecycle-20261205/test-independent.md`。未在 Linux bwrap 复跑；prepdex C1 未在本仓库修改，prepdex 当前有 active Task `t-7f492bec977e`。
+
+### 2026-12-06 · V6 切换运行中会话的滚动钳制
+
+**问题**：切到带长历史和等待问题的运行中会话时，切换装入更短快照/内容变短，浏览器把 `scrollTop` 钳制到新的最大值（常为 0），旧 `onScroll` 仅按 `top < lastScrollTop` 判定用户上滚，释放 `followTailRef`；`scroll-latest` 随后作为滚动内容增加高度，画面停在离尾部 40px 并显示回尾按钮，即“切换后抖动几秒再停”。
+
+**实现**：`ChatScreen.tsx` 的 `onScroll` 同时计算 `gap` 与 `atEnd = gap < 1`。只有“方向向上且仍未到尾部”才释放跟随；落在尾部的 clamp 保持跟随；向下进入 `<40px` 近尾部时恢复跟随。`atTail = gap < 40` 仍负责 1–39px 轻上滚时显示 `scroll-latest`。新增 `browser/v6-scroll-switch.spec.ts`：两会话各 80 行长历史，目标会话停在 `question`；从点击前开始逐帧采样，问题面板可见后 2s 内每帧断言 gap≤1 且无回尾按钮；再上滚 120px 验证按钮出现、点击回尾。
+
+**验证**：聚焦档。真实 Chromium 两条 spec **2/2 passed**；强化 switch spec `--repeat-each=3` **3/3 passed**，4/4 次修复态采样 0 帧 pill/gap>1；旧条件 bundle 同一断言 **120 帧 / 60 pill 帧，首坏帧第 1 帧**稳定红灯，当前 bundle 0 坏帧。V6 单测 **2 files / 12 tests passed**；webapp typecheck、构建通过。独立 Review 两轮 **passed**（非阻塞项已修：钳制机制注释、向下恢复跟随、采样窗口前移、清理 catch）；独立 Test 两轮 **passed**（`test-independent.md`，含旧 bundle 证伪）。真实本机运行中会话采样修复前 724 帧中 717 帧 pill、修复后最终 gap=0。
+
+**边界**：只修 V6，classic 不变；未跑全量套件；project 切换、钳制落点 gap>0、面板关闭、缩放/分数 `scrollTop`、1px 上滚未实测；`gap < 1` 是整数浏览器坐标判据。前端构建产物已刷新，浏览器需重新加载；无需重启服务进程。
