@@ -3,7 +3,7 @@
 日期：2026-12-06
 基线：`46bc776`
 验证档：`broad`
-状态：Kaiming 侧实现、独立 Review、独立 Test 通过；prepdex C1 为外部仓库 handoff，尚未在本仓库执行。
+状态：Kaiming 侧实现、两轮独立 Review、独立 Test、结算与提交完成；prepdex C1 为外部仓库 handoff，尚未在本仓库执行。
 
 ## 实际改变
 
@@ -18,16 +18,17 @@
 - `kaiming/src/store/store.ts`
   - `getSession` 返回 `updatedAt`，供 TTL；无 schema 迁移。
 - 测试：`os-sandbox.test.ts`、`temp-cleanup.test.ts`（新）、`server-write.test.ts`。
+- Review 补修：cacheRoot 缺失路径先 canonical 最近祖先再校验；secret 大小写/authorization/AWS/ENV_FILE 硬拒绝；`toolchainEnv` 只给 workspace-write/git；sweep timer close 清理；Task 删除按实际结果计数；off 模式 spawnHook 重建 tempDir。
 - 文档：`docs/technicalnew/agents-and-tools.md` P3-1a、`docs/technicalnew/validation.md` 2026-12-05 条目。
 
 ## 验证
 
-- 真实内核 `test/os-sandbox.test.ts`：**13/13 passed**（`sandbox-exec`；extra root 内 private 仍拒绝、删除 tempDir 后重建、角色 scope、secret 硬拒绝）。
+- 真实内核 `test/os-sandbox.test.ts`：**14/14 passed**（`sandbox-exec`；extra root 内 private 仍拒绝、删除 tempDir 后重建、角色 scope、secret 硬拒绝、缺失 cacheRoot 位于 dataDir 内拒绝）。
 - `test/temp-cleanup.test.ts`：**5/5**；`test/server-write.test.ts`：**32/32**。
-- 全量 `npm test`：**80 files / 838 tests passed**。
+- 开发机全量 `npm test`：**80 files / 839 tests passed**。独立 Test 在主机 load 38–56 下复跑出现无关 `git-commit-gate` 超时，隔离重跑 32/32，未归因本改动。
 - 源码 typecheck 无新增错误；既有 12 条 webapp/i18n 诊断未改。
-- 独立 Review 首轮 P1/P2 + 测试 P3，修复后复审 **passed**（`review.md`）。
-- 独立 Test **passed**（`test-independent.md`）：3 个错误预期按预期失败；真实 `sandbox-exec` 下 extra env 透传/secret 拒绝、extra root private 拒绝、cancel 清理、真实 SQLite TTL、worktree setup env 合并均通过。
+- 独立 Review 两轮 **passed**（P1/P2 + 测试 P3，再到 P2 canonical/secret/read-only env + P3 复核）；报告 `review.md`。
+- 独立 Test 两轮 **passed**（`test-independent.md`）：6 个重点错误预期按预期失败；真实 `sandbox-exec` 下 extra env 透传/secret 拒绝、extra root private 拒绝、cancel 清理、archive(false) 不清理、off tempDir 重建、真实 SQLite TTL、worktree setup env 合并均通过。
 
 ## 文档与规则
 
@@ -52,7 +53,7 @@
 
 ## 提交
 
-`743f7a8 feat: share toolchain caches and reclaim sandbox temp roots`（18 个交付文件；Kaiming、测试、docs、Plan/Review/Test/Settlement）。
+`743f7a8 feat: share toolchain caches and reclaim sandbox temp roots`（首轮 18 个交付文件）；`b42a3bf fix: harden sandbox cache and cleanup edges`（P2/P3 复核补修与最终证据）。
 
 ## 完成条件
 

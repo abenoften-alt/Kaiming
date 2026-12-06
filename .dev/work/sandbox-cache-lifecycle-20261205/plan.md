@@ -3,7 +3,7 @@
 日期：2026-12-05
 基线：`46bc776`
 验证档：`broad`（OS 沙箱权限、环境 allowlist、Task/Session 生命周期与清理）
-状态：Kaiming 侧实施、独立 Review、独立 Test、结算与提交完成（`743f7a8`）。prepdex C1 为外部 handoff，未在本仓库执行。
+状态：Kaiming 侧实施、两轮独立 Review、独立 Test、结算与提交完成（`743f7a8` + `b42a3bf`）。prepdex C1 为外部 handoff，未在本仓库执行。
 
 ## 目标
 
