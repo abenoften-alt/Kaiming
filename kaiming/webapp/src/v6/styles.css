@@ -436,3 +436,158 @@
   .v6 .composer-inner { max-width: 960px; }
   .v6 .msg-body { max-width: 100%; }
 }
+
+/* ---------------------------------------------------------------- Mobile shell */
+
+.v6 .km.mobile {
+  height: var(--km-vh, 100dvh);
+  min-height: 0;
+}
+.v6 .km.mobile .app-shell { min-height: 0; }
+.v6 .km.mobile .shell-body { min-height: 0; }
+.v6 .km.mobile .top-menu { display: inline-flex; }
+.v6 .top-menu { display: none; }
+.v6 .km.mobile [data-testid="v6-top"] {
+  padding: 0 8px;
+  gap: 2px;
+}
+.v6 .km.mobile .top-brand-name,
+.v6 .km.mobile .top-project-label { display: none; }
+.v6 .km.mobile .project-tab { max-width: 124px; padding-left: 8px !important; }
+.v6 .km.mobile .project-tab-close { width: 28px; }
+
+.v6 .mobile-nav {
+  height: calc(56px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  flex: none;
+  background: var(--sf);
+}
+.v6 .mobile-nav .tbi { min-height: 56px; gap: 2px; font-size: 10px; }
+.v6 .mobile-nav .tbi.on { color: var(--run); }
+
+.v6 .mobile-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  background: rgba(0, 0, 0, 0.32);
+}
+.v6 .mobile-drawer {
+  width: min(320px, 86vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--ln2);
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.18);
+  padding-top: env(safe-area-inset-top);
+}
+.v6 .mobile-drawer-head {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--ln);
+  background: var(--sf);
+}
+.v6 .mobile-drawer .rail {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-right: 0;
+}
+.v6 .rail.touch .ri { min-height: 44px; }
+.v6 .rail.touch .ss { padding: 8px 10px; }
+.v6 .rail.touch .ss-actions {
+  position: static;
+  transform: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 8px 6px 34px;
+  border: 0;
+  background: transparent;
+}
+.v6 .rail.touch .sx { width: 32px; height: 32px; }
+
+/* ---------------------------------------------------------------- Mobile chat */
+
+.v6 .km.mobile [data-testid="v6-chat-header"] {
+  height: 48px;
+  padding: 0 10px;
+  gap: 6px;
+}
+.v6 .km.mobile .chat-title { min-width: 0; font-size: 14px; }
+.v6 .km.mobile .chat-rename,
+.v6 .km.mobile .chat-fork { display: none; }
+.v6 .km.mobile .chat-context { min-width: 0; }
+.v6 .km.mobile .chat-context .chip { padding: 0 6px; gap: 4px; max-width: 154px; }
+.v6 .km.mobile .chat-context .chip > .mono:first-child { display: none; }
+.v6 .km.mobile .chat-context .chip > .mono:not(:first-child) { font-size: 10px; }
+.v6 .km.mobile .chat-context .chip > span[style] { width: 24px !important; min-width: 24px; flex: none; }
+.v6 .km.mobile .chat-ledger-label { display: none; }
+.v6 .km.mobile [data-testid="v6-ledger-button"] { height: 32px; padding: 0 8px; }
+
+.v6 .task-strip-current { display: none; }
+.v6 .km.mobile .task-strip { padding: 5px 8px; }
+.v6 .km.mobile .task-strip-inner { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.v6 .km.mobile .task-strip .v6-phases,
+.v6 .km.mobile .task-strip .v6-prog,
+.v6 .km.mobile .task-strip .v6-prog-n,
+.v6 .km.mobile .task-strip-elapsed { display: none; }
+.v6 .km.mobile .task-strip-current {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--f2);
+  font-size: 12px;
+}
+.v6 .km.mobile .task-strip .st { margin-left: auto; flex: none; }
+.v6 .km.mobile .task-strip .btn.sm { flex: none; min-height: 30px; }
+
+.v6 .km.mobile .transcript-inner { padding: 14px 14px 0; gap: 9px; }
+.v6 .km.mobile .composer-area { padding: 8px 10px 10px; }
+.v6 .km.mobile .composer-inner { max-width: none; }
+.v6 .km.mobile .comp { padding: 9px 10px; border-radius: 9px; }
+.v6 .km.mobile .comp-text { font-size: 16px; max-height: 132px; }
+.v6 .km.mobile .comp .t12.f3.sp { display: none; }
+.v6 .km.mobile .msg-body pre,
+.v6 .km.mobile .msg-body table { max-width: 100%; overflow-x: auto; }
+.v6 .km.mobile .msg-body table { display: block; }
+.v6 .km.mobile .u { max-width: 92%; }
+.v6 .km.mobile .scroll-latest { bottom: 8px; }
+.v6 .km.mobile .chat-banner { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+
+.v6 .km.mobile .ledger-overlay,
+.v6 .km.mobile .member-backdrop { inset: 48px 0 0; }
+.v6 .km.mobile .ledger-sheet {
+  display: flex;
+  width: 100% !important;
+  height: 100%;
+}
+.v6 .km.mobile .ledger-sheet .ledger {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-left: 0;
+}
+.v6 .km.mobile .member-drawer { width: 100%; border-left: 0; }
+.v6 .km.mobile .member-head { height: auto; min-height: 48px; padding: 7px 10px; flex-wrap: wrap; }
+.v6 .km.mobile .member-body .transcript-inner { padding: 12px 14px 16px; }
+.v6 .km.mobile .ledger-overlay .ledger { padding-bottom: env(safe-area-inset-bottom); }
+.v6 .km.mobile .ledger-close { min-width: 32px; min-height: 32px; }
+.v6 .km.mobile .task-live-head { gap: 6px; }
+.v6 .km.mobile .task-live-member {
+  grid-template-columns: 18px 38px minmax(0, 1fr) auto;
+  gap: 5px;
+}
+.v6 .km.mobile .task-live-member .v6-member-note { display: none; }
+.v6 .km.mobile .task-live-member .v6-member-role { width: 38px; }
+.v6 .km.mobile .ask { padding: 10px 12px; }
+.v6 .km.mobile .question-message { max-height: 36vh; }

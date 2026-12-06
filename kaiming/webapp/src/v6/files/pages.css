@@ -949,3 +949,55 @@
   .v6 .ws-dialog-actions { flex-wrap: wrap; }
   .v6 .ws-dialog-note { flex-basis: 100%; }
 }
+
+/* Phone workspace: the table becomes one card per worktree. Actions move below the facts so
+   every control is reachable without hover and without squeezing the branch name. */
+@media (max-width: 820px) {
+  .v6 .km.mobile .ws-page { padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); gap: 12px; }
+  .v6 .km.mobile .ws-card { border-radius: 10px; }
+  .v6 .km.mobile .ws-table-head { display: none; }
+  .v6 .km.mobile .ws-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 10px;
+    padding: 12px;
+  }
+  .v6 .km.mobile .ws-glyph { grid-column: 1; grid-row: 1; padding-top: 3px; }
+  .v6 .km.mobile .ws-name { grid-column: 2; grid-row: 1; width: auto; min-width: 0; }
+  .v6 .km.mobile .ws-who { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+  .v6 .km.mobile .ws-meta {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+  .v6 .km.mobile .ws-rel,
+  .v6 .km.mobile .ws-dirty,
+  .v6 .km.mobile .ws-expected { width: auto; }
+  .v6 .km.mobile .ws-actions {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .v6 .km.mobile .ws-actions .btn.sm { min-height: 32px; padding: 0 10px; }
+  .v6 .km.mobile .ws-head { gap: 8px; }
+  .v6 .km.mobile .ws-head-note { flex-basis: 100%; margin-left: 0; text-align: left; }
+  .v6 .km.mobile .ws-panel { padding: 14px; }
+  .v6 .km.mobile .dialog-backdrop.ws-dialog-backdrop { padding: 0; align-items: flex-end; }
+  .v6 .km.mobile .dialog.ws-dialog {
+    width: 100%;
+    max-height: 90dvh;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    border-radius: 12px 12px 0 0;
+  }
+  .v6 .km.mobile .ws-dialog-actions { flex-wrap: wrap; }
+  .v6 .km.mobile .ws-dialog-actions .btn { min-height: 38px; }
+  .v6 .km.mobile .ws-dialog-note { flex-basis: 100%; }
+}

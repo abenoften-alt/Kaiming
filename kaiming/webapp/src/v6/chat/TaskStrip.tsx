@@ -51,6 +51,9 @@ export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume,
         <button type="button" className="task-id mono" onClick={onOpen} data-testid="v6-task-open">
           {task.taskId}
         </button>
+        <span className="task-strip-current" data-testid="v6-task-strip-current">
+          {active >= 0 && flow[active] !== undefined ? phaseLabel(flow[active].phase, t) : t('task.tab.progress')}
+        </span>
         <ol className="v6-phases" data-testid="v6-task-phases">
           {flow.map((step, index) => {
             const plan = step.kind === 'plan';
@@ -74,7 +77,7 @@ export function TaskStrip({ detail, pendingQuestions, onOpen, onPause, onResume,
           <span className="v6-prog-bar" style={{ width: `${String(real.length === 0 ? 0 : Math.round((real.filter((step) => step.done).length / real.length) * 100))}%` }} />
         </span>
         <span className="v6-prog-n mono t11 f3">{done}/{real.length}</span>
-        <Elapsed className="mono t11 f3" testId="v6-task-elapsed" startedAt={task.createdAt} endedAt={taskEndedAt(task)} />
+        <span className="task-strip-elapsed"><Elapsed className="mono t11 f3" testId="v6-task-elapsed" startedAt={task.createdAt} endedAt={taskEndedAt(task)} /></span>
         <span className={`st ${state.kind === 'dec' ? 'dec' : statusKind}`}>{state.label}</span>
         {pending === 'cancel' || task.status === 'cancelling' ? null : task.status === 'paused' ? (
           <button type="button" className="btn sm" disabled={pending !== null} onClick={onResume} data-testid="v6-task-resume">

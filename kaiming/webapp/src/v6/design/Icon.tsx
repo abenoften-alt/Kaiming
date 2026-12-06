@@ -27,6 +27,7 @@ export type IconName =
   | 'file'
   | 'check'
   | 'minus'
+  | 'menu'
   | 'question';
 
 /**
@@ -103,6 +104,8 @@ export function Icon({ name, size = 14 }: { name: IconName; size?: number }): JS
       return <svg {...common}><path d="M3.5 8h9" /></svg>;
     case 'question':
       return <svg {...common}><circle cx="8" cy="8" r="6" /><path d="M6.4 6.2a1.7 1.7 0 113.1 1c-.5.7-1.5.9-1.5 2" /><circle cx="8" cy="11.6" r=".7" style={{ fill: 'currentColor', stroke: 'none' }} /></svg>;
+    case 'menu':
+      return <svg {...common}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></svg>;
     default:
       return <svg {...common} />;
   }

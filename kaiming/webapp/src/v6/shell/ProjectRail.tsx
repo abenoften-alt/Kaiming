@@ -12,11 +12,13 @@ export interface ProjectRailProps {
   readonly active: 'chat' | 'inbox' | 'project' | 'files' | 'workspace' | 'settings' | 'welcome';
   readonly onNavigate: (path: string) => void;
   readonly onOpenProjectSwitcher: () => void;
+  /** Touch mode always shows per-session actions; hover does not exist on a phone. */
+  readonly touch?: boolean;
 }
 
 const OPEN_TASK = new Set(['active', 'waiting', 'pausing', 'paused', 'cancelling']);
 
-export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectSwitcher }: ProjectRailProps): JSX.Element {
+export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectSwitcher, touch = false }: ProjectRailProps): JSX.Element {
   const { t } = useI18n();
   const [renaming, setRenaming] = useState<{ sessionId: string; revision: number; draft: string } | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
 
   if (workspace.project === null) {
     return (
-      <nav className="rail" data-testid="v6-rail">
+      <nav className={`rail${touch ? ' touch' : ''}`} data-testid="v6-rail">
         <div className="col" style={{ padding: '6px 10px 14px', gap: 2 }}>
           <span className="b6">{t('brand.name')}</span>
           <span className="t12 f3">{t('rail.noProject')}</span>
@@ -71,7 +73,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
   }
 
   return (
-    <nav className="rail" data-testid="v6-rail">
+    <nav className={`rail${touch ? ' touch' : ''}`} data-testid="v6-rail">
       <div className="col" style={{ padding: '2px 10px 10px', gap: 1 }}>
         <span className="b6">{baseName(workspace.project.realPath)}</span>
         <span className="t12 f3 ell" title={workspace.project.realPath}>{workspace.project.realPath}</span>

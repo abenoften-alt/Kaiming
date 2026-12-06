@@ -20,6 +20,9 @@ export const shellEn = {
   'shell.settings': 'Settings',
   'shell.aria.settings': 'Settings',
   'shell.aria.top': 'Workbench',
+  'shell.sessions': 'Sessions',
+  'shell.openSessions': 'Open sessions',
+  'shell.aria.mobileNav': 'Mobile navigation',
 
   'rail.noProject': 'No project open',
   'rail.addProject': 'Add project',
@@ -113,6 +116,9 @@ export const shellZh = {
   'shell.settings': '设置',
   'shell.aria.settings': '设置',
   'shell.aria.top': '工作台',
+  'shell.aria.mobileNav': '移动导航',
+  'shell.sessions': '会话',
+  'shell.openSessions': '打开会话列表',
 
   'rail.noProject': '尚未打开项目',
   'rail.addProject': '添加项目',

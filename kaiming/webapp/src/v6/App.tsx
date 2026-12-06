@@ -9,6 +9,8 @@ import { toast } from './data/toast';
 import { hrefOf, navigate, projectIdOf, useRoute, type V6Route } from './router';
 import { TopBar, MAX_PROJECT_TABS, addProjectTab, addProjectTabToNav as addProjectTabToSet, removeProjectTab } from './shell/TopBar';
 import { ProjectRail } from './shell/ProjectRail';
+import { MobileNav, type MobileTab } from './shell/MobileNav';
+import { useIsMobile, useMobileViewport } from './shell/useMobile';
 import { ProjectSwitcher } from './shell/ProjectSwitcher';
 import { LoginPage } from './shell/LoginPage';
 import { ChatScreen } from './chat/ChatScreen';
@@ -19,7 +21,7 @@ import { WorkspacePage } from './workspace/WorkspacePage';
 import { SettingsPage } from './settings/SettingsPage';
 import { WelcomePage } from './welcome/WelcomePage';
 import { ToastHost } from './design/ToastHost';
-import { StateGlyph } from './design/Icon';
+import { StateGlyph, Icon } from './design/Icon';
 import { readStored, writeStored } from './data/storage';
 import './styles.css';
 
@@ -89,6 +91,21 @@ function AuthenticatedShell(): JSX.Element {
 function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof useTheme> }): JSX.Element {
   const workspace = useWorkspace(rpc);
   const route = useRoute();
+  const { t } = useI18n();
+  const mobile = useIsMobile();
+  useMobileViewport(mobile);
+  const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => { setNavOpen(false); }, [route]);
+  useEffect(() => { if (!mobile) setNavOpen(false); }, [mobile]);
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      setNavOpen(false);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [navOpen]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   /**
    * The visible project tabs are a user-owned set, not a function of activity. `null` means the
@@ -213,10 +230,11 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
 
   const fullWidth = route.view === 'settings' || route.view === 'welcome' || workspace.project === null;
   const railActive = route.view === 'chat' || route.view === 'inbox' || route.view === 'project' || route.view === 'files' || route.view === 'workspace' ? route.view : null;
+  const mobileActive: MobileTab = route.view === 'inbox' ? 'inbox' : route.view === 'project' ? 'project' : route.view === 'files' ? 'files' : route.view === 'workspace' ? 'workspace' : 'chat';
   return (
     <div className="v6">
-      <div className={`km${theme.mode === 'dark' ? ' dark' : ''}`}>
-        <div className="col" style={{ width: '100%', height: '100%', minWidth: 0 }}>
+      <div className={`km${theme.mode === 'dark' ? ' dark' : ''}${mobile ? ' mobile' : ''}`}>
+        <div className="col app-shell" style={{ width: '100%', height: '100%', minWidth: 0 }}>
           <TopBar
             projects={workspace.projects}
             activeProjectId={workspace.projectId === '' ? null : workspace.projectId}
@@ -227,15 +245,40 @@ function ReadyShell({ rpc, theme }: { rpc: RpcClient; theme: ReturnType<typeof u
             onRemoveProjectTab={removeProjectTabById}
             onHome={() => navigate(hrefOf({ view: 'chat' }, workspace.projectId === '' ? null : workspace.projectId))}
             onSettings={() => navigate(`/v6/settings/providers${workspace.projectId === '' ? '' : `?project=${encodeURIComponent(workspace.projectId)}`}`)}
+            mobile={mobile}
+            onOpenSessions={() => setNavOpen(true)}
           />
-          <div className="row sp" style={{ minHeight: 0, flex: 1, alignItems: 'stretch' }}>
-            {!fullWidth && workspace.project !== null && (
+          <div className="row sp shell-body" style={{ minHeight: 0, flex: 1, alignItems: 'stretch' }}>
+            {!fullWidth && workspace.project !== null && !mobile && (
               <ProjectRail rpc={rpc} workspace={workspace} active={railActive ?? 'chat'} onNavigate={navigate} onOpenProjectSwitcher={() => setSwitcherOpen(true)} />
             )}
             {page}
           </div>
+          {mobile && !fullWidth && workspace.project !== null && (
+            <MobileNav active={mobileActive} projectId={workspace.projectId} onNavigate={navigate} />
+          )}
         </div>
-        <ToastHost lift={80} />
+        <ToastHost lift={mobile ? 96 : 80} />
+        {mobile && navOpen && (
+          <div className="mobile-drawer-backdrop" onClick={() => setNavOpen(false)}>
+            <aside className="mobile-drawer" role="dialog" aria-modal="true" aria-label={t('shell.sessions')} onClick={(event) => event.stopPropagation()}>
+              <div className="mobile-drawer-head">
+                <span className="b6">{t('shell.sessions')}</span>
+                <button type="button" className="btn gh ic sm" autoFocus aria-label={t('common.close')} onClick={() => setNavOpen(false)} data-testid="v6-mobile-sessions-close">
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+              <ProjectRail
+                rpc={rpc}
+                workspace={workspace}
+                active={railActive ?? 'chat'}
+                touch
+                onNavigate={(path) => { setNavOpen(false); navigate(path); }}
+                onOpenProjectSwitcher={() => { setNavOpen(false); setSwitcherOpen(true); }}
+              />
+            </aside>
+          </div>
+        )}
         {switcherOpen && (
           <ProjectSwitcher
             rpc={rpc}

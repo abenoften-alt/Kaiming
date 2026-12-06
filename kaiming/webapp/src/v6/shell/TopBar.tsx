@@ -15,6 +15,8 @@ export interface TopBarProps {
   readonly onRemoveProjectTab: (projectId: string) => void;
   readonly onHome: () => void;
   readonly onSettings: () => void;
+  readonly mobile: boolean;
+  readonly onOpenSessions: () => void;
 }
 
 /**
@@ -35,6 +37,8 @@ export function TopBar({
   onRemoveProjectTab,
   onHome,
   onSettings,
+  mobile,
+  onOpenSessions,
 }: TopBarProps): JSX.Element {
   const { t } = useI18n();
   const tabs = stableProjectTabs(projects, projectTabIds);
@@ -43,6 +47,11 @@ export function TopBar({
 
   return (
     <header className="row" aria-label={t('shell.aria.top')} style={{ height: 48, flex: 'none', padding: '0 16px', gap: 4, background: 'var(--sf)', borderBottom: '1px solid var(--ln)' }} data-testid="v6-top">
+      {mobile && (
+        <button type="button" className="btn gh ic sm top-menu" aria-label={t('shell.openSessions')} title={t('shell.sessions')} onClick={onOpenSessions} data-testid="v6-mobile-sessions">
+          <Icon name="menu" size={16} />
+        </button>
+      )}
       <button type="button" className="row" style={{ gap: 8, padding: '0 14px 0 0', border: 0, background: 'transparent', color: 'var(--fg)' }} onClick={onHome} data-testid="v6-home">
         <span style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--ink)', color: 'var(--inkfg)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>{t('brand.mark')}</span>
         <span className="b6 top-brand-name">{t('brand.name')}</span>
@@ -106,9 +115,11 @@ export function TopBar({
           </span>
         )}
       </span>
-      <button type="button" className="btn gh ic sm" aria-label={t('shell.aria.settings')} title={t('shell.settings')} onClick={onSettings} data-testid="v6-settings-button">
-        <Icon name="gear" size={15} />
-      </button>
+      {!mobile && (
+        <button type="button" className="btn gh ic sm" aria-label={t('shell.aria.settings')} title={t('shell.settings')} onClick={onSettings} data-testid="v6-settings-button">
+          <Icon name="gear" size={15} />
+        </button>
+      )}
     </header>
   );
 }

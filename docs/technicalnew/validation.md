@@ -707,3 +707,11 @@
 **验证**：聚焦档。真实 Chromium 两条 spec **2/2 passed**；强化 switch spec `--repeat-each=3` **3/3 passed**，4/4 次修复态采样 0 帧 pill/gap>1；旧条件 bundle 同一断言 **120 帧 / 60 pill 帧，首坏帧第 1 帧**稳定红灯，当前 bundle 0 坏帧。V6 单测 **2 files / 12 tests passed**；webapp typecheck、构建通过。独立 Review 两轮 **passed**（非阻塞项已修：钳制机制注释、向下恢复跟随、采样窗口前移、清理 catch）；独立 Test 两轮 **passed**（`test-independent.md`，含旧 bundle 证伪）。真实本机运行中会话采样修复前 724 帧中 717 帧 pill、修复后最终 gap=0。
 
 **边界**：只修 V6，classic 不变；未跑全量套件；project 切换、钳制落点 gap>0、面板关闭、缩放/分数 `scrollTop`、1px 上滚未实测；`gap < 1` 是整数浏览器坐标判据。前端构建产物已刷新，浏览器需重新加载；无需重启服务进程。
+
+### 2026-12-06 · V6 移动端兼容层
+
+**实现**：新增 `useIsMobile(820)` / `useMobileViewport`、`MobileNav`；`App` 在 ≤820px 隐藏左侧 rail、显示底部五项导航（对话/等你决定/项目/文件/Git 工作区）与全屏会话抽屉（复用 `ProjectRail`，触屏常显改名/分叉/归档/清理）。Chat 移动端全屏账本/成员会话，Task 条只留 Task 号、当前阶段、状态、暂停，完整阶段在账本；Composer 16px，代码/表格横向滚动；壳高度用 `--km-vh` 跟随 `visualViewport`。Git 工作区 ≤820px 表格变卡片，操作下移；清理/合并弹窗为可滚动底部 sheet。设置页不从移动导航进入，`/v6/settings/*` 深链保留。桌面 >820px 不变。
+
+**验证**：`webapp typecheck`、`npm run build` 通过；`webapp` 单测 **32 files / 196 tests passed**；新增 `browser/v6-mobile.spec.ts` **2/2 passed**（390×844：底栏、无 rail/设置入口、无横向溢出、Composer 在底栏上方、会话抽屉焦点/Escape/改名 Escape/32px 操作、账本全屏且高度有界、文件页 header/body 不重叠、流式回复、工作区 main 卡、设置深链、Task 条当前阶段）；既有 `v6-html` + `v6-scroll-follow` + `v6-scroll-switch` **16/16 passed**。独立 Review 首轮 needs_fix（移动账本未限高、移动 `.hd` 压坏 Files header），修复后复审 **pass**；独立 Test 首轮 **passed**，修复后复跑通过。负向控制：1440 桌面 rail 可见/移动底栏不存在，390 反向；820/821 边界正确。
+
+**边界**：未在真实 iOS Safari/Android 真机执行，键盘适配基于 `visualViewport` 与 Chromium 触摸视口；浏览器验收项目非 Git，只验证 main 卡与布局，真实 worktree/residual 卡片未驱动；成员全屏聊天未在脚本 Task 中打开；根 `kaiming` typecheck 仍有既有 12 条诊断（webapp catalog 模块扩展名与 `test/web-i18n-keys` 索引签名），非本轮引入。

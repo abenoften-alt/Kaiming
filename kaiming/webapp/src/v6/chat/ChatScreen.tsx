@@ -350,28 +350,30 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
             onBlur={() => setEditingTitle(false)}
           />
         ) : (
-          <span className="b6 ell">{title}</span>
+          <span className="b6 ell chat-title">{title}</span>
         )}
         {!editingTitle && (
-          <button type="button" className="btn gh ic sm" aria-label={t('chat.rename')} title={t('chat.rename')} onClick={() => { setTitleDraft(title); setEditingTitle(true); }}>
+          <button type="button" className="btn gh ic sm chat-rename" aria-label={t('chat.rename')} title={t('chat.rename')} onClick={() => { setTitleDraft(title); setEditingTitle(true); }}>
             <Icon name="edit" size={13} />
           </button>
         )}
-        <button type="button" className="btn gh ic sm" aria-label={t('chat.forkAria')} title={t('chat.fork')} onClick={() => void fork()}>
+        <button type="button" className="btn gh ic sm chat-fork" aria-label={t('chat.forkAria')} title={t('chat.fork')} onClick={() => void fork()}>
           <Icon name="branch" size={13} />
         </button>
         <span className="sp" />
-        <ContextMeter
-          key={sessionId}
-          model={model}
-          context={context}
-          activity={session.slot.busy}
-          compacting={session.slot.compacting}
-          onCompact={session.compact}
-        />
+        <span className="chat-context">
+          <ContextMeter
+            key={sessionId}
+            model={model}
+            context={context}
+            activity={session.slot.busy}
+            compacting={session.slot.compacting}
+            onCompact={session.compact}
+          />
+        </span>
         <button type="button" className="btn sm" aria-pressed={ledgerOpen} onClick={() => setLedgerOpen((value) => !value)} data-testid="v6-ledger-button">
           <Icon name="ledger" size={14} />
-          {t('task.ledgerShort')}
+          <span className="chat-ledger-label">{t('task.ledgerShort')}</span>
         </button>
       </header>
 
@@ -543,7 +545,7 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
       {ledgerOpen && (
         narrow ? (
           <div className="ledger-overlay" onClick={() => setLedgerOpen(false)}>
-            <div onClick={(event) => event.stopPropagation()} style={{ width: 'min(364px, calc(100vw - 24px))', height: '100%', marginLeft: 'auto' }}>
+            <div className="ledger-sheet" onClick={(event) => event.stopPropagation()} style={{ height: '100%', marginLeft: 'auto' }}>
               {task === null ? <EmptyLedger onClose={() => setLedgerOpen(false)} /> : <TaskLedger detail={task} pendingQuestions={pending.length} plan={plan} report={report} onClose={() => setLedgerOpen(false)} onOpenMember={openMember} onLoadPlan={() => void loadPlan(rpc, projectId, task, setPlan)} onLoadReport={(resultId) => void loadReport(resultId)} onControl={(command) => void control(command)} controlBusy={controlBusy} onLink={openTaskLink} />}
             </div>
           </div>

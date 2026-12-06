@@ -220,6 +220,7 @@
 | 旧界面 | 地址、组件、样式与用例保持；v6 代码只在 `webapp/src/v6/`，样式全部 scope 在 `.v6`，并由 `webapp/test/v6-isolation.test.ts` 拒绝越界 import。classic 在 `/classic` 下保留前缀，reload 不会被规范回 `/` |
 | 主题 | v6 首版浅色令牌来自 `HANDOFF.md`；设置外观提供深色/浅色/跟随切换，深色复用原型 `.km.dark` 令牌 |
 | 外壳 | 48px 顶栏 + 248px 项目左栏（设置页设置栏 264px）+ 主区；对话右侧 364px Task 账本，`<1280px` 收为抽屉并默认收起 |
+| 移动壳 | `≤820px` 进入移动形态：隐藏 248px 左栏，顶部菜单打开全屏会话抽屉（复用 `ProjectRail`，会话改名/分叉/归档/清理为 32px 常显触屏操作），底部固定五项导航：对话 / 等你决定 / 项目 / 文件 / Git 工作区；设置不作为移动入口，`/v6/settings/*` 深链仍渲染。壳高度用 `--km-vh` 跟随 `visualViewport`，底栏/账本/抽屉预留 `env(safe-area-inset-bottom)`。Chat 账本与成员会话全屏，Task 条只显示 Task 号/当前阶段/状态/暂停，完整阶段留在账本；Composer 16px 字号。Git 工作区 `≤820px` 由表格变卡片，操作下移；清理/合并弹窗为可滚动底部 sheet。桌面 `>820px` 布局与行为不变。 |
 | 会话 | 左栏行悬停/键盘聚焦展开改名、分支、归档/恢复、清理；清理二次确认；对话页选择时读 `session.recovery.inspect` 并显示中断/未停稳提示；标题优先使用存储标题，再回退首条用户消息 |
 | 导航 | 点击任何左栏会话行必须同时选中 session 并导航到 `/v6` 对话页（从项目/文件/工作区页也要回到对话）；左栏 `等你决定/对话/项目/文件/Git 工作区` 当前页统一 `.on` + `aria-current=page`。顶栏项目标签是用户集合（最多 4 个），顺序稳定；切换项目只改高亮，不重排、不移动。每个标签右侧的 `×` 只从导航移除该项目（不删除项目/会话/数据）；关闭当前标签先打开相邻项目，最后一个标签的关闭按钮禁用。未在导航中的项目从“其他 N 个项目”切换器加入，每行右侧 `+` 只加入导航、不切换页面；已满 4 个时禁用并说明上限。标签集合保存在 `localStorage['kaiming.projectTabs']`，刷新后按已知项目过滤并保留；当前项 `.project-tab-wrap.on` + 2px run 底边；键盘 `:focus-visible` 统一 2px run 外框 |
 | i18n | v6 文案全部走 `webapp/src/v6/i18n/catalog.ts` 的模块化 en / zh-CN key；浏览器语言决定首次语言，`localStorage['kaiming.locale']` 记忆，Appearance 切换即时生效；项目名、路径、Task/分支/模型标识和服务端错误原文不翻译；两语 key 集合由 `checkCatalog()` 与负向控制测试守护 |
@@ -247,3 +248,5 @@
 | `project.worktrees` | main / worktrees / residual、ahead/behind、dirty、changedPaths、overlaps、expected；按需读 Git |
 
 验证：`webapp/test/v6-isolation.test.ts` 拒绝 v6 越界 import，并用真实 `__negctl__.ts` 文件做父级 import 负向控制；`v6-transcript.test.ts` 覆盖工具聚合、Task 事件与 `task op=get` 非事件负向控制；`browser/v6-html.spec.ts` 覆盖 18 页路由、390px 无横向溢出、流式、首次引导、问题卡、会话改名/归档/恢复、附件上限、设置页与 Provider 弹框、模型失败横幅；2026-12-02 新增 `/` 默认 v6、两项目标签 bounding box 稳定、标签内 `×` 移除/相邻切换、切换器内 `+` 加入、最后一个标签不可关闭、英文 shell + 项目页断言。经典 `browser/smoke.spec.ts`、`project.spec.ts` 与 `project-per-tab.spec.ts` 覆盖 `/classic` 入口、旧业务路由与 reload；服务端 `test/backlog-store.test.ts` 覆盖 backlog 缓存与规格引用警告失效，`test/server-read.test.ts` 覆盖聚合字段、runtime 与只读 worktree 的 non-Git 分支。
+
+2026-12-06 移动壳验证：`browser/v6-mobile.spec.ts` 在 390×844 触摸视口覆盖底部五项导航、无桌面 rail/设置入口、无横向溢出、会话抽屉焦点/Escape/改名 Escape、全屏账本高度边界、流式回复、Git 工作区与文件页 header/body 不重叠、设置深链、Task 条当前阶段；既有 `v6-html.spec.ts`、`v6-scroll-follow.spec.ts`、`v6-scroll-switch.spec.ts` 16/16 通过，桌面 `>820px` 不回归。真实 iOS 键盘与真实 worktree 卡片仍为未执行项。
