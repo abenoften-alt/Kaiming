@@ -72,11 +72,12 @@ export function cleanupTaskTemp(
   registry: TempRegistry,
   sandbox: SandboxRuntime,
   taskId: string,
-): void {
+): boolean {
+  let removed = false;
   for (const member of store.listTaskSessions(taskId)) {
-    disposeAndRemoveSession(registry, sandbox, member.sessionId);
+    removed = disposeAndRemoveSession(registry, sandbox, member.sessionId) || removed;
   }
-  removeTaskTemp(sandbox, taskId);
+  return removeTaskTemp(sandbox, taskId) || removed;
 }
 
 function inputBusy(store: Store, sessionId: string): boolean {
@@ -180,8 +181,7 @@ export function sweepTempRoots(params: {
       skipped += 1;
       continue;
     }
-    cleanupTaskTemp(params.store, params.registry, params.sandbox, name);
-    removedTasks += 1;
+    if (cleanupTaskTemp(params.store, params.registry, params.sandbox, name)) removedTasks += 1;
   }
   return { removedSessions, removedTasks, skipped };
 }

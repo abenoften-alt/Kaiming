@@ -523,7 +523,8 @@ export async function startWorkbench(options: StartOptions): Promise<{
     }
   };
   sweep();
-  setInterval(sweep, 30 * 60 * 1000).unref();
+  const sweepTimer = setInterval(sweep, 30 * 60 * 1000);
+  sweepTimer.unref();
 
   /**
    * The MCP endpoint (product module external-agents): other coding agents call the same router in
@@ -563,6 +564,7 @@ export async function startWorkbench(options: StartOptions): Promise<{
       origin,
       port,
       close: async () => {
+        clearInterval(sweepTimer);
         interactions.clear();
         await worker.stop();
         await workbench.close();

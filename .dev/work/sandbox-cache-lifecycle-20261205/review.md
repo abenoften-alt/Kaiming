@@ -38,3 +38,12 @@
 - `KAIMING_SANDBOX_WRITABLE_ROOTS` / `KAIMING_SANDBOX_EXTRA_ENV` 的 env 解析未由真实服务 `.env` 启动覆盖；实现路径已读代码确认。
 - 真实内核测试只在 macOS `sandbox-exec` 执行；Linux `bwrap` 未复跑。
 - 共享缓存是性能设施，不是跨 Task 安全隔离；文档已写明。
+
+## P2/P3 追加复核（2026-12-06）
+
+- **P2 canonical**：`canonicalForCreation()` 先 canonical 最近存在祖先再拼缺失段，overlap 校验在 mkdir 之前；mkdir 后再次 canonical 写入 runtime。缺失 cacheRoot 位于 dataDir 内的测试是真实负向控制。passed。
+- **P2 secret**：key 归一为大写，pattern 覆盖 `API_KEY/AUTH_?TOKEN/TOKEN/SECRET/PASSWORD/PASSWD/PRIVATE_KEY`，补 `KAIMING_ENV_FILE`；小写 `npm_config__authtoken`、`AWS_SECRET_ACCESS_KEY` 均被拒绝。passed。
+- **P2 read-only env**：`toolchainEnv` 只存在于 settler 与 workspace-write 角色；chief/reviewer/investigator 为 undefined，保留宿主 XDG。passed。
+- **P3**：sweep timer 在 close 清理；`cleanupTaskTemp` 按实际删除返回并计数；off spawnHook 重建 tempDir；archive(false) 不清 cleanup。passed。
+
+追加 verdict：**passed**。仅保留非阻断覆盖项：Task end spy、env 解析非法值日志、Linux bwrap。

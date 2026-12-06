@@ -30,16 +30,17 @@
 - `write-methods`：`session.cleanup` 成功后、`session.archive(archived=true)` 成功后调用宿主 `cleanupSession`；失败不回滚已完成的写操作。
 - `server/main.ts`：`cleanupSession` 使用 registry + `disposeAndRemoveSession`；启动/30 分钟 interval 调用 `sweepTempRoots`（`unref`），日志只报非零结果。
 - `store.getSession` 返回 `updatedAt`，供 TTL 使用；不改 schema。
+- Review P2/P3 补修：不存在的 cacheRoot 先按最近存在祖先 canonical 化再校验，避免 macOS `/var` vs `/private/var` 绕过；secret 检测大小写归一、补 `KAIMING_ENV_FILE` 与 `AUTH_*TOKEN/SECRET/PASSWD/PRIVATE_KEY`；`toolchainEnv` 只放 workspace-write/git，read-only 保持宿主 XDG；30 分钟 sweep timer 在 close 清理；`cleanupTaskTemp` 按实际删除计数；off 模式 spawnHook 也重建 tempDir。
 
 ## 执行检查
 
-- `npx vitest run test/os-sandbox.test.ts`：**13/13 passed**（真实 `sandbox-exec`；包含 extra root 内 private 文件仍拒绝、删除 tempDir 后命令自动重建、角色缓存范围、环境 secret 硬拒绝）。
+- `npx vitest run test/os-sandbox.test.ts`：**14/14 passed**（真实 `sandbox-exec`；包含 extra root 内 private 文件仍拒绝、删除 tempDir 后命令自动重建、角色缓存范围、环境 secret 硬拒绝、缺失 cacheRoot 位于 dataDir 内拒绝）。
 - `npx vitest run test/temp-cleanup.test.ts`：**5/5 passed**（精确删除、dispose 顺序、processing/queued 跳过、fresh 跳过、近期 input 活动跳过、mtime orphan、非法 id、cache/无关目录保留、已取消 Task 的早返回清理）。
-- `npx vitest run test/server-write.test.ts`：**32/32 passed**（session delete/archive(true) 调用宿主 cleanup 回调）。
-- `npm test`：**80 files / 838 tests passed**（Review 修复后全量）。
+- `npx vitest run test/server-write.test.ts`：**32/32 passed**（session delete/archive(true) 调用宿主 cleanup 回调；archive(false) 不调用）。
+- `npm test`：**80 files / 839 tests passed**（P2/P3 修复后开发全量；独立 Test 在主机 load 38–56 下复跑出现无关 `git-commit-gate` 超时，隔离重跑 32/32，未归因于本改动）。
 - `npm run typecheck`：源码/新测试无错误；仍输出既有的 12 条 webapp i18n 诊断和 `test/web-i18n-keys.test.ts` 既有诊断，非本次文件。
-- Review 修复：已取消 Task 的早返回路径也清理；TTL 改用 session inputs 的最新 `updatedAt`（不是仅 `sessions.updatedAt`）；清理测试改为不依赖 `readdir` 顺序并断言无关目录仍在。
-- 独立 Test **passed**：真实 `sandbox-exec`，聚焦 50/50；全量 838/838；3 个故意错误预期（private 文件可读、cancel 后目录存活、旧 session 时间清理）均按预期失败；`KAIMING_SANDBOX_EXTRA_ENV` 真实 sandbox child 透传与 secret 拒绝、`KAIMING_SANDBOX_WRITABLE_ROOTS`/worktree setup 合并通过；真实 SQLite TTL 通过。报告 `.dev/work/sandbox-cache-lifecycle-20261205/test-independent.md`。
+- Review 修复：已取消 Task 的早返回路径也清理；TTL 改用 session inputs 的最新 `updatedAt`（不是仅 `sessions.updatedAt`）；P2 canonical/secret/read-only env 与 3 个 P3 已补；独立 Test 第二轮重点探针全部通过（6 个错误预期失败）。
+- 独立 Test **passed**：真实 `sandbox-exec`，聚焦 51/51；P2/P3 第二轮重点探针全部验证；报告 `.dev/work/sandbox-cache-lifecycle-20261205/test-independent.md`。
 
 ## C1 handoff
 

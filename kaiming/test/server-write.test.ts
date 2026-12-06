@@ -753,6 +753,19 @@ describe('step wake on non-run transitions (C8)', () => {
     });
     expect(archived.status).toBe(200);
     expect(cleaned).toContain('s-chief');
+
+    const keep = resultOf<{ session: { sessionId: string } }>(
+      (await h.call('session.create', { projectId: h.projectId })).body,
+    ).session.sessionId;
+    const before = cleaned.length;
+    const unarchived = await h.call('session.archive', {
+      projectId: h.projectId,
+      sessionId: keep,
+      expectedRevision: h.store.getSession(keep)?.revision ?? 1,
+      archived: false,
+    });
+    expect(unarchived.status).toBe(200);
+    expect(cleaned).toHaveLength(before);
   });
 
   it('archives and restores a settled conversation without deleting it', async () => {

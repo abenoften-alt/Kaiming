@@ -83,10 +83,21 @@ describe('sandbox policy and environment', () => {
         GRADLE_OPTS: '-Xmx1g',
         TMPDIR: '/host-tmp',
         KAIMING_ACCESS_PASSWORD: 'secret',
+        KAIMING_ENV_FILE: '/secret/.env',
         OPENAI_API_KEY: 'sk-secret',
+        npm_config__authtoken: 'leak-1',
+        AWS_SECRET_ACCESS_KEY: 'leak-2',
       },
       policy({
-        envAllowlist: ['CUSTOM_CACHE', 'KAIMING_ACCESS_PASSWORD', 'OPENAI_API_KEY', 'TMPDIR'],
+        envAllowlist: [
+          'CUSTOM_CACHE',
+          'KAIMING_ACCESS_PASSWORD',
+          'KAIMING_ENV_FILE',
+          'OPENAI_API_KEY',
+          'npm_config__authtoken',
+          'AWS_SECRET_ACCESS_KEY',
+          'TMPDIR',
+        ],
         toolchainEnv: {
           XDG_CACHE_HOME: '/cache/root',
           GOMODCACHE: '/cache/root/go/mod',
@@ -102,7 +113,10 @@ describe('sandbox policy and environment', () => {
     expect(env['GRADLE_OPTS']).toBe('-Xmx1g -Dorg.gradle.daemon=false');
     expect(env['TMPDIR']).toBe('/tmp/kaiming-test');
     expect(env['KAIMING_ACCESS_PASSWORD']).toBeUndefined();
+    expect(env['KAIMING_ENV_FILE']).toBeUndefined();
     expect(env['OPENAI_API_KEY']).toBeUndefined();
+    expect(env['npm_config__authtoken']).toBeUndefined();
+    expect(env['AWS_SECRET_ACCESS_KEY']).toBeUndefined();
   });
 
   it('maps cache and host extra roots only to workspace-write roles', async () => {
@@ -129,6 +143,7 @@ describe('sandbox policy and environment', () => {
     expect(chief.writableRoots).toEqual([chief.tempDir]);
     expect(chief.writableRoots).not.toContain(realpathSync(cacheRoot));
     expect(chief.writableRoots).not.toContain(realpathSync(extraRoot));
+    expect(chief.toolchainEnv).toBeUndefined();
     expect(chief.privatePaths).toEqual(expect.arrayContaining([expect.stringContaining('data')]));
 
     const developer = sandboxPolicyFor('developer', project, runtime, 'dev-1');
@@ -137,6 +152,7 @@ describe('sandbox policy and environment', () => {
     expect(developer.writableRoots).toEqual(expect.arrayContaining([realpathSync(cacheRoot)]));
     expect(developer.writableRoots).toEqual(expect.arrayContaining([realpathSync(extraRoot)]));
     expect(developer.envAllowlist).toEqual(expect.arrayContaining(['CUSTOM_CACHE']));
+    expect(developer.toolchainEnv?.['XDG_CACHE_HOME']).toBe(runtime.cacheRoot);
     expect(developer.readOnlySubpaths).toEqual([]);
 
     const settler = sandboxPolicyFor('settler', project, runtime, 'set-1');
@@ -144,6 +160,23 @@ describe('sandbox policy and environment', () => {
     expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(project)]));
     expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(cacheRoot)]));
     expect(settler.writableRoots).toEqual(expect.arrayContaining([realpathSync(extraRoot)]));
+  });
+
+  it('rejects a not-yet-created cache root inside a private path', async () => {
+    const base = root();
+    const dataDir = join(base, 'data');
+    const agentDir = join(base, 'agent');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(agentDir, { recursive: true });
+    await expect(
+      createSandboxRuntime({
+        dataDir,
+        agentDir,
+        tempRoot: join(base, 'tmp'),
+        cacheRoot: join(dataDir, 'missing-cache'),
+        mode: 'off',
+      }),
+    ).rejects.toThrow('must not overlap a private path');
   });
 
   it('fails closed on a missing backend and only off is unsandboxed', async () => {

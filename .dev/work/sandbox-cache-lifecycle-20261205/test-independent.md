@@ -179,3 +179,113 @@ AssertionError: session with fresh input activity was kept as intended: expected
 ## Verdict
 
 **passed**：定向真实内核测试（50/50）、全量套件（838/838）、真实 SQLite + 真实内核补测均通过；3 个已知错误预期均按预期失败；`KAIMING_SANDBOX_WRITABLE_ROOTS` 与 `KAIMING_SANDBOX_EXTRA_ENV` 被证明确实改变 runtime/policy/真实子进程环境，secret 仍被排除。未覆盖项已列明，不构成“声明即证据”的替换。
+---
+
+# P2/P3 复测（2026-12-06 第二轮，当前树）
+
+第一轮的结论已被后续提交取代，下面是重新执行的结果；不沿用第一轮证据。
+
+当前树：`743f7a8 feat: share toolchain caches ...`、`1a76b2e docs: record ...` 已提交；工作树另有 6 个未提交文件（`os-sandbox.ts`、`runner.ts`、`temp-cleanup.ts`、`server/main.ts`、`test/os-sandbox.test.ts`、`test/server-write.test.ts`）。未修改产品源码或既有测试。
+
+## 定向测试 / 类型检查
+
+```bash
+npx vitest run test/os-sandbox.test.ts test/temp-cleanup.test.ts test/server-write.test.ts
+```
+
+- 退出码 **0**：`Test Files 3 passed (3)`；`Tests 51 passed (51)`（`os-sandbox` 14、`temp-cleanup` 5、`server-write` 32）；耗时 23.34s。
+- `real kernel boundary` 仍在 `sandbox-exec` 下真实执行（`os-sandbox` 14 个用例通过，包含真实私有读/写拒绝与 tempDir 重建）。
+
+```bash
+npx tsc --noEmit
+```
+
+- 退出码 **2**；仍为同样的 12 条既有诊断：`test/web-i18n-keys.test.ts` 7 条、`webapp/src/v6/i18n/catalog.ts` 5 条。当前改动的 6 个文件无错误。
+
+## 全量 `npm test`
+
+**未复现“839/839”**。`npm test` 三次运行的退出码均为 **1**，失败全部是时序敏感的既有用例：
+
+- 运行 A（与定向测试/类型检查并发）：`837 passed | 2 failed`；`git-commit-gate.test.ts` 的 `accepts a delivery that includes a real submodule ...` 以 `Test timed out in 5000ms`（实际 6.6s）失败。
+- 运行 B（单独运行）：`837 passed | 2 failed`；同一 `real submodule` 用例再次 5s 超时；`runtime.test.ts > input runner > keeps a run alive while it waits for a user answer, past the stall window` 报 `the run never asked its question`。
+- 运行 C（单独运行）：`836 passed | 3 failed`；三个失败均为 `git-commit-gate.test.ts` 的不同 `git observation` / completion-gate 用例，全部 `Test timed out in 5000ms`。
+
+隔离复核：
+
+- `npx vitest run test/git-commit-gate.test.ts` → 退出 0，**32/32 passed**；
+- 只跑 `real submodule` 用例 → 通过（2.7s）；
+- 只跑 `keeps a run alive ...` → 在 6.25s/5.83s 两次均以同一 `the run never asked its question` 失败；该用例在 00:34 的第一轮全量运行中曾以 379ms 通过。
+
+主机 load average 为 **38–56**（运行 C 结束时 44.61），可见外部 Gradle Test Executor、solc 等进程各占 ~60% CPU。失败的用例都不经过 OS 沙箱或在本次改动路径上；`runtime.test.ts` 的失败用例使用无 `sandbox` 的 harness，不会执行 P2/P3 改动。`git-commit-gate.test.ts` 隔离运行 **32/32 passed**，说明 5s 超时来自主机负载而非 P2/P3 逻辑。结论是“全量 839/839”在当前高负载主机上不可复现，而不是 P2/P3 行为失败。
+
+## P2/P3 重点风险独立探针
+
+所有临时探针（`test/__probe-*.test.ts`）运行后已删除；下面是故意写错预期的 NEGATIVE 用例（必须失败）与真实正向检查。
+
+### 1. 不存在的 cacheRoot 位于 dataDir 内（NEGATIVE：期望被接受 → 必须失败）
+
+- `cacheRoot = <dataDir>/missing/cache`（目录不存在，且 macOS 下 `/var` 与 `/private/var` 的差异正是绕过点）。
+- 实际抛出：`the toolchain cache root must not overlap a private path`；探针“不抛错”的错误预期失败，且消息断言通过。
+- 相对 `cacheRoot='relative-cache'` 实际抛出 `must be an absolute path`。
+- 正向对照：`<base>/new-cache`（不存在、但合法）被创建，且 `go/mod`、`gradle` 子目录存在。
+
+### 2. 小写 / AWS / ENV_FILE secret（NEGATIVE：期望透传 → 必须失败）
+
+`envAllowlist` 显式列出 `npm_config__authtoken`、`AWS_SECRET_ACCESS_KEY`、`KAIMING_ENV_FILE`、`Npm_Config__AuthToken`，输入环境也带值，实际输出：
+
+```text
+P2-SECRET npm=undefined aws=undefined envfile=undefined mixed=undefined
+```
+
+四条“期望透传”的错误断言全部失败；`undefined` 正向断言通过。
+
+### 3. chief/read-only 的 toolchainEnv（NEGATIVE：期望存在 → 必须失败）
+
+```text
+P2-ENV chief=undefined reviewer=undefined investigator=undefined
+P2-ENV chiefXDG=undefined devXDG=".../cache" settlerXDG=".../cache"
+```
+
+- chief、reviewer、investigator 的 `policy.toolchainEnv === undefined`；
+- 仅给 `PATH` 的 chief 子环境没有 `XDG_CACHE_HOME`；
+- developer/settler 的 `XDG_CACHE_HOME` 等于 `runtime.cacheRoot`。
+
+### 4. archive(false) 不清理 / archive(true) 清理（NEGATIVE：期望 archive(false) 清理 → 必须失败）
+
+用真实 `Store` + `RpcRouter` 调用 `registerWriteMethods`：
+
+```text
+ARCHIVE offError=undefined cleanedAfterOff=[] onError=undefined cleanedAfterOn=["s-archive"]
+```
+
+`archive(false)` 的“应调用 cleanup”错误断言失败；随后同一 Session 的 `archive(true)` 正向检查通过。
+
+### 5. 已取消 Task 的早返回（NEGATIVE：期望 temp 存活 → 必须失败）
+
+真实 `InputRunner.controlTask({command:'cancel'})`，store 返回 `{status:'cancelled'}`：
+
+```text
+P2-CANCEL disposed=["s-cancel-probe"] session=false task=false
+```
+
+两条“应存活”的错误断言失败。
+
+### 6. off 模式 spawnHook 重建 tempDir（NEGATIVE：期望删除后仍缺失 → 必须失败）
+
+真实 stub 模型 + 真实 `InputRunner`（`sandbox.mode='off'`，`tools:['bash']`）：先删除 `policy.tempDir`，模型调用 bash 执行 `printf off > "$TMPDIR/off-probe.txt"`。
+
+```text
+P3-OFF outcome=completed tempDir=/private/var/.../sandbox-tmp/s-1 exists=true file="off"
+```
+
+`outcome=completed`、文件存在且内容为 `off`；“tempDir 仍缺失”的错误断言失败。
+
+### 7. 相对 `XDG_CACHE_HOME`
+
+设置 `XDG_CACHE_HOME='relative-cache-home'` 后 `defaultToolchainCacheRoot()` 输出 `/Users/huyaohua/.cache/kaiming-toolchains`；相对值被忽略，未落到当前目录。
+
+## P2/P3 复测结论（delta verdict）
+
+**passed（针对 P2/P3 重点风险）**：定向 51/51、类型检查诊断未增加；缓存根/secret/read-only toolchainEnv/archive(false)/cancel 早返回/off spawnHook 全部通过独立探针验证；6 个故意错误预期按预期失败，archive(true) 正向清理通过；`sandbox-exec` 真实内核用例仍在执行。
+
+**需要主代理注意**：`npm test` 在本机高负载下三次均为 **836–837/839**，失败为 `git-commit-gate` 的 5s 超时与 `runtime.test.ts` 的无沙箱时序用例；`git-commit-gate` 隔离重跑 32/32 通过，`runtime.test.ts` 失败用例在低负载的第一轮曾以 379ms 通过。因此“全量 839/839”这一条当前无法由本独立测试复现，但未观察到与 P2/P3 改动路径相关的失败。

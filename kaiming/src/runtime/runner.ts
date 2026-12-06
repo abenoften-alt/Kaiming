@@ -10,7 +10,7 @@
  *  - A stop requested during a run must end as `stopped` against the current revision, not as a
  *    model failure on a stale revision.
  */
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createBashToolDefinition, createLocalBashOperations, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import { OPEN_TASK_STATUSES, Store, StoreError, type InputRow, type SpawnedChiefSession, type TaskRow, type TaskStatus } from '../store/store.ts';
@@ -810,10 +810,13 @@ export class InputRunner {
             operations: createLocalBashOperations(
               sandbox.shellPath !== undefined ? { shellPath: sandbox.shellPath } : {},
             ),
-            spawnHook: (context) => ({
-              ...context,
-              env: sandboxEnvironment(context.env, sandboxPolicy),
-            }),
+            spawnHook: (context) => {
+              mkdirSync(sandboxPolicy.tempDir, { recursive: true, mode: 0o700 });
+              return {
+                ...context,
+                env: sandboxEnvironment(context.env, sandboxPolicy),
+              };
+            },
           });
         } else if (sandbox.status.active) {
           bashTool = createBashToolDefinition(session.cwd, {

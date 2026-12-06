@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { getShellConfig, type BashOperations } from '@earendil-works/pi-coding-agent';
 
 export type SandboxMode = 'auto' | 'strict' | 'off';
@@ -165,6 +165,7 @@ const BASE_ENV_PREFIX = ['LC_', 'XDG_'];
  */
 const SECRET_ENV = new Set([
   'KAIMING_ACCESS_PASSWORD',
+  'KAIMING_ENV_FILE',
   'KAIMING_SANDBOX_EXTRA_ENV',
   'KAIMING_SANDBOX_WRITABLE_ROOTS',
   'KAIMING_TOOLCHAIN_CACHE_DIR',
@@ -172,10 +173,11 @@ const SECRET_ENV = new Set([
   'NPM_CONFIG__AUTH',
   'NPM_CONFIG__AUTHTOKEN',
 ]);
-const SECRET_ENV_SUFFIX = /(^|_)(API_KEY|TOKEN|SECRET|PASSWORD)$/;
+const SECRET_ENV_PATTERN = /(^|_)(API_KEY|AUTH_?TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY)(_|$)/i;
 
 function isSecretEnv(key: string): boolean {
-  return SECRET_ENV.has(key) || SECRET_ENV_SUFFIX.test(key);
+  const normalized = key.toUpperCase();
+  return SECRET_ENV.has(normalized) || SECRET_ENV_PATTERN.test(normalized);
 }
 
 const TOOLCHAIN_SUBDIRS = [
@@ -248,6 +250,23 @@ function canonical(path: string): string {
   }
 }
 
+/**
+ * Canonicalize a path that may not exist yet by resolving its nearest existing ancestor first.
+ * Otherwise a missing macOS path keeps `/var/...` while privatePaths is `/private/var/...`, and the
+ * overlap guard can be bypassed before the directory is created.
+ */
+function canonicalForCreation(path: string): string {
+  let current = resolve(path);
+  const missing: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  return join(canonical(current), ...missing);
+}
+
 /** Cache roots that are safe to keep writable for normal development toolchains. */
 function cacheRoots(runtime: SandboxRuntime): string[] {
   const candidates = [
@@ -271,7 +290,7 @@ export function defaultToolchainCacheRoot(): string {
     return resolve(configured);
   }
   const xdg = process.env['XDG_CACHE_HOME']?.trim();
-  const base = xdg !== undefined && xdg !== '' ? resolve(xdg) : join(homedir(), '.cache');
+  const base = xdg !== undefined && xdg !== '' && isAbsolute(xdg) ? resolve(xdg) : join(homedir(), '.cache');
   return join(base, 'kaiming-toolchains');
 }
 
@@ -376,7 +395,6 @@ export function sandboxPolicyFor(
     tempDir,
     allowSshAgent: true,
     networkAccess: 'allow' as const,
-    toolchainEnv: toolchainEnvFor(runtime.cacheRoot),
     envAllowlist: runtime.extraEnvKeys,
   };
   if (roleId === 'chief') {
@@ -396,6 +414,7 @@ export function sandboxPolicyFor(
     return {
       ...base,
       kind: 'workspace-write-git',
+      toolchainEnv: toolchainEnvFor(runtime.cacheRoot),
       writableRoots: [
         projectCwd,
         ...(gitDir !== null ? [gitDir] : []),
@@ -413,6 +432,7 @@ export function sandboxPolicyFor(
     return {
       ...base,
       kind: 'workspace-write',
+      toolchainEnv: toolchainEnvFor(runtime.cacheRoot),
       writableRoots: [projectCwd, tempDir, ...cacheRoots(runtime), ...runtime.extraWritableRoots].map(canonical),
       readOnlySubpaths: [gitDir, commonDir]
         .filter((path): path is string => path !== null)
@@ -882,13 +902,18 @@ export async function createSandboxRuntime(options: SandboxRuntimeOptions): Prom
       ].map(canonical),
     ),
   ];
-  const cacheRoot = canonical(
-    options.cacheRoot ?? (options.tempRoot !== undefined ? join(options.tempRoot, 'toolchains') : defaultToolchainCacheRoot()),
+  const requestedCacheRoot = options.cacheRoot ?? (
+    options.tempRoot !== undefined ? join(options.tempRoot, 'toolchains') : defaultToolchainCacheRoot()
   );
-  if (privatePaths.some((path) => within(cacheRoot, path) || within(path, cacheRoot))) {
+  if (!isAbsolute(requestedCacheRoot)) {
+    throw new Error('the toolchain cache root must be an absolute path');
+  }
+  const cacheRootToCreate = canonicalForCreation(requestedCacheRoot);
+  if (privatePaths.some((path) => within(cacheRootToCreate, path) || within(path, cacheRootToCreate))) {
     throw new Error('the toolchain cache root must not overlap a private path');
   }
-  mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+  mkdirSync(cacheRootToCreate, { recursive: true, mode: 0o700 });
+  const cacheRoot = canonical(cacheRootToCreate);
   for (const subdir of TOOLCHAIN_SUBDIRS) {
     mkdirSync(join(cacheRoot, subdir), { recursive: true, mode: 0o700 });
   }
