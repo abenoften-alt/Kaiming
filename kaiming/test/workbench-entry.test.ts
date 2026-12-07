@@ -106,9 +106,21 @@ describe('workbench entry point', () => {
     })();
 
     await call('session.input.submit', { projectId, sessionId, content: [{ type: 'text', text: '收到。' }] });
+    const sessionInvalidations = (): number =>
+      frames.filter((frame) => /"entity"\s*:\s*"session"/.test(frame)).length;
+    for (let i = 0; i < 100 && sessionInvalidations() < 1; i += 1) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
+    }
+    expect(sessionInvalidations()).toBeGreaterThanOrEqual(1);
     for (let i = 0; i < 100 && !frames.some((frame) => frame.includes('message_end')); i += 1) {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
     }
+    // Three session notices: accept, claim (queued -> processing), terminal. Without the claim
+    // the rail can keep the wait glyph for the whole run; without the terminal it keeps running.
+    for (let i = 0; i < 100 && sessionInvalidations() < 3; i += 1) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
+    }
+    expect(sessionInvalidations()).toBeGreaterThanOrEqual(3);
     await reader?.cancel();
     await pump;
 

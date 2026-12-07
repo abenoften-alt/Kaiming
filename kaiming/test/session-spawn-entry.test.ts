@@ -154,8 +154,15 @@ describe('session spawn entry point', () => {
       if (sessions.some((session) => session.sessionId !== sessionId)) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    expect(sessions.some((session) => session.sessionId !== sessionId)).toBe(true);
-    expect(frames.some((frame) => frame.includes('"entity":"session"'))).toBe(true);
+    const spawnedSessionId = sessions.find((session) => session.sessionId !== sessionId)?.sessionId ?? '';
+    expect(spawnedSessionId).not.toBe('');
+    // The submit now also publishes a session invalidation for the chief; name the spawned id so
+    // this test still fails if the spawn notice itself is removed.
+    expect(
+      frames.some(
+        (frame) => frame.includes('"entity":"session"') && frame.includes(`"id":"${spawnedSessionId}"`),
+      ),
+    ).toBe(true);
 
     await reader?.cancel();
     await pump;

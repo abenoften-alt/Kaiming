@@ -306,6 +306,8 @@ export async function startWorkbench(options: StartOptions): Promise<{
       },
       { inputId: input.inputId },
     );
+    // The session rail groups by activity: this terminal frame also ends its "running" row.
+    hub.publish(sessionId, { type: 'invalidate', entity: 'session', id: sessionId });
   };
   /**
    * One handler for every run that settles: worker-owned runs and runs the chief's dispatch tool
@@ -404,6 +406,9 @@ export async function startWorkbench(options: StartOptions): Promise<{
       hub.publish(chiefSessionId, { type: 'invalidate', entity: 'task', id: taskId });
       // A dispatch creates member sessions, so a rail that lists sessions is stale too.
       hub.publish(chiefSessionId, { type: 'invalidate', entity: 'session', id: chiefSessionId });
+    },
+    onInputClaimed: (sessionId) => {
+      hub.publish(sessionId, { type: 'invalidate', entity: 'session', id: sessionId });
     },
     onSessionsSpawned: (chiefSessionId, sessions) => {
       for (const spawned of sessions) {

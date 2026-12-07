@@ -182,6 +182,8 @@ describe('write surface', () => {
 
     expect(submitted.status).toBe(200);
     expect(resultOf<{ inputId: string; status: string }>(submitted.body)).toMatchObject({ inputId: 'in-1', status: 'queued' });
+    // The rail's activity group is part of what accepting this input changed.
+    expect(h.invalidations).toContainEqual({ sessionId: 's-chief', entity: 'session', id: 's-chief' });
     // Await the worker's own report instead of guessing how long a run takes.
     await h.awaitOutcome('s-chief', 'completed');
 
@@ -339,11 +341,17 @@ describe('write surface', () => {
       { projectId: h.projectId, sessionId: 's-chief', content: [{ type: 'text', text: 'stop me' }] },
       'in-4',
     );
+    const sessionsBeforeStop = h.invalidations.filter(
+      (entry) => entry.sessionId === 's-chief' && entry.entity === 'session',
+    ).length;
     const stopped = await h.call(
       'session.input.stop',
       { projectId: h.projectId, sessionId: 's-chief', inputId: 'in-4' },
       'stop-1',
     );
+    expect(
+      h.invalidations.filter((entry) => entry.sessionId === 's-chief' && entry.entity === 'session').length,
+    ).toBe(sessionsBeforeStop + 1);
 
     expect(stopped.status).toBe(200);
     expect(resultOf<{ status: string; stopRequested: boolean; activity: string }>(stopped.body)).toMatchObject({

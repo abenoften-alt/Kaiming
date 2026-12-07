@@ -183,6 +183,8 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
       });
       // The input is stored; the worker is only a hint to run it now.
       options.invalidate?.(sessionId, 'input', accepted.inputId);
+      // The session rail groups by activity, so an accepted input changes that list too.
+      options.invalidate?.(sessionId, 'session', sessionId);
       options.notify();
       const busy = store.listInputs(sessionId).some((input) => input.status === 'processing');
       // Retained means the store will not hand this input out now: an unassociated topic waits
@@ -1063,6 +1065,8 @@ function stopResult(
   const input = store.getInput(inputId);
   const running = store.listInputs(sessionId).some((entry) => entry.status === 'processing');
   invalidate?.(sessionId, 'input', inputId);
+  // The rail's running/idle grouping changes with any stop result, settled or still stopping.
+  invalidate?.(sessionId, 'session', sessionId);
   return {
     inputId,
     // The row is the truth: the value from requestStop is the pre-abort status and would contradict

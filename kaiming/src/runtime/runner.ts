@@ -156,6 +156,11 @@ export interface RunnerOptions {
    */
   readonly onEvent?: (sessionId: string, event: unknown, meta: { inputId: string; epoch: string }) => void;
   /**
+   * The store claimed an input for this session: its activity is now processing, so the rail
+   * that groups by queued/processing must re-read instead of waiting for the terminal frame.
+   */
+  readonly onInputClaimed?: (sessionId: string, inputId: string) => void;
+  /**
    * A Task the chief just changed (or a member it just dispatched): the host publishes it, so the
    * browser does not have to poll for something it can be told.
    */
@@ -573,6 +578,7 @@ export class InputRunner {
       return { kind: 'controlled', inputId: claim.inputId, code: claim.code };
     }
     const input = claim.input;
+    this.options.onInputClaimed?.(sessionId, input.inputId);
 
     // A stop recorded before the run starts is honoured without delivering anything.
     if (input.stopRequestKey !== null) {

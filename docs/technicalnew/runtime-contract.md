@@ -101,6 +101,7 @@ stateDiagram-v2
 已进入 Pi 的输入不以原 inputId 重新 queued/prompt。核实后关闭原输入为实际已知终态，剩余工作按 G2/S7 由主管提交新的 continuation 输入，resumedFromInputId 仅供追溯；使用原生历史继续，不恢复原工具执行栈，不补写 ToolResult。
 
 每次持久变化 revision 加一。重复接纳/停止/查询返回当前状态；旧 revision 的 queued 回执不能覆盖新 completed。session.activity 从当前 input、工具等待与控制意图派生；waiting_children/waiting_user 时 input 仍 processing，Pi 不接受第二次并发 prompt。paused/cancelled Task 不因浏览器打开恢复。
+`session.list` 的 activity/queuedInputs 是可见持久变化：接纳输入、认领（queued→processing）、停止请求与输入终态都必须发布 `invalidate{entity:'session'}`，同一 Session 的会话流据此重读列表；否则 rail 只能靠刷新页面更新活跃分组或 wait/run 图标。
 
 ## R3 共用 Session 执行链路
 
