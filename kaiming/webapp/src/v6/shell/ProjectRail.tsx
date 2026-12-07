@@ -138,7 +138,7 @@ export function ProjectRail({ rpc, workspace, active, onNavigate, onOpenProjectS
             <span className="mono" style={{ fontSize: 12, color: 'var(--fg)' }}>⎇</span>
             <span className="col sp" style={{ gap: 0 }}>
               <span className="t13 b5">{t('rail.gitWorkspace')}</span>
-              <span className="t12 f2 ell">{t('rail.worktrees', { count: currentProject.worktreeCount ?? 0 })}</span>
+              <span className="t12 f2 ell" title={t('rail.worktreesTitle', { active: currentProject.worktreeCount ?? 0, residual: currentProject.residualCount ?? 0 })}>{t('rail.worktrees', { count: currentProject.worktreeCount ?? 0 })}</span>
             </span>
             {(currentProject.residualCount ?? 0) > 0 && <span className="st dec">{t('rail.residual', { count: currentProject.residualCount ?? 0 })}</span>}
             <Icon name="chevron" size={12} />
@@ -177,7 +177,15 @@ function renderRow(
 ): JSX.Element {
   const task = row.task ?? null;
   const status = sessionStatusLine(task, row.channel, t);
-  const branch = task?.branchName !== null && task?.branchName !== undefined ? `⎇ ${task.branchName}` : task !== null ? 'main' : '';
+  const state = row.worktree?.workspaceState ?? task?.workspaceState ?? null;
+  const branch = row.worktree?.branchName ?? task?.branchName ?? null;
+  const independent = state === 'active' || state === 'landing' || state === 'branch_kept' || state === 'merged';
+  const preparing = state === 'provisioning';
+  const worktreeState = state === 'branch_kept'
+    ? t('rail.worktreeKept')
+    : state === 'merged'
+      ? t('rail.worktreeMerged')
+      : null;
   if (renaming !== null && renaming.sessionId === row.sessionId) {
     return (
       <div key={row.sessionId} className="ss-wrap">
@@ -207,9 +215,14 @@ function renderRow(
           <span className="row t12 f3" style={{ gap: 4, minWidth: 0, flexWrap: 'nowrap' }}>
             {task !== null && <span className="mono ell" style={{ flex: '0 0 auto', maxWidth: 72 }} title={task.taskId}>{task.taskId}</span>}
             <span className="ell">{status.replace(`${task?.taskId ?? ''} `, '')}</span>
-            <span className="sp" />
-            {branch !== '' && <span className="mono ell" style={{ flex: '0 0 auto', maxWidth: 76 }} title={branch}>{branch}</span>}
           </span>
+          {(independent && branch !== null) || preparing ? (
+            <span className="ss-worktree" data-testid="session-worktree" title={branch ?? t('rail.worktreePreparing')}>
+              <Icon name="branch" size={10} />
+              <span className="mono ell">{branch ?? t('rail.worktreePreparing')}</span>
+              {worktreeState !== null && <span className="ss-worktree-state">{worktreeState}</span>}
+            </span>
+          ) : null}
         </span>
       </button>
       <span className="ss-actions">

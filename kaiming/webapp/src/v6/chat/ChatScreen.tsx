@@ -13,6 +13,7 @@ import { InteractionCard } from './InteractionCard';
 import { TaskLedger } from './TaskLedger';
 import { TaskStrip } from './TaskStrip';
 import { TaskLive } from './TaskLive';
+import { WorktreeBadge } from './WorktreeBadge';
 import { WorkingLine } from './WorkingLine';
 import { MemberChat } from './MemberChat';
 import { isTerminalStatus } from './task-view';
@@ -360,6 +361,10 @@ export function ChatScreen({ rpc, projectId, sessionId, session, workspace, onNa
         <button type="button" className="btn gh ic sm chat-fork" aria-label={t('chat.forkAria')} title={t('chat.fork')} onClick={() => void fork()}>
           <Icon name="branch" size={13} />
         </button>
+        <WorktreeBadge
+          task={task?.task ?? null}
+          onOpen={() => onNavigate(`/v6/workspace?project=${encodeURIComponent(projectId)}`)}
+        />
         <span className="sp" />
         <span className="chat-context">
           <ContextMeter

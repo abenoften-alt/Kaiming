@@ -8,7 +8,8 @@ import type { Translate } from '../i18n/I18nProvider';
 import '../files/pages.css';
 
 /**
- * The Git workspace page is a read-only projection of `project.worktrees` plus one explicit write:
+ * The Git workspace page is a read-only projection of `project.worktrees` plus explicit writes:
+ * `task.workspace.mergePreview` / `task.workspace.merge` for retained branches and
  * `task.workspace.remove` for a terminal Task. The read runs when the page opens, when the user
  * asks, and after a removal - never on a timer. Paths, counts, ahead/behind, dirty state and the
  * expected landing come from the server; the page does not run git itself.
@@ -75,6 +76,40 @@ interface WorktreesView {
   readonly worktreeCount: number;
   readonly residualCount: number;
   readonly reclaimedCount: number;
+}
+
+interface MergePreviewView {
+  readonly branchName: string;
+  readonly baseBranch: string;
+  readonly baseCommit: string;
+  readonly branchTip: string;
+  readonly mainHead: string;
+  readonly mainBranch: string | null;
+  readonly mainDetached: boolean;
+  readonly mainTrackedClean: boolean;
+  readonly mainAheadCount: number;
+  readonly branchAheadCount: number;
+  readonly emptyBranch: boolean;
+  readonly alreadyMerged: boolean;
+  readonly canCleanMerge: boolean;
+  readonly conflictFiles: readonly string[];
+  readonly bothModifiedFiles: readonly string[];
+  readonly worktreeDirty: boolean | null;
+  readonly backlogIssues: readonly { readonly line: number; readonly excerpt: string; readonly reason: string; readonly id?: string }[];
+}
+
+interface MergePreviewResponse {
+  readonly task: {
+    readonly taskId: string;
+    readonly revision: number;
+    readonly status: string;
+    readonly workspaceState: string;
+    readonly branchName: string;
+    readonly baseBranch: string;
+    readonly baseCommit: string;
+    readonly worktreeRoot: string | null;
+  };
+  readonly preview: MergePreviewView;
 }
 
 type CleanupTarget = WorktreeRow | ResidualRow;
@@ -358,7 +393,17 @@ export function WorkspacePage({
         />
       )}
       {mergeTarget !== null && (
-        <MergeDialog row={mergeTarget} onClose={() => setMergeTarget(null)} />
+        <MergeDialog
+          row={mergeTarget}
+          projectId={projectId}
+          rpc={rpc}
+          onNavigate={onNavigate}
+          onClose={() => setMergeTarget(null)}
+          onDone={async () => {
+            setMergeTarget(null);
+            await load();
+          }}
+        />
       )}
     </main>
   );
@@ -450,10 +495,11 @@ function ResidualLine({
         </span>
       </div>
       <div className="ws-actions">
-        {canRemove ? (
+        {row.status === 'completed' && row.workspaceState === 'branch_kept' && row.branchName !== null && (
+          <button type="button" className="btn sm" onClick={onMerge}>{t('workspace.merge.action')}</button>
+        )}
+        {canRemove && (
           <button type="button" className="btn sm" onClick={onCleanup}>{t('workspace.clean')}</button>
-        ) : (
-          <button type="button" className="btn sm" onClick={onMerge}>{t('workspace.mergeNote')}</button>
         )}
       </div>
     </div>
@@ -612,11 +658,92 @@ function CleanupDialog({
   );
 }
 
-function MergeDialog({ row, onClose }: { row: CleanupTarget; onClose: () => void }): JSX.Element {
+function MergeDialog({
+  row,
+  projectId,
+  rpc,
+  onNavigate,
+  onClose,
+  onDone,
+}: {
+  row: CleanupTarget;
+  projectId: string;
+  rpc: RpcClient;
+  onNavigate: (path: string) => void;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}): JSX.Element {
   const { t } = useI18n();
+  const [preview, setPreview] = useState<MergePreviewResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const directory = row.path !== null && row.exists ? row.path : t('workspace.merge.dirReclaimed');
+
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(null);
+    setError(null);
+    rpc.call('task.workspace.mergePreview', { projectId, taskId: row.taskId })
+      .then((value) => {
+        if (!cancelled) setPreview(value as MergePreviewResponse);
+      })
+      .catch((cause) => {
+        if (!cancelled) setError(messageOf(cause));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, row.taskId, rpc]);
+
+  const facts = preview?.preview;
+  const onBaseBranch = facts !== undefined && facts.mainBranch === facts.baseBranch;
+  const worktreeUsable = facts === undefined || facts.worktreeDirty !== true;
+  const canHostMerge = facts !== undefined && worktreeUsable && !facts.emptyBranch && onBaseBranch && facts.canCleanMerge && facts.mainTrackedClean;
+  const canStartAi = facts !== undefined && worktreeUsable && !facts.emptyBranch && onBaseBranch && facts.mainTrackedClean && (!facts.canCleanMerge || facts.conflictFiles.length > 0 || facts.backlogIssues.length > 0);
+
+  const mergeNow = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await rpc.call('task.workspace.merge', {
+        projectId,
+        taskId: row.taskId,
+        expectedRevision: preview?.task.revision ?? row.revision,
+        ...(facts === undefined ? {} : { expectedMainHead: facts.mainHead, expectedTip: facts.branchTip }),
+      });
+      toast(t('workspace.merge.toastMerged'), 'success');
+      await onDone();
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startAi = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await rpc.call('task.workspace.mergeSession', {
+        projectId,
+        taskId: row.taskId,
+        expectedRevision: preview?.task.revision ?? row.revision,
+      }) as { readonly sessionId: string };
+      toast(t('workspace.merge.toastSession'), 'success');
+      onNavigate(chatHrefFor(projectId, result.sessionId));
+      onClose();
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showMerge = facts?.alreadyMerged === true;
   return (
-    <Modal label={t('workspace.mergeNote')} onClose={onClose}>
+    <Modal label={t('workspace.merge.title', { id: row.taskId })} onClose={onClose}>
       <div className="row">
         <span className="ws-dialog-title sp">{t('workspace.merge.title', { id: row.taskId })}</span>
         <button type="button" className="btn gh ic sm" aria-label={t('common.close')} onClick={onClose}>
@@ -631,10 +758,67 @@ function MergeDialog({ row, onClose }: { row: CleanupTarget; onClose: () => void
             {row.path === null ? t('workspace.merge.noPathRecord') : ''}
           </span>
         </div>
-        <div className="ws-dialog-line">
-          <StateGlyph kind={row.behind !== null && row.behind > 0 ? 'decide' : 'done'} />
-          <span><RelativeMarks ahead={row.ahead} behind={row.behind} /> · {expectedLabel(row.expected, t)}</span>
-        </div>
+        {facts === undefined && preview === null && error === null && (
+          <div className="ws-dialog-line"><StateGlyph kind="wait" /><span>{t('workspace.merge.loading')}</span></div>
+        )}
+        {facts !== undefined && (
+          <>
+            <div className="ws-dialog-line">
+              <StateGlyph kind={facts.mainTrackedClean ? 'done' : 'block'} />
+              <span>
+                {facts.mainTrackedClean ? t('workspace.merge.mainClean') : t('workspace.merge.mainDirty')}
+                {' · '}
+                {t('workspace.merge.mainAhead', { count: facts.mainAheadCount })}
+                {' · '}
+                {t('workspace.merge.branchAhead', { count: facts.branchAheadCount })}
+              </span>
+            </div>
+            <div className="ws-dialog-line">
+              <StateGlyph kind={onBaseBranch ? 'done' : 'block'} />
+              <span>
+                {onBaseBranch
+                  ? t('workspace.merge.onBase', { branch: facts.baseBranch })
+                  : t('workspace.merge.wrongBranch', { expected: facts.baseBranch, actual: facts.mainBranch ?? 'detached' })}
+              </span>
+            </div>
+            {facts.emptyBranch && (
+              <div className="ws-dialog-line">
+                <StateGlyph kind="block" />
+                <span>{t('workspace.merge.emptyBranch')}</span>
+              </div>
+            )}
+            <div className="ws-dialog-line">
+              <StateGlyph kind={facts.alreadyMerged ? 'done' : facts.canCleanMerge ? 'done' : 'decide'} />
+              <span>
+                {facts.alreadyMerged
+                  ? t('workspace.merge.alreadyMerged')
+                  : facts.canCleanMerge
+                    ? t('workspace.merge.canClean')
+                    : t('workspace.merge.needsAi')}
+              </span>
+            </div>
+            {facts.conflictFiles.length > 0 && (
+              <div className="ws-dialog-block">
+                <span className="t12 f2">{t('workspace.merge.conflictFiles', { count: facts.conflictFiles.length })}</span>
+                <div className="ws-dirty-list">{facts.conflictFiles.join('\n')}</div>
+              </div>
+            )}
+            {facts.bothModifiedFiles.length > 0 && (
+              <div className="ws-dialog-block">
+                <span className="t12 f2">{t('workspace.merge.bothModified', { count: facts.bothModifiedFiles.length })}</span>
+                <div className="ws-dirty-list">{facts.bothModifiedFiles.join('\n')}</div>
+              </div>
+            )}
+            {facts.backlogIssues.length > 0 && (
+              <div className="ws-dialog-block">
+                <span className="t12 f2">{t('workspace.merge.backlogIssues', { count: facts.backlogIssues.length })}</span>
+                <div className="ws-dirty-list">
+                  {facts.backlogIssues.map((issue) => `${String(issue.line)}: ${issue.reason}`).join('\n')}
+                </div>
+              </div>
+            )}
+          </>
+        )}
         <div className="ws-dialog-line">
           <StateGlyph kind="wait" />
           <span>{t('workspace.merge.rulesHint')}</span>
@@ -646,12 +830,30 @@ function MergeDialog({ row, onClose }: { row: CleanupTarget; onClose: () => void
           </div>
         </div>
       </div>
+      {error !== null && <span className="err t12">{error}</span>}
       <div className="ws-dialog-actions">
         <span className="ws-dialog-note">{t('workspace.merge.reminder')}</span>
-        <button type="button" className="btn" onClick={onClose}>{t('common.close')}</button>
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
+        {canHostMerge && (
+          <button type="button" className="btn ws-danger" disabled={busy} onClick={() => void mergeNow()}>
+            {busy ? t('workspace.merge.busy') : showMerge ? t('workspace.merge.cleanupAction') : t('workspace.merge.action')}
+          </button>
+        )}
+        {canStartAi && !canHostMerge && (
+          <button type="button" className="btn" disabled={busy} onClick={() => void startAi()}>
+            {busy ? t('workspace.merge.busy') : t('workspace.merge.aiAction')}
+          </button>
+        )}
       </div>
     </Modal>
   );
+}
+
+function chatHrefFor(projectId: string, sessionId: string): string {
+  const params = new URLSearchParams();
+  if (projectId !== '') params.set('project', projectId);
+  if (sessionId !== '') params.set('session', sessionId);
+  return `/v6${params.toString() === '' ? '' : `?${params.toString()}`}`;
 }
 
 function Modal({

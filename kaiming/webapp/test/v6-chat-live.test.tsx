@@ -8,6 +8,7 @@ import { WorkingLine } from '../src/v6/chat/WorkingLine';
 import { TaskStrip } from '../src/v6/chat/TaskStrip';
 import { TaskLive } from '../src/v6/chat/TaskLive';
 import { TaskLedger } from '../src/v6/chat/TaskLedger';
+import { WorktreeBadge } from '../src/v6/chat/WorktreeBadge';
 
 function render(node: ReactNode, locale: 'en' | 'zh-CN' = 'zh-CN'): string {
   return renderToStaticMarkup(
@@ -229,5 +230,30 @@ describe('v6 chat live surfaces', () => {
     expect(ledger).toContain('class="b6 ledger-goal"');
     expect(ledger).toContain('title="实现 Chat 流体验');
     expect(ledger).not.toContain('取消 Task');
+  });
+});
+
+
+describe('worktree badge', () => {
+  it('marks an independent worktree in the conversation header', () => {
+    const active = render(
+      <WorktreeBadge
+        task={{ workspaceState: 'active', branchName: 'kaiming/t-abc', workspacePath: '/worktrees/t-abc' }}
+      />,
+    );
+    expect(active).toContain('data-testid="chat-worktree"');
+    expect(active).toContain('kaiming/t-abc');
+    expect(active).toContain('独立 Worktree');
+
+    const kept = render(
+      <WorktreeBadge task={{ workspaceState: 'branch_kept', branchName: 'kaiming/t-kept' }} />,
+    );
+    expect(kept).toContain('kaiming/t-kept');
+    expect(kept).toContain('保留');
+
+    const main = render(
+      <WorktreeBadge task={{ workspaceState: 'in_place', branchName: null }} />,
+    );
+    expect(main).not.toContain('data-testid="chat-worktree"');
   });
 });

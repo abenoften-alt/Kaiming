@@ -70,7 +70,33 @@ export interface SessionRow {
     readonly workspaceState: string;
     readonly branchName: string | null;
   } | null;
+  /** Last Task's workspace fact, retained after currentTaskId is cleared. */
+  readonly worktree?: {
+    readonly branchName: string | null;
+    readonly workspaceState: string;
+  } | null;
   readonly queuedInputs: number;
+}
+
+/** The wire row from `session.list`; `updatedAt` is named `lastActivityAt` there. */
+export type SessionListRow = Omit<SessionRow, 'updatedAt'> & { readonly lastActivityAt: string | null };
+
+/** One explicit mapping, so a server field cannot be silently dropped before the rail sees it. */
+export function toSessionRow(row: SessionListRow): SessionRow {
+  return {
+    sessionId: row.sessionId,
+    roleId: row.roleId,
+    revision: row.revision,
+    title: row.title ?? null,
+    channel: row.channel ?? null,
+    archivedAt: row.archivedAt ?? null,
+    activity: row.activity,
+    updatedAt: row.lastActivityAt ?? null,
+    currentTaskId: row.currentTaskId,
+    task: row.task ?? null,
+    worktree: row.worktree ?? null,
+    queuedInputs: row.queuedInputs,
+  };
 }
 
 export interface WorkspaceApi {
@@ -122,7 +148,7 @@ export function useWorkspace(rpc: RpcClient): WorkspaceApi {
   const loadSessions = useCallback(
     async (pid: string, cursor?: string): Promise<{ rows: readonly SessionRow[]; nextCursor: string | null }> => {
       const read = await rpc.call<{
-        sessions: readonly (Omit<SessionRow, 'updatedAt'> & { lastActivityAt: string | null })[];
+        sessions: readonly SessionListRow[];
         nextCursor: string | null;
       }>('session.list', {
         projectId: pid,
@@ -132,19 +158,7 @@ export function useWorkspace(rpc: RpcClient): WorkspaceApi {
       return {
         // The server names the stamp for what it is; the rail's row keeps one name for "when it
         // last moved", so a missing mapping cannot silently blank every timestamp.
-        rows: read.sessions.map((row) => ({
-          sessionId: row.sessionId,
-          roleId: row.roleId,
-          revision: row.revision,
-          title: row.title ?? null,
-          channel: row.channel ?? null,
-          archivedAt: row.archivedAt ?? null,
-          activity: row.activity,
-          updatedAt: row.lastActivityAt ?? null,
-          currentTaskId: row.currentTaskId,
-          task: row.task ?? null,
-          queuedInputs: row.queuedInputs,
-        })),
+        rows: read.sessions.map(toSessionRow),
         nextCursor: read.nextCursor,
       };
     },
