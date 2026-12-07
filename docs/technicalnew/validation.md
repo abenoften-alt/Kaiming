@@ -715,3 +715,15 @@
 **验证**：`webapp typecheck`、`npm run build` 通过；`webapp` 单测 **32 files / 196 tests passed**；新增 `browser/v6-mobile.spec.ts` **2/2 passed**（390×844：底栏、无 rail/设置入口、无横向溢出、Composer 在底栏上方、会话抽屉焦点/Escape/改名 Escape/32px 操作、账本全屏且高度有界、文件页 header/body 不重叠、流式回复、工作区 main 卡、设置深链、Task 条当前阶段）；既有 `v6-html` + `v6-scroll-follow` + `v6-scroll-switch` **16/16 passed**。独立 Review 首轮 needs_fix（移动账本未限高、移动 `.hd` 压坏 Files header），修复后复审 **pass**；独立 Test 首轮 **passed**，修复后复跑通过。负向控制：1440 桌面 rail 可见/移动底栏不存在，390 反向；820/821 边界正确。
 
 **边界**：未在真实 iOS Safari/Android 真机执行，键盘适配基于 `visualViewport` 与 Chromium 触摸视口；浏览器验收项目非 Git，只验证 main 卡与布局，真实 worktree/residual 卡片未驱动；成员全屏聊天未在脚本 Task 中打开；根 `kaiming` typecheck 仍有既有 12 条诊断（webapp catalog 模块扩展名与 `test/web-i18n-keys` 索引签名），非本轮引入。
+
+### 2026-12-08 · V6 会话 rail 活跃状态自动刷新
+
+**问题**：`session.list` 的 `activity` 来自 queued/processing/stopping 输入计数，但 v6 rail 只在收到 `invalidate{entity:'session'}` 时重读。`session.input.submit` 只发 `input` invalidate，终态 `{type:'input'}` 也不发 session invalidate，`claimNextInput` 的 queued→processing 更没有任何通知；结果输入已让会话变为活跃（或已结束）时，左侧 rail 仍停在旧分组/旧 wait 图标，只有刷新页面才更新。
+
+**实现**：`session.input.submit` 在 `input` invalidate 后补发同 session 的 `session` invalidate；`InputRunner` 新增可选 `onInputClaimed`，在 `claimNextInput` 成功后调用，`main.ts` 据此补发 claim 的 `session` invalidate；`stopResult` 在 `input` invalidate 后补发 session invalidate；`publishInputSettled` 在终态 `input` frame 后补发 session invalidate。客户端沿用既有 `useSession` → `workspace.refreshSessions()`，不新增轮询或启发式。`session-spawn-entry` 的既有断言改为按 spawned session id 匹配，避免新 submit 通知掩盖 spawn 通知被删。`runtime-contract.md` R2 记录 accept/claim/stop/terminal 四类可见变化。
+
+**验证**：定向 `server-write` + `workbench-entry` + `session-spawn-entry` **3 文件 / 39 用例通过**（4 次复跑全绿）；真实 Chromium `browser/v6-rail-activity.spec.ts` **1/1 通过**（同一文档内 `运行中 · 0` + `其他会话 · 1` → 输入 → `运行中 · 1` → 终态回到 `运行中 · 0`，无 reload；真实 slow_text 回复约 6s）。负向控制：删 submit / queued stop / claim / terminal 任一发布点，对应 Vitest 断言分别失败；删 spawn 通知时带 id 的新断言失败；claim 删除后浏览器 spec 仍绿，因为 queued 已属于 live 分组，claim 的用户可见效果仅 wait→run 图标，已记录为非阻塞覆盖缺口。根 `npx tsc --noEmit` 仍为既有 12 条 `test/web-i18n-keys` / i18n catalog 诊断，改动文件 0 条。
+
+**独立 Review/Test**：Review 两轮 **passed**（P2 spawn 断言掩盖已用 spawned id 修复；P3 claim 未通知已用 `onInputClaimed` 修复）；独立 Test **passed**（报告 `.dev/work/session-rail-activity-20260812/test.md`）。
+
+**边界**：通知只发给被操作 session 的流；rail 只订阅当前打开 session，因此“另一个会话自己变为活跃”仍不会实时刷新当前 tab（本次工单是当前会话提交后的状态）。live stop 会发 stopResult 与 terminal 两次 session notice，已 settled stop 也会发一次；均为幂等重读。成员 session 的 claim/terminal 通知无 rail 订阅者。`session.recovery.resolve` 仍未补 session notice（不改变 activity）。browser spec 依赖已 build 的 `web-static`，未在 Linux/其他浏览器复跑；未跑全量套件（focused）。
