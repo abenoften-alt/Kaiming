@@ -1,0 +1,22 @@
+# Context manifest
+
+- Task: worktree-merge-p2-3-20261207
+- Stage: Reviewing (independent review in progress)
+- Project root: /Users/huyaohua/huyh/work/aigrouptool
+- Loaded sources:
+  - `AGENTS.md`
+  - `.dev/work/worktree-merge-p2-3-20261207/plan.md`
+  - `docs/technicalnew/gap-register.md` P2-3
+  - `docs/technicalnew/agents-and-tools.md` merge-role exception
+  - `docs/technicalnew/ui-design.md` v6 chat/workspace rows
+  - the uncommitted diff and matching tests
+- Deliberately excluded:
+  - `oldcode/`, `docs/old/`, `docs/architecturenew/`
+  - unrelated project history and chats
+- Assumptions:
+  - The user's "按照这个" accepts the existing Plan as the basis for review/test/settlement.
+  - The working tree is frozen for Review; no code edits until Review returns.
+- Unresolved gaps:
+  - No independent Review result yet.
+  - No independent Test report yet.
+  - No commit yet.
