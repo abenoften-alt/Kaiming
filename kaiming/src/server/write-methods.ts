@@ -16,6 +16,8 @@ import {
   BacklogProblemError,
   addItem,
   closeItem,
+  maxBacklogNumber,
+  readBacklog,
   reopenItem,
   updateItem,
   type BacklogItem,
@@ -24,12 +26,18 @@ import { wakeForSettledStep } from './step-wake.ts';
 import { textOfPayload } from '../runtime/input-text.ts';
 import {
   branchExists,
+  branchTip,
   isAncestor,
+  mergePreview,
+  mergeWorktree,
   removeBranch,
   removeWorktree,
+  repoRootOf,
+  withRepoLock,
   worktreeRegistered,
   WorktreeError,
 } from '../runtime/worktree.ts';
+import { digestOfText } from '../runtime/plan-store.ts';
 
 export interface WriteMethodsOptions {
   /** Attachment storage for image blocks; absent means this server accepts text only. */
@@ -369,6 +377,266 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
       };
     },
   });
+
+  router.register('task.workspace.merge', {
+    write: true,
+    run: (params): unknown => {
+      const project = requireProject(store, params);
+      const taskId = readString(params, 'taskId');
+      const expectedRevision = params['expectedRevision'];
+      if (taskId === undefined || typeof expectedRevision !== 'number') {
+        throw new RpcError('INVALID_ARGUMENT', 'taskId and expectedRevision are required');
+      }
+      const task = store.getTask(taskId);
+      if (task === undefined || task.projectId !== project.id) {
+        throw new RpcError('NOT_FOUND', `Task ${taskId} does not exist in this project`, { taskId });
+      }
+      if (task.status !== 'completed') {
+        throw new RpcError('INVALID_ARGUMENT', 'only a completed Task branch can be merged', {
+          taskId,
+          status: task.status,
+        });
+      }
+      if (task.workspaceState === 'merged') {
+        return { taskId, workspaceState: 'merged', alreadyMerged: true, cleanup: 'kept' };
+      }
+      if (task.workspaceState !== 'branch_kept') {
+        throw new RpcError('INVALID_ARGUMENT', 'the Task has no retained branch to merge', {
+          taskId,
+          workspaceState: task.workspaceState,
+        });
+      }
+      if (task.revision !== expectedRevision) {
+        throw new RpcError('VERSION_CONFLICT', 'the Task changed; reload before merging', {
+          taskId,
+          expectedRevision,
+          actualRevision: task.revision,
+        });
+      }
+      if (task.branchName === null || task.baseBranch === null || task.baseCommit === null) {
+        throw new RpcError('INVALID_ARGUMENT', 'the Task branch record is incomplete', { taskId });
+      }
+      const expectedMainHead = readString(params, 'expectedMainHead');
+      const expectedTip = readString(params, 'expectedTip');
+      const preview = mergePreview({
+        projectRoot: project.realPath,
+        branchName: task.branchName,
+        baseBranch: task.baseBranch,
+        baseCommit: task.baseCommit,
+        workspaceRelPath: task.workspaceRelPath,
+        worktreeRoot: task.worktreeRoot,
+      });
+      if (!preview.mainTrackedClean) {
+        throw new RpcError('WORKSPACE_BUSY', 'the main checkout has tracked changes; commit or stash them first', {
+          taskId,
+          preview,
+        });
+      }
+      if (preview.emptyBranch) {
+        throw new RpcError('INVALID_ARGUMENT', 'the branch has no commit beyond its base', { taskId, preview });
+      }
+      if (!preview.canCleanMerge) {
+        throw new RpcError('WORKSPACE_BUSY', 'the branch needs conflict resolution', {
+          taskId,
+          preview,
+        });
+      }
+      if (expectedMainHead !== undefined && expectedMainHead !== preview.mainHead) {
+        throw new RpcError('VERSION_CONFLICT', 'main moved since the preview; reload before merging', {
+          taskId,
+          expectedMainHead,
+          actualMainHead: preview.mainHead,
+        });
+      }
+      if (expectedTip !== undefined && expectedTip !== preview.branchTip) {
+        throw new RpcError('VERSION_CONFLICT', 'the branch moved since the preview; reload before merging', {
+          taskId,
+          expectedTip,
+          actualTip: preview.branchTip,
+        });
+      }
+      try {
+        const result = withRepoLock(repoRootOf(project.realPath), () => {
+          const tip = branchTip(project.realPath, task.branchName as string);
+          if (tip === undefined || tip !== preview.branchTip) {
+            throw new RpcError('VERSION_CONFLICT', 'the branch moved after the preview; reload', {
+              taskId,
+              expectedTip: preview.branchTip,
+              actualTip: tip ?? null,
+            });
+          }
+          const merged = mergeWorktree({
+            projectRoot: project.realPath,
+            branchName: task.branchName as string,
+            baseBranch: task.baseBranch as string,
+            baseCommit: task.baseCommit as string,
+            expectedTip: expectedTip ?? preview.branchTip,
+            expectedMainHead: expectedMainHead ?? preview.mainHead,
+            worktreeRoot: task.worktreeRoot,
+            message: `Merge ${task.branchName}`,
+          });
+          const updated = store.markWorkspaceMerged(
+            task.id,
+            merged.outcome === 'already_merged' ? 'the branch was already merged' : null,
+          );
+          let cleanup: 'removed' | 'kept' = 'kept';
+          let cleanupError: string | undefined;
+          try {
+            if (updated.worktreeRoot !== null) {
+              removeWorktree({
+                projectRoot: project.realPath,
+                worktreeRoot: updated.worktreeRoot,
+                branchName: task.branchName as string,
+                deleteBranch: true,
+                mergedInto: task.baseBranch as string,
+              });
+            } else if (branchExists(project.realPath, task.branchName as string)) {
+              removeBranch(project.realPath, task.branchName as string, {
+                mergedInto: task.baseBranch as string,
+              });
+            }
+            cleanup = 'removed';
+            try {
+              store.markWorkspaceBranchRemoved(task.id, updated.revision);
+            } catch {
+              // The symbolic fact is already gone; the residual can repair the audit row.
+            }
+          } catch (error) {
+            cleanupError = error instanceof Error ? error.message : String(error);
+            try {
+              store.markWorkspaceCleanupPending(task.id, cleanupError);
+            } catch {
+              // The merge itself is truthful; the residual remains visible.
+            }
+          }
+          return {
+            taskId,
+            workspaceState: 'merged',
+            alreadyMerged: merged.outcome === 'already_merged',
+            mergeCommit: merged.head,
+            cleanup,
+            ...(cleanupError === undefined ? {} : { cleanupError }),
+          };
+        });
+        options.invalidate?.(task.chiefSessionId, 'task', taskId);
+        options.notify();
+        return result;
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        throw new RpcError('WORKSPACE_BUSY', error instanceof Error ? error.message : String(error), {
+          taskId,
+          ...(error instanceof WorktreeError ? error.details : {}),
+        });
+      }
+    },
+  });
+
+  router.register('task.workspace.mergeSession', {
+    write: true,
+    run: (params, context): unknown => {
+      const project = requireProject(store, params);
+      const taskId = readString(params, 'taskId');
+      const expectedRevision = params['expectedRevision'];
+      if (taskId === undefined || typeof expectedRevision !== 'number') {
+        throw new RpcError('INVALID_ARGUMENT', 'taskId and expectedRevision are required');
+      }
+      const task = store.getTask(taskId);
+      if (task === undefined || task.projectId !== project.id) {
+        throw new RpcError('NOT_FOUND', `Task ${taskId} does not exist in this project`, { taskId });
+      }
+      if (task.status !== 'completed' || task.workspaceState !== 'branch_kept') {
+        throw new RpcError('INVALID_ARGUMENT', 'only a completed retained branch can start a merge session', {
+          taskId,
+          status: task.status,
+          workspaceState: task.workspaceState,
+        });
+      }
+      if (task.revision !== expectedRevision) {
+        throw new RpcError('VERSION_CONFLICT', 'the Task changed; reload before starting a merge session', {
+          taskId,
+          expectedRevision,
+          actualRevision: task.revision,
+        });
+      }
+      if (task.branchName === null || task.baseBranch === null || task.baseCommit === null) {
+        throw new RpcError('INVALID_ARGUMENT', 'the Task branch record is incomplete', { taskId });
+      }
+      const preview = mergePreview({
+        projectRoot: project.realPath,
+        branchName: task.branchName,
+        baseBranch: task.baseBranch,
+        baseCommit: task.baseCommit,
+        workspaceRelPath: task.workspaceRelPath,
+        worktreeRoot: task.worktreeRoot,
+      });
+      if (!preview.mainTrackedClean) {
+        throw new RpcError('WORKSPACE_BUSY', 'the main checkout has tracked changes; commit or stash them first', {
+          taskId,
+          preview,
+        });
+      }
+      if (preview.emptyBranch) {
+        throw new RpcError('INVALID_ARGUMENT', 'the branch has no commit beyond its base', { taskId, preview });
+      }
+      const seed = `${project.id}:${task.id}:${String(task.revision)}:${context.requestId}`;
+      const sessionId = `s-${digestOfText(seed).slice(0, 12)}`;
+      const inputId = `i-${digestOfText(`input:${seed}`).slice(0, 12)}`;
+      const title = `合并 · ${task.branchName}`.slice(0, 60);
+      if (store.getSession(sessionId) === undefined) {
+        store.createSession({
+          id: sessionId,
+          projectId: project.id,
+          roleId: 'chief',
+          cwd: project.realPath,
+          title,
+        });
+      }
+      const prompt = [
+        'This is a merge-only session, not a new feature. Do not ask the user to run shell commands.',
+        '',
+        `Merge branch ${task.branchName} from Task ${task.id} into ${task.baseBranch}.`,
+        `Base commit: ${task.baseCommit}. Main branch: ${preview.mainBranch ?? '(detached)'}.`,
+        `Preview: ${JSON.stringify({
+          canCleanMerge: preview.canCleanMerge,
+          alreadyMerged: preview.alreadyMerged,
+          conflictFiles: preview.conflictFiles,
+          bothModifiedFiles: preview.bothModifiedFiles,
+          backlogIssues: preview.backlogIssues,
+          mainAheadCount: preview.mainAheadCount,
+          branchAheadCount: preview.branchAheadCount,
+        })}`,
+        '',
+        'Rules:',
+        '1. Create the merge Task first, before any merge operation on main. Use workKind=document for a clean merge or document/metadata-only conflicts; use workKind=implement when source code conflicts exist.',
+        '2. Do not run git merge yourself. The host and the settler own .git.',
+        '3. Clean merge: dispatch settler to run `git merge --no-ff`, preserve all original commit SHAs, then dispatch reviewer once on the merged tree, then settle.',
+        '4. Conflict: dispatch settler to start `git merge --no-ff` and leave conflict markers. An exit code of 1 with conflict files is the expected preparation result, not a failed run; report the conflict file list and continue. For document/backlog conflicts, settler resolves only those files and commits. For code conflicts, dispatch one developer to edit only the listed conflict files, then reviewer, then targeted tester, then settler commits.',
+        '5. Never rebase. Never force-overwrite main. On an unexpected conflict run `git merge --abort` and report.',
+        '6. Do not add new backlog items or widen scope. Keep the merge Task limited to the merge and its evidence.',
+      ].join('\n');
+      const accepted = store.acceptInput({
+        inputId,
+        projectId: project.id,
+        sessionId,
+        actorId: context.actorId ?? 'local',
+        sourceKey: `merge-session:${seed}`,
+        requestKey: `merge-session:${seed}`,
+        method: 'task.workspace.mergeSession',
+        kind: 'user',
+        payload: { content: [{ type: 'text', text: prompt }] },
+      });
+      options.invalidate?.(sessionId, 'session', sessionId);
+      options.notify();
+      return {
+        sessionId,
+        inputId: accepted.inputId,
+        status: accepted.status,
+        title,
+        preview,
+      };
+    },
+  });
+
   router.register('session.cleanup', {
     write: true,
     run: (params): unknown => {
@@ -657,8 +925,11 @@ export function registerWriteMethods(router: RpcRouter, options: WriteMethodsOpt
         throw new RpcError('INVALID_ARGUMENT', 'title is required');
       }
       const specRefs = stringList(params, 'specRefs');
+      const localMax = maxBacklogNumber(readBacklog(project.realPath).items);
+      const id = store.allocateBacklogId(project.id, localMax);
       const item = await backlogCall(() =>
         addItem(project.realPath, {
+          id,
           title,
           ...(readString(params, 'body') === undefined ? {} : { body: readString(params, 'body') as string }),
           ...(specRefs === undefined ? {} : { specRefs }),

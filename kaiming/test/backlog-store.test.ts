@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Store } from '../src/store/store.ts';
 import {
   BacklogConflictError,
   BacklogProblemError,
@@ -398,5 +399,59 @@ describe('entry-level writes', () => {
     const after = await editRaw(cwd, '### B-1 导出 CSV\n- 状态: open', '### B-1 导出 CSV\n- 状态: nope');
     expect(after.issues.some((issue) => issue.id === 'B-1')).toBe(true);
     expect(after.items.find((item) => item.id === 'B-1')?.state).toBe('open');
+  });
+});
+
+describe('project-wide id allocation', () => {
+  it('allocates different ids for two worktree views and honors the local floor', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-backlog-seq-'));
+    dirs.push(root);
+    const db = new Store({ path: join(root, 'state.db'), serverEpoch: 1 });
+    try {
+      db.createProject({ id: 'p-seq', realPath: join(root, 'project') });
+      expect(db.allocateBacklogId('p-seq', 0)).toBe('B-1');
+      expect(db.allocateBacklogId('p-seq', 0)).toBe('B-2');
+      expect(db.allocateBacklogId('p-seq', 41)).toBe('B-42');
+      expect(db.allocateBacklogId('p-seq', 2)).toBe('B-43');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('writes a host-allocated id instead of recomputing from one worktree file', async () => {
+    const { cwd } = projectWith('normal.md');
+    const item = await addItem(cwd, {
+      id: 'B-77',
+      title: '跨 worktree 的编号',
+      source: 'test',
+      actorId: 'local',
+    });
+    expect(item.id).toBe('B-77');
+    expect(readBacklog(cwd).items.some((entry) => entry.id === 'B-77')).toBe(true);
+  });
+});
+
+describe('duplicate id guard', () => {
+  it('refuses an edit that introduces a duplicate id', async () => {
+    const { cwd } = projectWith('normal.md');
+    await expect(
+      editRaw(cwd, '### B-2 部分退款', '### B-1 部分退款'),
+    ).rejects.toBeInstanceOf(BacklogProblemError);
+    expect(readBacklog(cwd).items.filter((item) => item.id === 'B-1')).toHaveLength(1);
+  });
+});
+
+
+describe('duplicate id growth guard', () => {
+  it('refuses a third copy when the id was already duplicated before the edit', async () => {
+    const { cwd } = projectWith('duplicate.md');
+    await expect(
+      editRaw(
+        cwd,
+        '### B-5 第二条 B-5',
+        '### B-5 第二条 B-5\n\n### B-5 第三条 B-5\n- 状态: open',
+      ),
+    ).rejects.toBeInstanceOf(BacklogProblemError);
+    expect(readBacklog(cwd).items.filter((item) => item.id === 'B-5')).toHaveLength(2);
   });
 });

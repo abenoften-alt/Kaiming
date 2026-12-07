@@ -11,6 +11,7 @@ import {
   addItem,
   closeItem,
   editRaw,
+  maxBacklogNumber,
   readBacklog,
   type BacklogItem,
   type BacklogReadResult,
@@ -40,6 +41,11 @@ export interface BacklogToolContext {
     readonly open: readonly BacklogTaskRef[];
     readonly lastClosed?: BacklogTaskRef;
   };
+  /**
+   * Host allocator for the project-wide backlog sequence. Worktrees share this number space; the
+   * local file maximum is passed as a floor for old projects whose database sequence is still 0.
+   */
+  readonly allocateId?: (localMax: number) => string;
 }
 
 export type BacklogToolContextResolver = () => BacklogToolContext;
@@ -232,8 +238,11 @@ export function createBacklogTool(contextOf: BacklogToolContextResolver): Domain
           if (title === undefined || title.trim() === '') {
             return fail('INVALID_ARGUMENT', 'add needs title');
           }
+          const existing = readOrFail(context);
+          const id = context.allocateId?.(maxBacklogNumber(existing.items));
           const item = await addItem(context.cwd, {
             title,
+            ...(id === undefined ? {} : { id }),
             ...(readString(params, 'body') === undefined ? {} : { body: readString(params, 'body') ?? '' }),
             ...(readStringArray(params, 'specRefs') === undefined
               ? {}

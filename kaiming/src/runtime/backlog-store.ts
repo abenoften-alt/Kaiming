@@ -51,6 +51,8 @@ export interface BacklogReadResult {
 }
 
 export interface BacklogDraft {
+  /** Host-allocated id; absent keeps the local file's next number (single-worktree fallback). */
+  readonly id?: string;
   readonly title: string;
   readonly body?: string;
   readonly specRefs?: readonly string[];
@@ -694,7 +696,7 @@ function problemIssuesFor(
   return parsed.issues.filter((issue) => issue.id === id);
 }
 
-function nextId(items: readonly ParsedItem[]): string {
+export function maxBacklogNumber(items: readonly { readonly id: string }[]): number {
   let max = 0;
   for (const item of items) {
     const match = /^B-(\d+)$/i.exec(item.id);
@@ -705,7 +707,11 @@ function nextId(items: readonly ParsedItem[]): string {
       }
     }
   }
-  return `B-${max + 1}`;
+  return max;
+}
+
+function nextId(items: readonly ParsedItem[]): string {
+  return `B-${maxBacklogNumber(items) + 1}`;
 }
 
 function findById(parsed: { readonly items: readonly ParsedItem[] }, id: string): ParsedItem | undefined {
@@ -746,7 +752,13 @@ export async function addItem(cwd: string, draft: BacklogDraft): Promise<Backlog
     if (fileLevel.length > 0) {
       throw new BacklogProblemError('', fileLevel);
     }
-    const id = nextId(parsed.items);
+    const id = draft.id ?? nextId(parsed.items);
+    if (!/^B-\d+$/.test(id)) {
+      throw new BacklogProblemError('', [{ line: 0, excerpt: '', reason: `编号不合法：${id}` }]);
+    }
+    if (parsed.items.some((item) => item.id === id)) {
+      throw new BacklogProblemError(id, [{ line: 0, excerpt: '', reason: `编号重复：${id}`, id }]);
+    }
     const now = timeNow();
     const entries: Entry[] = [];
     const push = (key: Key, keyText: string, value: string): void => {
@@ -777,6 +789,9 @@ export async function addItem(cwd: string, draft: BacklogDraft): Promise<Backlog
     const created = findById(reread, id);
     if (created === undefined) {
       throw new Error('新建的待办没有读回');
+    }
+    if (reread.issues.some((issue) => issue.id === id)) {
+      throw new BacklogProblemError(id, reread.issues.filter((issue) => issue.id === id));
     }
     return toPublicItem(created);
   });
@@ -969,9 +984,40 @@ export async function editRaw(
           : `oldText 在待办文件中出现了 ${occurrences} 次，无法确定改哪一处`,
       );
     }
-    writeAtomic(cwd, text.replace(oldText, newText));
-    return readBacklog(cwd);
+    const before = parseBacklog(text, cwd);
+    const nextText = text.replace(oldText, newText);
+    const after = parseBacklog(nextText, cwd);
+    // A duplicate id is a cross-worktree collision and must not be written. Other problems are
+    // deliberately observable: edit is also the repair path, and the caller needs the new parse.
+    const beforeDuplicates = new Map<string, number>();
+    for (const issue of before.issues) {
+      const key = issueKeyOf(issue);
+      beforeDuplicates.set(key, (beforeDuplicates.get(key) ?? 0) + 1);
+    }
+    const afterDuplicates = new Map<string, number>();
+    for (const issue of after.issues) {
+      const key = issueKeyOf(issue);
+      afterDuplicates.set(key, (afterDuplicates.get(key) ?? 0) + 1);
+    }
+    const duplicates = after.issues.filter(
+      (issue) =>
+        issue.reason.startsWith('编号重复') &&
+        (afterDuplicates.get(issueKeyOf(issue)) ?? 0) > (beforeDuplicates.get(issueKeyOf(issue)) ?? 0),
+    );
+    if (duplicates.length > 0) {
+      throw new BacklogProblemError('', duplicates);
+    }
+    writeAtomic(cwd, nextText);
+    return {
+      items: after.items.map(toPublicItem),
+      issues: after.issues,
+      warnings: after.warnings,
+    };
   });
+}
+
+function issueKeyOf(issue: BacklogIssue): string {
+  return `${issue.id ?? ''}|${issue.reason}`;
 }
 
 function countOccurrences(haystack: string, needle: string): number {

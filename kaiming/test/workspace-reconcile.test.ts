@@ -134,6 +134,102 @@ describe('workspace reconcile', () => {
     expect(store.getTask(id)?.blockReason).toContain('task(op=end)');
   });
 
+
+
+  it('recovers a completed retained branch whose non-zero tip is already on the base', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-positive-'));
+    dirs.push(root);
+    const { project, base, tip, branch } = repo(root);
+    const kept = 'kaiming/t-kept';
+    git(project, 'branch', kept, tip);
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'branch_kept',
+      workspacePath: null,
+      worktreeRoot: null,
+      branchName: kept,
+      baseCommit: base,
+      baseBranch: branch,
+      type: 'read',
+      workKind: 'investigate',
+      requiresTest: false,
+      initialPhase: 'analyze',
+    });
+    store.createTaskSessions({
+      taskId: id,
+      members: [{
+        sessionId: 's-investigator',
+        taskId: id,
+        roleId: 'investigator',
+        phase: 'analyze',
+        label: 'investigate',
+        instructions: 'inspect',
+        refs: [],
+        dependencies: [],
+        expectedKind: 'investigation',
+        writeScope: [],
+        inputId: 'i-investigation',
+        inputPayload: { content: [{ type: 'text', text: 'inspect' }] },
+      }],
+    });
+    const claimed = store.claimNextInput('s-investigator');
+    if (claimed.kind === 'claimed') {
+      store.finishInput({
+        inputId: claimed.input.inputId,
+        expectedRevision: claimed.input.revision,
+        status: 'completed',
+      });
+    }
+    store.recordResult({
+      resultId: 'r-investigation',
+      taskId: id,
+      sessionId: 's-investigator',
+      inputId: 'i-investigation',
+      roleId: 'investigator',
+      kind: 'investigation',
+      summary: 'done',
+      bodyRef: { storage: 'server', path: '/tmp/report.md', sha256: 'x' },
+      basisRefs: [],
+      checks: [],
+    });
+    const ended = store.endTask({
+      taskId: id,
+      completionResultId: 'r-investigation',
+      workspaceState: 'branch_kept',
+    });
+    if (!ended.ok) throw new Error(`Task did not complete: ${ended.gaps.join('; ')}`);
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.branchMergesRecovered).toBe(1);
+    expect(store.getTask(id)?.workspaceState).toBe('merged');
+  });
+
+  it('does not recover a cancelled zero-commit branch as merged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-cancelled-'));
+    dirs.push(root);
+    const { project, base, branch } = repo(root);
+    const zeroBranch = 'kaiming/t-zero';
+    git(project, 'branch', zeroBranch, base);
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'branch_kept',
+      workspacePath: null,
+      worktreeRoot: null,
+      branchName: zeroBranch,
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    const created = store.getTask(id);
+    if (created === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: created.revision, command: 'cancel' });
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.branchMergesRecovered).toBe(0);
+    expect(store.getTask(id)?.workspaceState).toBe('branch_kept');
+  });
+
   it('removes only empty orphan directories', () => {
     const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-orphan-'));
     dirs.push(root);

@@ -12,6 +12,8 @@ import {
   createWorktree,
   gitShowFile,
   landWorktree,
+  mergePreview,
+  mergeWorktree,
   removeBranch,
   removeWorktree,
   WorktreeError,
@@ -568,5 +570,233 @@ describe('task worktrees', () => {
 
     expect(removeBranch(project, 'feature', { mergedInto: base })).toBe(true);
     expect(git(project, 'branch', '--list', 'feature')).toBe('');
+  });
+});
+
+
+describe('host merge preview and no-ff merge', () => {
+  it('previews a clean merge without writing the repository, then merges with --no-ff', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-merge',
+      taskId: 't-merge',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+    writeFileSync(join(project, 'main.txt'), 'main\n');
+    git(project, 'add', '--all');
+    git(project, 'commit', '--quiet', '-m', 'main');
+
+    const before = git(project, 'rev-parse', 'HEAD');
+    const preview = mergePreview({
+      projectRoot: project,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(preview.canCleanMerge).toBe(true);
+    expect(preview.mainTrackedClean).toBe(true);
+    expect(preview.conflictFiles).toEqual([]);
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(before);
+
+    const merged = mergeWorktree({
+      projectRoot: project,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      expectedTip: preview.branchTip,
+      expectedMainHead: preview.mainHead,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(merged.outcome).toBe('merged');
+    expect(readFileSync(join(project, 'branch.txt'), 'utf8')).toBe('branch\n');
+    expect(git(project, 'rev-list', '--count', `${layout.baseCommit}..HEAD`)).toBe('3');
+  });
+
+  it('reports conflicts and aborts without leaving main half-merged', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-conflict',
+      taskId: 't-conflict',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'base.txt'), 'branch\n');
+    git(layout.workspacePath, 'commit', '--quiet', '-am', 'branch');
+    writeFileSync(join(project, 'base.txt'), 'main\n');
+    git(project, 'commit', '--quiet', '-am', 'main');
+
+    const preview = mergePreview({
+      projectRoot: project,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(preview.canCleanMerge).toBe(false);
+    expect(preview.conflictFiles).toContain('base.txt');
+    expect(() =>
+      mergeWorktree({
+        projectRoot: project,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+        expectedTip: preview.branchTip,
+        expectedMainHead: preview.mainHead,
+        worktreeRoot: layout.worktreeRoot,
+      }),
+    ).toThrow(WorktreeError);
+    expect(readFileSync(join(project, 'base.txt'), 'utf8')).toBe('main\n');
+    expect(git(project, 'status', '--porcelain')).toBe('');
+  });
+
+
+
+  it('does not treat a zero-commit branch or a wrong main branch as already merged', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-zero',
+      taskId: 't-zero',
+      root: join(root, 'worktrees'),
+    });
+    git(project, 'branch', 'kaiming/zero', layout.baseCommit);
+    const empty = mergePreview({
+      projectRoot: project,
+      branchName: 'kaiming/zero',
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      worktreeRoot: null,
+    });
+    expect(empty.emptyBranch).toBe(true);
+    expect(empty.alreadyMerged).toBe(false);
+    expect(empty.canCleanMerge).toBe(false);
+    expect(() =>
+      mergeWorktree({
+        projectRoot: project,
+        branchName: 'kaiming/zero',
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+        expectedTip: empty.branchTip,
+        expectedMainHead: empty.mainHead,
+        worktreeRoot: null,
+      }),
+    ).toThrow(WorktreeError);
+
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+    git(project, 'checkout', '--quiet', '-b', 'dev', layout.branchName);
+    expect(() =>
+      mergeWorktree({
+        projectRoot: project,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+        expectedTip: git(project, 'rev-parse', layout.branchName),
+        expectedMainHead: git(project, 'rev-parse', 'HEAD'),
+        worktreeRoot: layout.worktreeRoot,
+      }),
+    ).toThrow(WorktreeError);
+  });
+
+  it('parses the merged backlog tree without using the main working copy', () => {
+    const { root, project } = repo();
+    mkdirSync(join(project, '.dev'), { recursive: true });
+    writeFileSync(
+      join(project, '.dev', 'backlog.md'),
+      [
+        '# 待办',
+        '',
+        '## 未完成',
+        '',
+        '### B-1 基线',
+        '- 状态: open',
+        '',
+      ].join('\n'),
+    );
+    git(project, 'add', '--all');
+    git(project, 'commit', '--quiet', '-m', 'backlog');
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-backlog',
+      taskId: 't-backlog',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+    const preview = mergePreview({
+      projectRoot: project,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(preview.canCleanMerge).toBe(true);
+    expect(preview.backlogIssues).toEqual([]);
+  });
+
+
+  it('checks the backlog path relative to a monorepo project subdirectory', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-mono-merge-'));
+    dirs.push(root);
+    const mono = join(root, 'mono');
+    const app = join(mono, 'app');
+    mkdirSync(join(app, '.dev'), { recursive: true });
+    git(mono, 'init', '--quiet');
+    writeFileSync(join(app, '.dev', 'backlog.md'), '# 待办\n\n## 未完成\n\n### B-1 基线\n- 状态: open\n');
+    git(mono, 'add', '--all');
+    git(mono, 'commit', '--quiet', '-m', 'base');
+    const layout = createWorktree({
+      projectRoot: app,
+      projectId: 'p-mono',
+      taskId: 't-mono',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(
+      join(layout.workspacePath, '.dev', 'backlog.md'),
+      '# 待办\n\n## 未完成\n\n### B-1 基线\n- 状态: open\n\n### B-1 重复\n- 状态: open\n',
+    );
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'duplicate backlog id');
+    const preview = mergePreview({
+      projectRoot: app,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      workspaceRelPath: layout.relativeProjectPath,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(preview.backlogIssues.length).toBeGreaterThan(0);
+    expect(preview.canCleanMerge).toBe(false);
+  });
+
+  it('keeps untracked .dev/work out of the tracked cleanliness gate', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-untracked',
+      taskId: 't-untracked',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+    mkdirSync(join(project, '.dev', 'work', 't-old'), { recursive: true });
+    writeFileSync(join(project, '.dev', 'work', 't-old', 'report.md'), 'evidence\n');
+    const preview = mergePreview({
+      projectRoot: project,
+      branchName: layout.branchName,
+      baseBranch: layout.baseBranch,
+      baseCommit: layout.baseCommit,
+      worktreeRoot: layout.worktreeRoot,
+    });
+    expect(preview.mainTrackedClean).toBe(true);
+    expect(preview.canCleanMerge).toBe(true);
   });
 });

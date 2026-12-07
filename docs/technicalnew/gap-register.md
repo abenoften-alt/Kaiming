@@ -1,6 +1,6 @@
 # 下一轮开发计划与缺口登记
 
-日期：2026-11-18（2026-11-22 增补 P3 安全沙箱与多任务并行路线；2026-12-02 增补 P2-3 受控合流待办；2026-12-04 增补 P2-4 ACP 外部会话后端待办并补充 P2-1 合规边界）。本页是**下一轮开发路线图（P0 → P1 → P2 → P3）**、活动风险与历史缺口归档的唯一入口；实现证据见 [验证记录](validation.md)，产品验收标准见 [产品验收](../productnew/acceptance.md)。
+日期：2026-11-18（2026-11-22 增补 P3 安全沙箱与多任务并行路线；2026-12-02 增补 P2-3 受控合流待办；2026-12-04 增补 P2-4 ACP 外部会话后端待办并补充 P2-1 合规边界；2026-12-07 增补 P2-3a/P2-3b 实现）。本页是**下一轮开发路线图（P0 → P1 → P2 → P3）**、活动风险与历史缺口归档的唯一入口；实现证据见 [验证记录](validation.md)，产品验收标准见 [产品验收](../productnew/acceptance.md)。
 
 维护规则：新增公开方法、删除界面入口、修正合同时同步本页；关闭一项时移入底部归档表并附提交或测试位置。
 
@@ -205,9 +205,16 @@
     2. **负向控制（Negative Control）**：对空会话（尚无历史）、非 chief 会话、或仍有 `processing`/`queued`/`interrupted` 输入的忙会话调用 `session.fork` → 必须被拒绝（`INVALID_ARGUMENT` 或 `WORKSPACE_BUSY`），且不产生孤儿 session 行或 JSONL 文件。
   - 浏览器路径（`browser/acceptance.spec.ts`）：在已有对话的会话行点击 Fork → 切换到带 `(fork)` 的新会话且历史可见。
 
-#### P2-3：`branch_kept` 受控合流（待设计，登记项）
+#### P2-3：`branch_kept` 受控合流（P2-3a/P2-3b 已实现）
 
-**状态**：待设计（2026-12-02）。当前 `task(op=end)` 只自动 ff-only；主分支已移动、主工作区脏或切在其他分支时，Task 以 `branch_kept` 收口并保留 `kaiming/<taskId>`，由用户手工合流。`session(op=spawn)` 一期明确不自动合流；看板“推荐并行”入口不得先于合流安全落地。
+**状态**：P2-3a/P2-3b 已实现（2026-12-07）。`task(op=end)` 的自动收口仍只做 ff-only；主分支已移动、主工作区脏或切在其他分支时，Task 以 `branch_kept` 收口并保留 `kaiming/<taskId>`。新增浏览器入口：
+- **P2-3a（无冲突）**：`task.workspace.mergePreview` 用临时对象目录 `merge-tree` 做零写入预检；`task.workspace.merge` 在项目锁内复检 main/branch tip 后，由宿主执行 `git merge --no-ff`（禁项目 hooks、禁签名），成功后回收 Worktree/分支；冲突、主区已跟踪脏改动、分支移动均拒绝。未跟踪文件与 `.dev/work` 不阻塞，除非 Git 自身拒绝覆盖。
+- **P2-3b（有冲突）**：`task.workspace.mergeSession` 新建 Chief 会话并把预检事实注入固定合并规则；合并仍由原 Task 流程完成。文档/backlog 冲突由 settler 在合并 Task 内处理；代码冲突由 developer 只改冲突文件，再走 reviewer/tester/settler。developer 的 `.git` 始终只读。
+- **Backlog 编号**：schema v25 增加 `projects.backlogSeq`，`allocateBacklogId` 以数据库单调序列为权威、文件最大号为下限；`backlog(op=edit)` 拒绝新引入的重复编号。
+- **崩溃恢复**：启动对账会把“已完成且 `branch_kept`、但分支已是 base 祖先”的 Task 补记为 `merged`，不把已完成 Task 改回 paused。
+- **未覆盖**：无冲突一键合并不在 main 上重跑组合 Review/Test，这是用户确认的快速路径；有冲突时必须走合并 Task 的组合验证。合流后组合树验证仍是 `broad` 的后续独立 Review/Test 范围。
+
+旧设计约束（2026-12-02）保留如下，已由上述实现修正“Host 唯一执行者”的绝对表述：merge-only 合并 Task 内的 settler 可以执行最终合并/提交，developer 仍只读 `.git`。
 
 - **要解决的结果**：让并行产生的第二条 Worktree 分支能被查看 diff、受控合流，并在组合树上重新走独立 Review/Test，而不是把冲突和“各自通过”的假象推给人。
 - **设计必须先定的决策**：

@@ -296,3 +296,19 @@ describe('backlog RPC', () => {
     expect((one.result as { interactions: Array<{ interactionId: string }> }).interactions).toHaveLength(1);
   });
 });
+
+
+describe('backlog RPC allocation', () => {
+  it('uses the project sequence instead of the interface file maximum', async () => {
+    const w = world();
+    // Simulate a worktree/agent that already advanced the project sequence past this file.
+    expect(w.store.allocateBacklogId('p-a', 100)).toBe('B-101');
+    const added = await w.call('backlog.add', {
+      projectId: w.projectA,
+      title: '界面新增',
+      specRefs: [],
+    });
+    const item = (added.result as { item: Item }).item;
+    expect(item.id).toBe('B-102');
+  });
+});

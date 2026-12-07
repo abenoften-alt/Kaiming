@@ -313,6 +313,8 @@ export interface ProjectRow {
   readonly revision: number;
   readonly initializationRef: unknown;
   readonly configRef: string | null;
+  /** Last backlog number allocated for this project; 0 means none yet. */
+  readonly backlogSeq: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -548,7 +550,7 @@ export interface CreateSessionParams {
 
 const REQUIRED_PRAGMAS = { journal_mode: 'wal', synchronous: 2, foreign_keys: 1 } as const;
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /**
  * Tables added by the v4 → v5 migration: the formal results (reports) a Task's work is judged by.
@@ -801,6 +803,8 @@ CREATE TABLE IF NOT EXISTS projects (
   revision INTEGER NOT NULL DEFAULT 1,
   initializationRef TEXT,
   configRef TEXT,
+  /** Monotonic backlog number allocated across every worktree of this project. */
+  backlogSeq INTEGER NOT NULL DEFAULT 0,
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL
 );
@@ -977,6 +981,25 @@ export class Store {
     const timestamp = this.clock();
     this.stmt('INSERT INTO projects (id, realPath, revision, createdAt, updatedAt) VALUES (?, ?, 1, ?, ?)',)
       .run(params.id, params.realPath, timestamp, timestamp);
+  }
+
+  /**
+   * Allocate one backlog id for a project. The file can be in any worktree, so the file's current
+   * maximum is only a floor: the database sequence is what makes two worktrees adding at the same
+   * time choose different numbers. A failed file write may leave a gap; it never reuses an id.
+   */
+  allocateBacklogId(projectId: string, localMax: number): string {
+    return this.transaction(() => {
+      const row = this.stmt('SELECT backlogSeq FROM projects WHERE id = ?').get(projectId) as
+        | { backlogSeq: number }
+        | undefined;
+      if (row === undefined) {
+        throw new StoreError('NOT_FOUND', 'project does not exist', { projectId });
+      }
+      const next = Math.max(Number(row.backlogSeq) || 0, Math.max(0, Math.floor(localMax))) + 1;
+      this.stmt('UPDATE projects SET backlogSeq = ? WHERE id = ?').run(next, projectId);
+      return `B-${String(next)}`;
+    });
   }
 
   getProject(projectId: string): ProjectRow | undefined {
@@ -2923,6 +2946,24 @@ export class Store {
     });
   }
 
+  /**
+   * A completed branch_kept Task was merged by the host or by a merge Task. The Task stays
+   * completed; only the workspace fact changes. Cleanup failure is recorded separately.
+   */
+  markWorkspaceMerged(taskId: string, reason: string | null): TaskRow {
+    return this.transaction(() => {
+      const result = this.stmt(`UPDATE tasks
+        SET workspaceState = 'merged', blockReason = ?,
+            revision = revision + 1, updatedAt = ?
+        WHERE id = ? AND status IN ('completed', 'cancelled') AND workspaceState = 'branch_kept'`,)
+        .run(reason, this.clock(), taskId);
+      if (result.changes !== 1) {
+        throw new StoreError('VERSION_CONFLICT', 'the Task is not a terminal retained branch', { taskId });
+      }
+      return this.requireTask(taskId);
+    });
+  }
+
   /** Recovery fact: the landing did not reach the base branch; retain the branch honestly. */
   markLandingBranchKept(taskId: string, reason: string): TaskRow {
     return this.transaction(() => {
@@ -4153,6 +4194,14 @@ export class Store {
     });
   }
 
+  /** v24 → v25: backlog numbers are allocated across worktrees, never from one file snapshot. */
+  private migrateV24ToV25(): void {
+    this.transaction(() => {
+      this.addColumn('projects', 'backlogSeq', 'INTEGER NOT NULL DEFAULT 0');
+      this.db.exec('PRAGMA user_version = 25;');
+    });
+  }
+
   private migrateV14ToV15(): void {
     this.transaction(() => {
       this.addColumn('sessions', 'channel', 'TEXT');
@@ -4299,6 +4348,7 @@ export class Store {
         [21, () => this.migrateV21ToV22()],
         [22, () => this.migrateV22ToV23()],
         [23, () => this.migrateV23ToV24()],
+        [24, () => this.migrateV24ToV25()],
       ];
       for (const [from, step] of steps) {
         if (this.pragmas().userVersion === from) {
@@ -4504,6 +4554,7 @@ function toProjectRow(row: Record<string, unknown>): ProjectRow {
     revision: Number(row['revision']),
     initializationRef: parseJsonOrNull(row['initializationRef']),
     configRef: nullable(row['configRef']),
+    backlogSeq: Number(row['backlogSeq'] ?? 0),
     createdAt: String(row['createdAt']),
     updatedAt: String(row['updatedAt']),
   };

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Store, TaskRow } from '../store/store.ts';
 import {
+  branchTip,
   defaultWorktreeRoot,
   isAncestor,
   pruneWorktrees,
@@ -26,6 +27,7 @@ function canonicalPath(path: string): string {
 export interface ReconcileResult {
   readonly landingsMerged: number;
   readonly landingsBranchKept: number;
+  readonly branchMergesRecovered: number;
   readonly activeMissing: number;
   readonly orphanDirectories: number;
   readonly deadTempRoots: number;
@@ -66,6 +68,35 @@ function recoverLandings(store: Store, log?: (line: string) => void): { merged: 
     }
   }
   return { merged, kept };
+}
+
+/**
+ * A completed branch_kept Task whose branch is already an ancestor of its base was merged, but the
+ * host may have crashed between `git merge` and the SQLite update. This is a proof, not a guess.
+ */
+function recoverMergedBranches(store: Store, log?: (line: string) => void): number {
+  let merged = 0;
+  for (const project of store.listProjectSummaries()) {
+    for (const task of store.listTasks(project.id)) {
+      if (task.workspaceState !== 'branch_kept') continue;
+      // Cancelled work is never recovered as merged: it may have no commit beyond the base.
+      if (task.status !== 'completed') continue;
+      const branch = task.branchName;
+      const base = task.baseBranch;
+      if (branch === null || base === null) continue;
+      const tip = branchTip(project.realPath, branch);
+      if (tip === undefined || tip === task.baseCommit) continue;
+      if (!isAncestor(project.realPath, tip, base)) continue;
+      try {
+        store.markWorkspaceMerged(task.id, 'merge recovered after restart');
+        merged += 1;
+        log?.(`recovered completed Task ${task.id} as merged`);
+      } catch (error) {
+        log?.(`could not recover merged branch ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return merged;
 }
 
 function pauseMissingWorktrees(store: Store, log?: (line: string) => void): number {
@@ -184,12 +215,14 @@ export function reconcileWorkspaces(
   options: { readonly worktreeRoot?: string; readonly log?: (line: string) => void } = {},
 ): ReconcileResult {
   const landings = recoverLandings(store, options.log);
+  const branchMergesRecovered = recoverMergedBranches(store, options.log);
   const activeMissing = pauseMissingWorktrees(store, options.log);
   const orphanDirectories = cleanOrphans(store, options.worktreeRoot ?? defaultWorktreeRoot(), options.log);
   const deadTempRoots = cleanDeadTempRoots(options.log);
   return {
     landingsMerged: landings.merged,
     landingsBranchKept: landings.kept,
+    branchMergesRecovered,
     activeMissing,
     orphanDirectories,
     deadTempRoots,

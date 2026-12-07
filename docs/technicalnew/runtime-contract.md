@@ -51,6 +51,9 @@
 | task.list/get | projectId、taskId?、cursor?、limit?；get 另可给 includePlan | Task 看板/详情，无模型也可读；摘要含 `sourceInputId`（创建它的授权输入，外部运行的标识由此派生）；`includePlan` 时 `plan` 返回 Plan 正文与 `current`（文件是否仍与保存时一致）；报告正文按 `resultId` 另经 `task.report.get` 读取，本方法只给结果摘要 |
 | task.control | projectId、taskId、expectedRevision、command | pause/resume/cancel，调用同一 TaskService；停止范围见 S5 |
 | task.workspace.remove | projectId、taskId、expectedRevision | 仅终态 Task；回收 Worktree、prune 消失的注册；分支已合入 baseBranch 时安全删除，否则保留 branchName 供手工合入后再次清理；更新 workspaceState=removed 并保留最后路径审计 |
+| task.workspace.mergePreview | projectId、taskId | 只读预检：临时对象目录 merge-tree、branch/base/main 事实、冲突文件、双方共同修改文件、合并后 backlog 新问题；不写主仓库 |
+| task.workspace.merge | projectId、taskId、expectedRevision、expectedMainHead?、expectedTip? | 仅 completed + branch_kept；项目锁内复检 branch tip/main HEAD，宿主执行 `merge --no-ff`，禁 hooks/签名，冲突 abort；成功后合并标记与回收；清理失败保持 merged 并记录原因 |
+| task.workspace.mergeSession | projectId、taskId、expectedRevision | 仅 completed + branch_kept；新建 Chief 会话并注入预检事实与固定合并规则，返回 sessionId/inputId；实际合并仍走原 Task 流程 |
 | backlog.list/get | projectId、state?/query?/limit?/cursor?，或 id | 使用同一文件读取服务；返回条目、问题、警告、更新时间，以及每条关联的未结束 Task 及其真实状态、最近一次已结束或已取消的关联（用于“上一次的 Task 已取消”）；有问题的条目如实返回，不隐藏，不经模型 |
 | backlog.add/update/close/reopen | projectId、内容或 id、expectedDigest?、note?、state、taskIds? | 界面的写入口（模型用 `backlog` 工具的 add/close/edit）：更新与重开必须带 expectedDigest，不一致返回 VERSION_CONFLICT 并带回当前条目；写入在项目锁内、原子替换 |
 | interaction.list（修改） | projectId、sessionId?（省略即本项目全部） | 省略 sessionId 时返回本项目全部未回答的问题，每条带 taskId 与 sourceSessionId；给出时行为不变；只读，不需要实时订阅 |

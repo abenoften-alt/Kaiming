@@ -709,6 +709,7 @@ export class InputRunner {
           sessionId,
           inputId,
           ...(currentTaskId != null ? { currentTaskId } : {}),
+          allocateId: (localMax: number) => this.options.store.allocateBacklogId(session.projectId, localMax),
           tasksOf: (backlogId: string, taskIds?: readonly string[]) => {
             const tasks = this.options.store
               .listTasks(session.projectId)

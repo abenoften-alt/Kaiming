@@ -187,13 +187,15 @@ export async function startWorkbench(options: StartOptions): Promise<{
   if (
     reconciled.landingsMerged > 0 ||
     reconciled.landingsBranchKept > 0 ||
+    reconciled.branchMergesRecovered > 0 ||
     reconciled.activeMissing > 0 ||
     reconciled.orphanDirectories > 0 ||
     reconciled.deadTempRoots > 0
   ) {
     log(
       `workspace reconcile: landing merged=${String(reconciled.landingsMerged)} ` +
-        `branch_kept=${String(reconciled.landingsBranchKept)} active_missing=${String(reconciled.activeMissing)} ` +
+        `branch_kept=${String(reconciled.landingsBranchKept)} branch_merges=${String(reconciled.branchMergesRecovered)} ` +
+        `active_missing=${String(reconciled.activeMissing)} ` +
         `orphan_dirs=${String(reconciled.orphanDirectories)} dead_temp_roots=${String(reconciled.deadTempRoots)}`,
     );
   }

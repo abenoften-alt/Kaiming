@@ -11,6 +11,7 @@ import {
   sandboxPolicyFor,
   type SandboxRuntime,
 } from './os-sandbox.ts';
+import { parseBacklog, type BacklogIssue } from './backlog-store.ts';
 
 export class WorktreeError extends Error {
   readonly code: string;
@@ -431,6 +432,299 @@ export function landWorktree(params: {
       detail: `the landing check failed: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+
+export interface MergePreview {
+  readonly branchName: string;
+  readonly baseBranch: string;
+  readonly baseCommit: string;
+  readonly branchTip: string;
+  readonly mainHead: string;
+  readonly mainBranch: string | null;
+  readonly mainDetached: boolean;
+  readonly mainTrackedClean: boolean;
+  readonly mainAheadCount: number;
+  readonly branchAheadCount: number;
+  readonly emptyBranch: boolean;
+  readonly alreadyMerged: boolean;
+  readonly canCleanMerge: boolean;
+  readonly conflictFiles: readonly string[];
+  readonly bothModifiedFiles: readonly string[];
+  readonly worktreeDirty: boolean | null;
+  readonly backlogIssues: readonly { readonly line: number; readonly excerpt: string; readonly reason: string; readonly id?: string }[];
+}
+
+export interface MergeWorktreeOutcome {
+  readonly outcome: 'merged' | 'already_merged';
+  readonly head: string;
+  readonly branchTip: string;
+}
+
+function objectsDirOf(projectRoot: string): string {
+  const raw = git(projectRoot, ['rev-parse', '--git-path', 'objects']);
+  return isAbsolute(raw) ? raw : resolve(projectRoot, raw);
+}
+
+function namesBetween(projectRoot: string, from: string, to: string): string[] {
+  const value = gitTry(projectRoot, ['diff', '--name-only', `${from}..${to}`]);
+  return value === undefined || value === '' ? [] : value.split('\n').filter((path) => path !== '');
+}
+
+function countBetween(projectRoot: string, from: string, to: string): number {
+  const value = gitTry(projectRoot, ['rev-list', '--count', `${from}..${to}`]);
+  return value === undefined || !/^\d+$/.test(value) ? 0 : Number(value);
+}
+
+function trackedStatus(projectRoot: string): string | undefined {
+  return gitTry(projectRoot, ['status', '--porcelain', '--untracked-files=no']);
+}
+
+function fileAt(projectRoot: string, revision: string, path: string, env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    return execFileSync('git', ['-C', projectRoot, 'show', `${revision}:${path}`], {
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 15_000,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function issueKey(issue: { readonly id?: string; readonly reason: string }): string {
+  return `${issue.id ?? ''}|${issue.reason}`;
+}
+
+/**
+ * Read-only merge preview. It never writes the repository: merge-tree writes objects into a
+ * throwaway directory, and every read uses fixed git arguments. A clean result still needs a
+ * clean tracked main checkout before it can be merged.
+ */
+export function mergePreview(params: {
+  readonly projectRoot: string;
+  readonly branchName: string;
+  readonly baseBranch: string;
+  readonly baseCommit: string;
+  readonly workspaceRelPath?: string | null;
+  readonly worktreeRoot?: string | null;
+}): MergePreview {
+  const projectRoot = canonical(params.projectRoot);
+  const tip = branchTip(projectRoot, params.branchName);
+  if (tip === undefined) {
+    throw new WorktreeError('NOT_FOUND', 'the branch no longer exists', { branch: params.branchName });
+  }
+  const mainHead = git(projectRoot, ['rev-parse', 'HEAD']);
+  const mainBranch = gitTry(projectRoot, ['symbolic-ref', '--short', 'HEAD']) ?? null;
+  const status = trackedStatus(projectRoot);
+  const objects = objectsDirOf(projectRoot);
+  const temp = mkdtempSync(join(tmpdir(), 'kaiming-merge-tree-'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_OBJECT_DIRECTORY: temp,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+  };
+  try {
+    let stdout = '';
+    let statusCode = 0;
+    try {
+      stdout = execFileSync(
+        'git',
+        ['-C', projectRoot, 'merge-tree', '--write-tree', '--name-only', mainHead, tip],
+        { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 },
+      ).trim();
+    } catch (error) {
+      const failure = error as { status?: number; stdout?: string | Buffer };
+      statusCode = typeof failure.status === 'number' ? failure.status : 1;
+      stdout = String(failure.stdout ?? '').trim();
+      if (statusCode !== 1) {
+        throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'merge-tree could not inspect the branch', {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const lines = stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+    const treeOid = lines.shift() ?? '';
+    if (!/^[0-9a-f]{40}$/i.test(treeOid)) {
+      throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'merge-tree did not return a tree id', {
+        output: stdout.slice(0, 200),
+      });
+    }
+    // `--name-only` prints conflicted paths, plus human messages on some Git versions.
+    const conflictFiles =
+      statusCode === 1
+        ? lines.filter(
+            (line) =>
+              !/^(Auto-merging|CONFLICT|error:|warning:|Merge conflict)/i.test(line) &&
+              !/^[0-9a-f]{40}$/i.test(line),
+          )
+        : [];
+    const mainNames = namesBetween(projectRoot, params.baseCommit, mainHead);
+    const branchSet = new Set(namesBetween(projectRoot, params.baseCommit, tip));
+    const bothModifiedFiles = mainNames.filter((path) => branchSet.has(path));
+    const relative = params.workspaceRelPath ?? '.';
+    const backlogPath = relative === '.' || relative === ''
+      ? '.dev/backlog.md'
+      : `${relative.replace(/\\/g, '/')}/.dev/backlog.md`;
+    const baseBacklog = fileAt(projectRoot, params.baseBranch, backlogPath, env);
+    const mergedBacklog = fileAt(projectRoot, treeOid, backlogPath, env);
+    const baseIssues = baseBacklog === undefined ? [] : parseBacklog(baseBacklog, '').issues;
+    const mergedIssues = mergedBacklog === undefined ? [] : parseBacklog(mergedBacklog, '').issues;
+    const baseCounts = new Map<string, number>();
+    for (const issue of baseIssues) {
+      const key = issueKey(issue);
+      baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
+    }
+    const remaining = new Map<string, number>();
+    for (const issue of mergedIssues) {
+      const key = issueKey(issue);
+      remaining.set(key, (remaining.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of baseCounts) {
+      remaining.set(key, (remaining.get(key) ?? 0) - count);
+    }
+    const backlogIssues: BacklogIssue[] = [];
+    for (const issue of mergedIssues) {
+      const key = issueKey(issue);
+      const left = remaining.get(key) ?? 0;
+      if (left <= 0) continue;
+      remaining.set(key, left - 1);
+      backlogIssues.push(issue);
+    }
+    const dirty =
+      params.worktreeRoot !== undefined &&
+      params.worktreeRoot !== null &&
+      existsSync(params.worktreeRoot)
+        ? trackedStatus(params.worktreeRoot) !== ''
+        : null;
+    return {
+      branchName: params.branchName,
+      baseBranch: params.baseBranch,
+      baseCommit: params.baseCommit,
+      branchTip: tip,
+      mainHead,
+      mainBranch,
+      mainDetached: mainBranch === null,
+      mainTrackedClean: status === '',
+      mainAheadCount: countBetween(projectRoot, params.baseCommit, mainHead),
+      branchAheadCount: countBetween(projectRoot, params.baseCommit, tip),
+      emptyBranch: tip === params.baseCommit,
+      alreadyMerged: tip !== params.baseCommit && isAncestor(projectRoot, tip, params.baseBranch),
+      canCleanMerge: statusCode === 0 && tip !== params.baseCommit && backlogIssues.length === 0,
+      conflictFiles,
+      bothModifiedFiles,
+      worktreeDirty: dirty,
+      backlogIssues,
+    };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Host-owned `merge --no-ff`. It preserves every original commit id, never rebases, and aborts on
+ * conflict instead of leaving the main checkout half-merged. Untracked files are allowed unless
+ * the merge itself would overwrite them; Git then refuses and the abort path runs.
+ */
+export function mergeWorktree(params: {
+  readonly projectRoot: string;
+  readonly branchName: string;
+  readonly baseBranch: string;
+  readonly baseCommit: string;
+  readonly expectedTip: string;
+  /** The main HEAD the preview was built from; a moved main invalidates the preview. */
+  readonly expectedMainHead?: string;
+  readonly worktreeRoot?: string | null;
+  readonly message?: string;
+}): MergeWorktreeOutcome {
+  const projectRoot = canonical(params.projectRoot);
+  const tip = branchTip(projectRoot, params.branchName);
+  if (tip === undefined) {
+    throw new WorktreeError('NOT_FOUND', 'the branch no longer exists', { branch: params.branchName });
+  }
+  if (tip !== params.expectedTip) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'the branch moved after the merge preview', {
+      expectedTip: params.expectedTip,
+      actualTip: tip,
+    });
+  }
+  const mainBranch = gitTry(projectRoot, ['symbolic-ref', '--short', 'HEAD']);
+  if (mainBranch === undefined) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'the main checkout is detached');
+  }
+  if (mainBranch !== params.baseBranch) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'the main checkout is not on the base branch', {
+      baseBranch: params.baseBranch,
+      actual: mainBranch,
+    });
+  }
+  const mainHead = git(projectRoot, ['rev-parse', 'HEAD']);
+  if (params.expectedMainHead !== undefined && mainHead !== params.expectedMainHead) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'main moved after the merge preview', {
+      expectedMainHead: params.expectedMainHead,
+      actualMainHead: mainHead,
+    });
+  }
+  if (tip === params.baseCommit) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'the branch has no commit beyond the base');
+  }
+  if (isAncestor(projectRoot, tip, params.baseBranch)) {
+    return { outcome: 'already_merged', head: mainHead, branchTip: tip };
+  }
+  if (params.worktreeRoot !== undefined && params.worktreeRoot !== null) {
+    const hasWorktree =
+      existsSync(params.worktreeRoot) && worktreeRegistered(projectRoot, params.worktreeRoot);
+    // A reclaimed directory is a branch-only merge: the branch tip is still the reviewed fact.
+    // A present worktree must still be on the branch, at the tip, and tracked-clean.
+    if (hasWorktree) {
+      if (worktreeBranch(params.worktreeRoot) !== params.branchName) {
+        throw new WorktreeError('WORKSPACE_BUSY', 'the reviewed worktree is not on the Task branch', {
+          branch: params.branchName,
+          actual: worktreeBranch(params.worktreeRoot) ?? null,
+        });
+      }
+      if (worktreeHead(params.worktreeRoot) !== tip) {
+        throw new WorktreeError('WORKSPACE_BUSY', 'the reviewed worktree HEAD is not the branch tip');
+      }
+      if (trackedStatus(params.worktreeRoot) !== '') {
+        throw new WorktreeError('WORKSPACE_BUSY', 'the reviewed worktree has uncommitted changes');
+      }
+    }
+  }
+  if (trackedStatus(projectRoot) !== '') {
+    throw new WorktreeError('WORKSPACE_BUSY', 'the main checkout has tracked uncommitted changes');
+  }
+  const message = params.message ?? `Merge ${params.branchName}`;
+  try {
+    gitNoHooks(projectRoot, [
+      '-c',
+      'commit.gpgsign=false',
+      'merge',
+      '--no-ff',
+      '--no-edit',
+      '-m',
+      message,
+      params.branchName,
+    ]);
+  } catch (error) {
+    try {
+      gitNoHooks(projectRoot, ['merge', '--abort']);
+    } catch {
+      // The merge may not have started; the original error is the useful one.
+    }
+    throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'the branch could not be merged cleanly', {
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const head = git(projectRoot, ['rev-parse', 'HEAD']);
+  if (!isAncestor(projectRoot, tip, head)) {
+    throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'the merge commit does not contain the branch tip', {
+      branchTip: tip,
+      head,
+    });
+  }
+  return { outcome: 'merged', head, branchTip: tip };
 }
 
 /** Read a committed project file from a retained branch; used by the branch_kept fallback. */

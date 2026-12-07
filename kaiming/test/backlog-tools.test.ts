@@ -18,6 +18,7 @@ interface Fixture {
   readonly path: string;
   setRole(roleId: string): void;
   setCurrentTask(taskId: string | undefined): void;
+  setAllocator(fn: (localMax: number) => string): void;
   tool: ReturnType<typeof createBacklogTool>;
 }
 
@@ -57,6 +58,7 @@ function fixture(): Fixture {
     sessionId: string;
     inputId: string;
     currentTaskId?: string;
+    allocateId?: (localMax: number) => string;
   } = {
     cwd,
     roleId: 'chief',
@@ -76,6 +78,9 @@ function fixture(): Fixture {
       } else {
         context.currentTaskId = taskId;
       }
+    },
+    setAllocator: (fn) => {
+      context.allocateId = fn;
     },
     tool: createBacklogTool(() => context),
   };
@@ -267,5 +272,21 @@ describe('slice producer', () => {
     const added = await run(f, { op: 'add', title: '以后再做' });
     expect(added.isError).toBe(false);
     expect(readFileSync(f.path, 'utf8')).not.toContain('- Task: t-chief');
+  });
+});
+
+
+describe('project-wide id allocation', () => {
+  it('uses the host allocator with the local file maximum as a floor', async () => {
+    const f = fixture();
+    const seen: number[] = [];
+    f.setAllocator((localMax) => {
+      seen.push(localMax);
+      return 'B-50';
+    });
+    const result = await run(f, { op: 'add', title: '跨 worktree' });
+    expect(result.isError).toBe(false);
+    expect(seen).toEqual([3]);
+    expect((result.details['item'] as { id: string }).id).toBe('B-50');
   });
 });

@@ -951,6 +951,132 @@ describe('read-only query surface', () => {
     expect(task?.dirtyPaths).toEqual([]);
   });
 
+
+  it('returns a read-only merge preview for a retained branch', async () => {
+    const h = await harness();
+    const git = (args: string[]): string =>
+      execFileSync('git', ['-C', h.projectRoot, ...args], { encoding: 'utf8' }).trim();
+    git(['init', '-b', 'main']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    git(['add', '.']);
+    git(['commit', '-m', 'base']);
+    const base = git(['rev-parse', 'HEAD']);
+    const worktree = join(h.projectRoot, '..', 't-preview-wt');
+    git(['worktree', 'add', '-b', 'kaiming/t-preview', worktree, base]);
+    writeFileSync(join(worktree, 'branch.txt'), 'branch\n');
+    execFileSync('git', ['-C', worktree, 'add', '--all'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', worktree, 'commit', '-m', 'branch'], { encoding: 'utf8' });
+    h.store.createSession({ id: 's-preview', projectId: h.projectId, roleId: 'chief', cwd: h.projectRoot });
+    h.store.createTask({
+      id: 't-preview',
+      projectId: h.projectId,
+      chiefSessionId: 's-preview',
+      ownerEpoch: 1,
+      type: 'write',
+      requiresTest: false,
+      goal: 'preview',
+      scope: 's',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: { storage: 'project', path: join(h.projectRoot, '.dev', 'work', 't-preview', 'plan.md'), sha256: 'plan' },
+      authorizationRefs: [],
+      sourceInputId: 'i-user',
+      workspaceState: 'active',
+      workspacePath: worktree,
+      worktreeRoot: worktree,
+      branchName: 'kaiming/t-preview',
+      baseCommit: base,
+      baseBranch: 'main',
+    });
+
+    const read = await h.call('task.workspace.mergePreview', { projectId: h.projectId, taskId: 't-preview' });
+    const preview = resultOf<{ preview: { canCleanMerge: boolean; mainTrackedClean: boolean; conflictFiles: string[]; branchTip: string } }>(read.body);
+    expect(preview.preview.canCleanMerge).toBe(true);
+    expect(preview.preview.mainTrackedClean).toBe(true);
+    expect(preview.preview.conflictFiles).toEqual([]);
+    expect(preview.preview.branchTip).toBe(git(['rev-parse', 'kaiming/t-preview']));
+  });
+
+
+  it('keeps the last Task worktree fact in the session rail after completion', async () => {
+    const h = await harness();
+    const taskId = 't-retained';
+    const sessionId = 's-retained';
+    h.store.createSession({ id: sessionId, projectId: h.projectId, roleId: 'chief', cwd: h.projectRoot });
+    h.store.createTask({
+      id: taskId,
+      projectId: h.projectId,
+      chiefSessionId: sessionId,
+      ownerEpoch: 1,
+      type: 'read',
+      workKind: 'investigate',
+      requiresTest: false,
+      initialPhase: 'analyze',
+      goal: 'retained',
+      scope: 's',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: { storage: 'server', path: '/tmp/plan.md', sha256: 'plan' },
+      authorizationRefs: [],
+      sourceInputId: 'i-user',
+      workspaceState: 'branch_kept',
+      branchName: 'kaiming/t-retained',
+      baseCommit: 'base',
+      baseBranch: 'main',
+    });
+    h.store.createTaskSessions({
+      taskId,
+      members: [{
+        sessionId: 's-retained-member',
+        taskId,
+        roleId: 'investigator',
+        phase: 'analyze',
+        label: 'investigate',
+        instructions: 'inspect',
+        refs: [],
+        dependencies: [],
+        expectedKind: 'investigation',
+        writeScope: [],
+        inputId: 'i-retained',
+        inputPayload: { content: [{ type: 'text', text: 'inspect' }] },
+      }],
+    });
+    const claimed = h.store.claimNextInput('s-retained-member');
+    if (claimed.kind === 'claimed') {
+      h.store.finishInput({
+        inputId: claimed.input.inputId,
+        expectedRevision: claimed.input.revision,
+        status: 'completed',
+      });
+    }
+    h.store.recordResult({
+      resultId: 'r-retained',
+      taskId,
+      sessionId: 's-retained-member',
+      inputId: 'i-retained',
+      roleId: 'investigator',
+      kind: 'investigation',
+      summary: 'done',
+      bodyRef: { storage: 'server', path: '/tmp/report.md', sha256: 'x' },
+      basisRefs: [],
+      checks: [],
+    });
+    const ended = h.store.endTask({
+      taskId,
+      completionResultId: 'r-retained',
+      workspaceState: 'branch_kept',
+    });
+    if (!ended.ok) throw new Error(`Task did not complete: ${ended.gaps.join('; ')}`);
+
+    const read = await h.call('session.list', { projectId: h.projectId });
+    const rows = resultOf<{ sessions: Array<{ sessionId: string; worktree?: { branchName: string | null; workspaceState: string } | null }> }>(read.body).sessions;
+    expect(rows.find((row) => row.sessionId === sessionId)?.worktree).toEqual({
+      branchName: 'kaiming/t-retained',
+      workspaceState: 'branch_kept',
+    });
+  });
+
   it('walks the history backwards from the oldest message a reader already has', async () => {
     const h = await harness();
     // Four messages on disk: a tail of two can be extended back one page at a time.

@@ -24,6 +24,7 @@ import {
 import { titleOfPayload } from '../runtime/input-text.ts';
 import { recordedConfigOf, summarizeRecordedConfig } from '../runtime/recorded-config.ts';
 import type { SandboxStatus } from '../runtime/os-sandbox.ts';
+import { mergePreview } from '../runtime/worktree.ts';
 
 const MAX_FILE_BYTES = 1024 * 1024;
 /**
@@ -155,6 +156,54 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
     // refreshes, never on a polling loop. Every command is a fixed, non-shell invocation.
     write: false,
     run: (params): unknown => worktreesOf(store, requireProject(store, params)),
+  });
+
+  router.register('task.workspace.mergePreview', {
+    // Read-only: merge-tree writes only into a throwaway object directory.
+    write: false,
+    run: (params): unknown => {
+      const project = requireProject(store, params);
+      const taskId = readString(params, 'taskId');
+      if (taskId === undefined) {
+        throw new RpcError('INVALID_ARGUMENT', 'taskId is required');
+      }
+      const task = store.getTask(taskId);
+      if (task === undefined || task.projectId !== project.id) {
+        throw new RpcError('NOT_FOUND', `Task ${taskId} does not exist in this project`, { taskId });
+      }
+      if (task.branchName === null || task.baseBranch === null || task.baseCommit === null) {
+        throw new RpcError('INVALID_ARGUMENT', 'the Task has no retained branch to merge', {
+          taskId,
+          workspaceState: task.workspaceState,
+        });
+      }
+      try {
+        return {
+          task: {
+            taskId: task.id,
+            revision: task.revision,
+            status: task.status,
+            workspaceState: task.workspaceState,
+            branchName: task.branchName,
+            baseBranch: task.baseBranch,
+            baseCommit: task.baseCommit,
+            worktreeRoot: task.worktreeRoot,
+          },
+          preview: mergePreview({
+            projectRoot: project.realPath,
+            branchName: task.branchName,
+            baseBranch: task.baseBranch,
+            baseCommit: task.baseCommit,
+            workspaceRelPath: task.workspaceRelPath,
+            worktreeRoot: task.worktreeRoot,
+          }),
+        };
+      } catch (error) {
+        throw new RpcError('WORKSPACE_BUSY', error instanceof Error ? error.message : String(error), {
+          taskId,
+        });
+      }
+    },
   });
 
   router.register('fs.browse', {
@@ -315,7 +364,15 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
       const project = requireProject(store, params);
       const limit = clampLimit(readNumber(params, 'limit'));
       const cursor = readString(params, 'cursor');
-      const tasksById = new Map(store.listTasks(project.id).map((task) => [task.id, task]));
+      const tasks = store.listTasks(project.id);
+      const tasksById = new Map(tasks.map((task) => [task.id, task]));
+      const lastTaskByChief = new Map<string, TaskRow>();
+      for (const task of tasks) {
+        const previous = lastTaskByChief.get(task.chiefSessionId);
+        if (previous === undefined || previous.updatedAt < task.updatedAt) {
+          lastTaskByChief.set(task.chiefSessionId, task);
+        }
+      }
       const rows = store
         .listSessionSummaries(project.id)
         // The rail lists the conversations the user holds: a chief session. A Task member is a
@@ -349,6 +406,19 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
                   workspaceState: task.workspaceState,
                   branchName: task.branchName,
                 };
+          })(),
+          // The rail must still mark a finished Task's retained branch after endTask clears
+          // currentTaskId. This is a fact about the last Task, not a second running Task.
+          worktree: (() => {
+            const task = row.currentTaskId === null
+              ? lastTaskByChief.get(row.id)
+              : tasksById.get(row.currentTaskId);
+            if (task === undefined) return null;
+            const state = task.workspaceState;
+            if (state !== 'active' && state !== 'landing' && state !== 'branch_kept' && state !== 'merged' && state !== 'provisioning') {
+              return null;
+            }
+            return { branchName: task.branchName, workspaceState: state };
           })(),
           queuedInputs: row.queued,
         }))
