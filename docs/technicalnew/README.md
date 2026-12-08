@@ -21,6 +21,7 @@
 | 浏览器前端：栈、入口、数据来源与已实现行为 | [前端层](architecture.md#a7-前端层)、[UI 设计契约](ui-design.md) | 布局、令牌、组件、会话面与验收门禁 |
 | v6 整层重做 | [v6 重构契约](v6-rebuild.md) | 页面、数据、状态与验收门禁 |
 | 外部 Agent 接入（MCP）：两个传输、工具面、run 标识与状态推导 | [MCP 服务](mcp-service.md) | 固定会话、错误映射、验证入口 |
+| 即时消息桥接（Telegram）：独立进程、登录轮询、白名单与状态文件 | [Telegram Bridge](telegram-bridge.md) | 只读 RPC 轮询与回答交互；无核心改动 |
 
 ## 当前架构
 
