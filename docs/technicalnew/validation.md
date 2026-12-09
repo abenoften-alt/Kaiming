@@ -727,3 +727,11 @@
 **独立 Review/Test**：Review 两轮 **passed**（P2 spawn 断言掩盖已用 spawned id 修复；P3 claim 未通知已用 `onInputClaimed` 修复）；独立 Test **passed**（报告 `.dev/work/session-rail-activity-20260812/test.md`）。
 
 **边界**：通知只发给被操作 session 的流；rail 只订阅当前打开 session，因此“另一个会话自己变为活跃”仍不会实时刷新当前 tab（本次工单是当前会话提交后的状态）。live stop 会发 stopResult 与 terminal 两次 session notice，已 settled stop 也会发一次；均为幂等重读。成员 session 的 claim/terminal 通知无 rail 订阅者。`session.recovery.resolve` 仍未补 session notice（不改变 activity）。browser spec 依赖已 build 的 `web-static`，未在 Linux/其他浏览器复跑；未跑全量套件（focused）。
+
+### 2026-12-09 · Telegram Bridge 一期（C-08 / AC-68）
+
+**实现**：新增独立 `kaiming/src/bridge/**` 进程，不打开 SQLite、不改 Server/Store/auth/RPC/schema。使用 `auth.login` cookie + CSRF 轮询 `project.list`（分页）与 `interaction.list`，以 `interaction.respond` + 持久化 `expectedRevision` 回答；写请求 `requestId` 固定为 `bridge-answer:<interactionId>:<revision>`。Telegram 适配支持 `getUpdates`（`offset = updateId + 1`）、confirm/select 按钮、input Reply、白名单私聊、消息编辑、旧按钮映射、429 `retry_after`、可选 `undici` 代理。状态文件 0700/0600、原子写、损坏隔离，启动写权限探针；单实例锁带新鲜度保护。`npm --prefix kaiming run bridge` 为入口。
+
+**验证**：`test/bridge-{state,runner,rpc,telegram,e2e}.test.ts` **5 文件 / 26 用例通过**；`npm --prefix kaiming run typecheck` 的 bridge/test-bridge 诊断 **0**，既有 12 条无关诊断未动。独立 Test **passed**：真实 workbench + 假 Telegram/本地 HTTP，13 项负向控制通过（非白名单、VERSION_CONFLICT/INTERACTION_STALE/REQUEST_CONFLICT、重复 update、corrupt state、单项目 poll 失败隔离、稳定 requestId、slash input reply、私聊过滤、429 卡片回退）；真实 `node src/bridge/main.ts` strip-only smoke 通过（ready、offset+1、SIGTERM 释放锁）。独立 Review 两轮 **passed**，最后仅余非阻塞的收尾编辑 429 记录重试范围。
+
+**边界**：真实 Telegram Bot 人工门禁、真实代理与长跑 soak 未执行；一期 `answeredBy` 仍为 `local`，浏览器与 Telegram 审计不可区分；卡片仅私聊，`TG_CHAT_ID` 必须是白名单正数。未跑全量套件（focused）。

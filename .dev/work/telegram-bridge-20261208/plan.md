@@ -14,8 +14,8 @@
 - `kaiming/src/bridge/types.ts`：Bridge 配置、交互快照、投递状态、Telegram 更新等类型。
 - `kaiming/src/bridge/rpc-client.ts`：`auth.login`、`project.list` 分页、`interaction.list`、`task.get`、`session.get`、`interaction.respond`；401/CSRF 重登一次。
 - `kaiming/src/bridge/state-store.ts`：`state.json` 原子读写、0600、损坏回退、旧按钮映射。
-- `kaiming/src/bridge/router.ts`：轮询、差异、卡片生命周期、命令路由、回答提交、状态收敛。
-- `kaiming/src/bridge/adapters/telegram.ts`：`getUpdates` 长轮询、白名单、inline keyboard、Reply 映射、编辑消息、代理、429。
+- `kaiming/src/bridge/runner.ts`：轮询、差异、卡片生命周期、命令路由、回答提交、状态收敛。
+- `kaiming/src/bridge/telegram.ts`：`getUpdates` 长轮询、白名单、inline keyboard、Reply 映射、编辑消息、代理、429。
 - `kaiming/package.json` 与 `kaiming/package-lock.json`：`bridge` 脚本（与 `mcp` 一样加载 `.env`）；代理支持所需 `undici` 依赖。
 - `kaiming/test/bridge-*.test.ts`：见验证节。
 
@@ -51,7 +51,7 @@
 - 白名单 `TG_ALLOWED_USER_IDS` 必填；非白名单静默丢弃。
 - `confirm`：确认/取消两个按钮；`select`：每个选项一个按钮；`input`：Reply 该消息。
 - callback 先 `answerCallbackQuery`；成功编辑原消息去按钮；版本冲突/已处理/失效只编辑为“已处理或已失效”。
-- 正文 4096、按钮文字 64、选项最多 10 个；统一纯文本或严格 HTML 转义。
+- 正文 4000 个 UTF-16 单元、按钮文字 64、选项最多 10 个；统一纯文本或严格 HTML 转义。
 - `TG_PROXY_URL` 可选；使用 `undici` `ProxyAgent`；`TG_API_BASE` 供测试。
 - 日志只记 ID/结果/错误码，不记正文、Token、Cookie、CSRF。
 
@@ -91,7 +91,7 @@ Verification profile: `focused`
 实现自查：
 
 - `npm --prefix kaiming run typecheck`
-- `npm --prefix kaiming test -- test/bridge-rpc.test.ts test/bridge-rounds.test.ts test/bridge-state.test.ts test/bridge-telegram.test.ts test/bridge-e2e.test.ts`
+- `npm --prefix kaiming test -- test/bridge-rpc.test.ts test/bridge-runner.test.ts test/bridge-state.test.ts test/bridge-telegram.test.ts test/bridge-e2e.test.ts`
 - 不跑全量 suite、不跑 webapp/浏览器 E2E。
 
 覆盖：
@@ -124,4 +124,4 @@ Verification profile: `focused`
 
 ## Approval
 
-待用户 Review。Review 通过后按 `Plan → Develop → Independent Review → Test → Settlement` 执行；开发前不修改上述范围之外的代码。
+用户已确认直接实现（2026-12-09）。实现按本 Plan 的 `focused` 验证档推进；Review/Test 由独立子会话完成，开发未自证通过。

@@ -52,16 +52,17 @@
 | 项 | 决定 |
 |---|---|
 | 更新 | `getUpdates` 长轮询（timeout 25–30s）；持久化 `update_id`，重启后从下一个开始，已处理的不重复执行 |
-| 白名单 | `TG_ALLOWED_USER_IDS` 必填，逗号分隔数字；非白名单的私聊、群组、频道消息和 callback 一律静默丢弃，不回复 |
+| 白名单 | `TG_ALLOWED_USER_IDS` 必填，逗号分隔数字；一期只接受私聊，群组/频道消息一律忽略；非白名单的私聊与 callback 静默丢弃，不回复 |
+| 发送目的地 | `TG_CHAT_ID` 可选；缺省为白名单第一个用户。自定义值必须在该白名单内且为私聊。一期不向群组发送卡片。 |
 | confirm | 两个 inline 按钮：确认 / 取消；callback data 用短码 `a:<interactionId>:1` / `a:<interactionId>:0` |
 | select | 每个选项一个按钮；callback data `a:<interactionId>:<index>`；索引映射到本轮保存的 options，不把长文本塞进 callback |
 | input | 发提示消息；用户 **Reply 该消息** 时按 `reply_to_message.message_id` 找到 `interactionId`；不把普通聊天文字猜成答案 |
-| 答复载荷 | confirm 提交 `{ "confirmed": true|false }`；select 与 input 提交 `{ "value": "<选项或文本>" }`。与浏览器 `responseFor` 一致；`interaction.respond` 的 `expectedRevision` 用卡片保存的版本 |
+| 答复载荷 | confirm 提交 `{ "confirmed": true|false }`；select 与 input 提交 `{ "value": "<选项或文本>" }`。与浏览器 `responseFor` 一致；`expectedRevision` 用卡片保存的版本，写请求 `requestId` 固定为 `bridge-answer:<interactionId>:<revision>`，重登重试不重复作答 |
 | 回调应答 | 收到 callback 先 `answerCallbackQuery`，再调 RPC；RPC 慢也不能让 Telegram 等 10 秒超时 |
 | 成功 | 编辑原消息，去掉按钮，显示“✅ 已选择：<选项>”或“✅ 已提交” |
 | 失效 | 版本冲突、已被浏览器回答、任务中止或交互不存在：编辑为“⚪ 已处理或已失效”，不重试、不重复提交 |
 | 重启后的旧按钮 | 依靠 `state.json` 里的 `interactionId → { projectId, revision, method, options }` 映射继续提交；状态丢失或映射不存在时只回“已失效” |
-| 长度 | 正文截断到 4096 字符；按钮文字截断到 64 字符；选项最多展示 10 个，其余提示到浏览器处理 |
+| 长度 | 正文截断到 4000 个 UTF-16 单元（Telegram 上限 4096，留余量）；按钮文字截断到 64 单元；选项最多展示 10 个，其余提示到浏览器处理 |
 | 转义 | 统一使用纯文本或严格 HTML 转义；项目名、Task 标题、问题正文里的 `<`、`&` 不能破坏消息 |
 | 代理 | `TG_PROXY_URL` 可选；Node 原生 `fetch` 不自动读代理环境变量，使用 `undici` 的 `ProxyAgent`（或等价依赖）显式接入 |
 | 测试入口 | `TG_API_BASE` 可覆盖 `https://api.telegram.org`，测试指向本地假 Telegram 服务；真实 token 不进入测试 |
@@ -105,7 +106,7 @@
 | 登录过期 / Server 重启 | 重新 `auth.login` 并重试一次；仍失败则等待下一轮 |
 | CSRF 失败 | 只对 `details.csrf === true` 重登重试一次；其他 403 记录并不重试 |
 | 轮询超时 / 连接断开 | 保持已有卡片与 `update_id`；恢复后全量对账 |
-| Telegram 429 | 按 `retry_after` 等待，不丢弃待发卡片 |
+| Telegram 429 | 卡片发送/编辑与更新轮询按 `retry_after` 等待；回答后的收尾编辑 429 记录并在下一轮重试，不丢交互事实 |
 | callback 重复 | `update_id` 去重 + `expectedRevision` 拒绝重复提交；第二次只改写为已处理 |
 | 非白名单用户 | 静默忽略，不泄露项目名或问题内容 |
 | 状态文件写失败 | 记录错误并继续当前轮；下次启动可能丢旧按钮映射，旧按钮按失效处理 |
