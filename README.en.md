@@ -7,12 +7,12 @@
 Turn one-off AI chats into a disciplined engineering loop: **Spec → Plan → Develop → Independent Review → Independent Test → Document Settlement**.  
 So AI doesn't just write code—it finishes the job, updates project memory, and lets you pick up right where you left off.
 
-[简体中文](README.md) | **English** · [Quick Start](#-quick-start) · [How It Works](#-how-it-works) · [Architecture](#-architecture) · [Install & Ops](docs/install.en.md) · [Docs Index](docs/INDEX.md)
+[简体中文](README.md) | **English** · [Quick Start](#-quick-start) · [How It Works](#-how-it-works) · [Architecture](#-architecture) · [Install](docs/install.en.md) · [Operations](docs/operations.md) · [Deployment](docs/deployment.md) · [Docs Index](docs/INDEX.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-24_LTS-339933?logo=node.js&logoColor=white)](docs/install.en.md)
-[![Runtime](https://img.shields.io/badge/Runtime-Resident_Server_%2B_SQLite-003B57?logo=sqlite&logoColor=white)](#4-resident-server--honest-recovery)
-[![Protocol](https://img.shields.io/badge/MCP-stdio_%2B_HTTP-6E56CF)](#5-dual-entry-points-web-workbench--external-agents-mcp)
+[![Runtime](https://img.shields.io/badge/Runtime-Resident_Server_%2B_SQLite-003B57?logo=sqlite&logoColor=white)](#4-resident-server-worktree-isolation--honest-recovery)
+[![Protocol](https://img.shields.io/badge/MCP-stdio_%2B_HTTP-6E56CF)](#5-multi-surface-entry-webmobile--mcp--telegram-bridge)
 
 </div>
 
@@ -99,33 +99,34 @@ your-project/
 
 When you open a new session days later, agents load the current module map, spec implementation state, and backlog from `.dev/` on demand—no need to re-explain your architecture.
 
-### 4. Resident Server & Honest Recovery
+### 4. Resident Server, Worktree Isolation & Honest Recovery
 
-- **Closing the Browser ≠ Stopping Work**: The browser is purely an observation and control client. The resident Node.js Server continues driving Tasks in the background; reconnect anytime to inspect progress or answer pending agent questions.
+- **Closing the Browser ≠ Stopping Work**: The browser (desktop and mobile v6 shell) is purely an observation and control client. The resident Node.js Server continues driving Tasks in the background; reconnect anytime to inspect progress or answer pending agent questions.
 - **Honest Crash Recovery**: After a server restart, completed phases, Session histories, and user decisions remain intact. In-flight operations whose boundary cannot be confirmed are honestly marked `interrupted` for verification—never faked as successful or blindly replayed.
-- **Dirty-Workspace Baseline Isolation**: When a Task starts, Kaiming snapshots pre-existing uncommitted files (`dirtyBaseline`) so unrelated local edits neither pollute delivery checks nor get wiped by cleanup gates.
+- **Dirty-Workspace Baseline & Task-Level Git Worktree Isolation**: When a Task starts, Kaiming snapshots pre-existing uncommitted files (`dirtyBaseline`) so unrelated local edits neither pollute delivery checks nor get wiped by cleanup gates; for parallel work, it also supports on-demand Task-level Git Worktrees with workspace branch merge gates.
 
-### 5. Dual Entry Points: Web Workbench & External Agents (MCP)
+### 5. Multi-Surface Entry: Web/Mobile + MCP + Telegram Bridge
 
-Alongside the built-in Web Workbench (5-column project board, live terminal stream, unified `FileViewer` canvas for files and reports, per-role model & thinking-level settings, token usage analytics), Kaiming natively exposes **stdio MCP** and a resident **`/mcp` HTTP endpoint**:
+Alongside the built-in v6 Web Workbench (responsive desktop & mobile shell, 5-column project board, live terminal stream, unified `FileViewer` canvas for files and reports, per-role model & thinking-level settings, token usage analytics), Kaiming provides two native companion surfaces:
 
-- Delegate tasks to Kaiming directly from **Claude Code, Codex, Cursor, Antigravity**, or any MCP-capable coding assistant;
-- External MCP delegations share the **exact same resident Server, SQLite source of truth, fixed project session, and delivery gates** as the browser UI—kick off work from your CLI and watch the phases, reviews, and reports live in the browser.
+- **External Agents (MCP)**: Native **stdio MCP** and a resident **`/mcp` HTTP endpoint** let Claude Code, Codex, Cursor, and Antigravity delegate directly into Kaiming—sharing **the exact same resident Server, SQLite source of truth, fixed project session, and delivery gates** as the browser UI.
+- **Telegram Notification Bridge**: An independent `npm run bridge` process polls pending decisions (`confirm` / `select` / `input`) across all projects and delivers them to your Telegram private chat so you can review and respond while away from your desk.
 
 ---
 
 ## 🏗️ Architecture
 
 ```text
-  Browser Web Workbench ─── HTTP / SSE ───┐
-  (Board / Chat Stream / FileViewer)      │
-                                          ▼
-  External Coding Agents ── stdio / /mcp ─► Resident Node.js Server (Single instance, multi-project)
-  (Codex / Claude Code / ...)             │
-                                          ├── SQLite WAL (Projects, Sessions, Tasks, Phases, Interactions, Reports)
-                                          ├── Pi Native Session History (Isolated Session JSONL + Role Toolsets)
-                                          ├── Host Completion Gates (Plan Contract, Dirty Baseline, Review Binding, Git Check)
-                                          └── Your Local Project Directories (Worked on in-place, never copied)
+  Web Workbench (Desktop / Mobile v6) ─── HTTP / SSE ───┐
+  (Board / Chat Stream / FileViewer)                    │
+                                                        ▼
+  External Coding Agents ────────── stdio / /mcp ────► Resident Node.js Server (Single instance, multi-project)
+  (Codex / Claude Code / ...)                           │
+                                                        ├── SQLite WAL (Projects, Sessions, Tasks, Phases, Interactions, Reports)
+  Telegram Bridge ───────────────── Local JSON-RPC ───► ├── Pi Native Session History (Isolated Session JSONL + Role Toolsets)
+  (Standalone process, DM decisions)                    ├── OS Execution Sandbox (macOS sandbox-exec / Linux bwrap)
+                                                        ├── Host Completion Gates (Plan Contract, Dirty Baseline, Review Binding, Git Check)
+                                                        └── Local Project Directories & Task-Level Git Worktrees
 ```
 
 ---
@@ -136,6 +137,7 @@ Alongside the built-in Web Workbench (5-column project board, live terminal stre
 
 - **OS**: macOS or Linux (POSIX)
 - **Node.js**: **24 LTS** (`24.22.1+` recommended; uses built-in `node:sqlite`—no Docker or external database required)
+- **Git & OS Sandbox**: Git 2.25+; macOS built-in `sandbox-exec` or Linux `bubblewrap` (`bwrap`)
 - **Model Endpoint**: Any OpenAI-compatible API, Anthropic API, or local model server (OpenAI, Claude, DeepSeek, etc.)
 
 ### 2. One-Command Setup & Launch
@@ -158,13 +160,19 @@ cd <repository-directory>
 
 ---
 
-## 🛠️ Everyday Operations & MCP Setup
+## 🛠️ Everyday Operations, Deployment & External Integrations
 
 ### Common Commands
 
 ```bash
-# Start the resident Server (use tmux, systemd, or launchd for long-running background service)
+# Start the resident Server (use launchd or systemd for long-running hosting; see Deployment Guide)
 ./scripts/start.sh
+
+# Watch the live child process tree spawned by the workbench
+./scripts/watch-kaiming.sh
+
+# Start the optional Telegram notification & decision bridge (standalone process)
+npm --prefix kaiming run bridge
 
 # Back up runtime data (stop the server first; treat the archive as a secret since it holds credentials)
 tar -czf kaiming-backup-$(date +%Y%m%d).tgz -C kaiming .kaiming-data
@@ -193,7 +201,7 @@ Add `kaiming` to your MCP client configuration:
 }
 ```
 
-> The `stdio` process attaches to an already-running Kaiming Server first, or boots one if none is active. For environment variables, multi-project `/mcp` HTTP setup, and troubleshooting, see **[Installation & Operations](docs/install.en.md)** and **[MCP Service Contract (Chinese)](docs/technicalnew/mcp-service.md)**.
+> The `stdio` process attaches to an already-running Kaiming Server first, or boots one if none is active. For the complete 25+ env var reference, multi-project `/mcp` HTTP setup, Telegram Bridge, and troubleshooting, see **[Operations & Runbook (Chinese)](docs/operations.md)**; for `launchd`/`systemd` supervision and HTTPS reverse proxy setup, see **[Deployment Guide (Chinese)](docs/deployment.md)**.
 
 ---
 
@@ -209,13 +217,22 @@ Add `kaiming` to your MCP client configuration:
 
 ## 📚 Documentation & Development
 
+### Installation, Operations & Deployment
+
+| Document | Stage | Description |
+| :--- | :--- | :--- |
+| **[Installation & Quick Start (`docs/install.en.md`)](docs/install.en.md)** | First Run | Requirements, setup script/manual install, layered model config, optional tools (Chromium / macOS GUI / search / Telegram Bridge), and first-run checklist |
+| **[Operations & Runbook (`docs/operations.md`)](docs/operations.md)** | Day-to-Day | Process topology, full env var reference, data directory layout, MCP & Telegram Bridge, sandbox/worktree ops, monitoring, backup/upgrade, and troubleshooting (Chinese) |
+| **[Deployment Guide (`docs/deployment.md`)](docs/deployment.md)** | Production | Topologies, Linux `bwrap` prep, `launchd`/`systemd`/`tmux` supervision, Tailscale/Caddy/Nginx reverse proxy, security hardening, and rollback (Chinese) |
+
+### Product & Technical Contracts
+
 | Document | Description |
 | :--- | :--- |
-| **[Installation & Operations (`docs/install.en.md`)](docs/install.en.md)** | Requirements, manual setup, model configuration, env vars, backup/restore, and troubleshooting |
 | **[Documentation Index (`docs/INDEX.md`)](docs/INDEX.md)** | Entry point to all product requirements, technical contracts, verified baseline, and roadmap (Chinese) |
 | **[Product Overview (`docs/productnew/README.md`)](docs/productnew/README.md)** | The six business modules, core domain model, and end-to-end delivery lifecycle (Chinese) |
 | **[User Journeys (`docs/productnew/journeys.md`)](docs/productnew/journeys.md)** | Greenfield setup, existing-repo onboarding, design slicing, delivery, and MCP delegation flows (Chinese) |
-| **[Technical Design (`docs/technicalnew/README.md`)](docs/technicalnew/README.md)** | Architecture diagrams, role & tool contracts, runtime recovery, and UI contracts (Chinese) |
+| **[Technical Design (`docs/technicalnew/README.md`)](docs/technicalnew/README.md)** | Architecture diagrams, role & tool contracts, runtime recovery, MCP, Telegram Bridge, and UI contracts (Chinese) |
 | **[Development Rules (`AGENTS.md`)](AGENTS.md)** | Contributor workflow, verification profiles (`visual` / `focused` / `broad`), and settlement lessons |
 
 ### Local Development & Verification

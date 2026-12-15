@@ -4,7 +4,9 @@
 
 | 入口 | 职责 | 何时读 |
 |---|---|---|
-| [安装与启动](install.md) | 环境、安装、首次配置、备份与 MCP 客户端配置 | 首次部署或升级 |
+| [安装与快速上手](install.md) | 环境要求、一键/手动安装、首次模型配置与可选能力开启 | 首次上手 |
+| [运行与日常运维](operations.md) | 进程拓扑、全量环境变量、数据目录、MCP、Telegram Bridge、沙箱/Worktree、备份升级与排障 | 日常运行与排障 |
+| [部署与生产实践](deployment.md) | 部署拓扑、Linux `bwrap` 准备、`launchd`/`systemd` 托管、反向代理与安全加固 | 长期托管与远程访问 |
 | [产品需求](productnew/README.md) | 产品定位、六个业务模块（含外部 Agent 接入）、用户结果与首版范围 | 首次理解产品 |
 | [用户流程](productnew/journeys.md) | 从项目接入到待办、交付、结算和接续；新项目从需求文档或已有代码起步 | 讨论端到端行为 |
 | [产品验收](productnew/acceptance.md) | 可观察产品场景 | 制定验证与交付 |

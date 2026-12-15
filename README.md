@@ -7,12 +7,12 @@
 把单次对话变成「规格 → 计划 → 开发 → 独立审核 → 独立测试 → 文档结算」的完整工程闭环。  
 让 AI 不只是会写代码，而是能把项目做完、记住、并在下一次无缝接上。
 
-**简体中文** | [English](README.en.md) · [快速开始](#-快速开始) · [核心工作方式](#-核心工作方式) · [架构设计](#-系统架构) · [安装与运维](docs/install.md) · [文档索引](docs/INDEX.md)
+**简体中文** | [English](README.en.md) · [快速开始](#-快速开始) · [核心工作方式](#-核心工作方式) · [系统架构](#-系统架构) · [安装上手](docs/install.md) · [运行运维](docs/operations.md) · [部署指南](docs/deployment.md) · [文档索引](docs/INDEX.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-24_LTS-339933?logo=node.js&logoColor=white)](docs/install.md)
-[![Runtime](https://img.shields.io/badge/Runtime-Resident_Server_%2B_SQLite-003B57?logo=sqlite&logoColor=white)](#4-常驻-server-与断点接续)
-[![Protocol](https://img.shields.io/badge/MCP-stdio_%2B_HTTP-6E56CF)](#5-浏览器与外部-agent-双入口mcp)
+[![Runtime](https://img.shields.io/badge/Runtime-Resident_Server_%2B_SQLite-003B57?logo=sqlite&logoColor=white)](#4-常驻-serverworktree-隔离与断点接续)
+[![Protocol](https://img.shields.io/badge/MCP-stdio_%2B_HTTP-6E56CF)](#5-多端入口web--移动端--mcp--telegram-bridge)
 
 </div>
 
@@ -99,33 +99,34 @@ your-project/
 
 下次打开新会话时，Agent 直接从 `.dev/` 读取最新模块地图、规格实现状态与待办，无需你把项目背景重讲一遍。
 
-### 4. 常驻 Server 与断点接续
+### 4. 常驻 Server、Worktree 隔离与断点接续
 
-- **关掉浏览器 ≠ 停止工作**：浏览器只是观察与控制客户端；常驻 Node.js Server 在后台持续推进 Task。你可以关掉页面去喝咖啡，随时回来查看进度或回答 Agent 提出的决策问题。
+- **关掉浏览器 ≠ 停止工作**：浏览器（含桌面与移动端 v6 外壳）只是观察与控制客户端；常驻 Node.js Server 在后台持续推进 Task。你可以关掉页面去喝咖啡，随时回来查看进度或回答 Agent 提出的决策问题。
 - **诚实的故障恢复**：Server 重启后保留所有已完成阶段、Session 历史与用户决定；对崩溃瞬间无法确认边界的操作诚实标记为 `interrupted` 待核实，绝不伪造成功或盲目重放未知副作用。
-- **脏工作区基线隔离**：Task 创建时自动记录工作区已有的未提交基线（Dirty Baseline），不让外部遗留改动污染本次交付校验，也绝不粗暴清理你的本地环境。
+- **脏工作区基线 & Task 级 Worktree 隔离**：Task 创建时自动记录工作区已有的未提交基线（Dirty Baseline），不让外部遗留改动污染本次交付校验；需要多任务并行隔离时，支持按需创建 Task 级 Git Worktree 并在合流门禁通过后直接从工作台合并分支。
 
-### 5. 浏览器与外部 Agent 双入口（MCP）
+### 5. 多端入口：Web / 移动端 + MCP + Telegram Bridge
 
-除了自带的 Web 工作台（五列项目看板、实时终端流、统一文件/报告查看画布 `FileViewer`、分层模型与思考等级配置、Token 用量统计），开明原生提供 **stdio MCP** 与常驻 **`/mcp` HTTP 端点**：
+除了自带的 v6 Web 工作台（桌面与移动端自适应、五列项目看板、实时终端流、统一文件/报告查看画布 `FileViewer`、分层模型与思考等级配置、Token 用量统计），开明还提供两类原生外围入口：
 
-- 你在 **Claude Code、Codex、Cursor、Antigravity** 等外部编码助手里，可以通过 MCP 直接把任务委派给开明；
-- 外部 Agent 委派的工作与浏览器共享**同一个 Server、同一个 SQLite 事实源、同一条项目固定会话和同一套交付门禁**；你在终端发起，打开浏览器就能实时看到看板进度与审查报告。
+- **外部 Agent 接入（MCP）**：原生提供 **stdio MCP** 与常驻 **`/mcp` HTTP 端点**，支持 Claude Code、Codex、Cursor、Antigravity 等助手直接委派任务；与浏览器共享**同一个 Server、同一个 SQLite 事实源、同一条项目固定会话与同一套交付门禁**。
+- **即时消息桥接（Telegram Bridge）**：独立的 `npm run bridge` 进程，通过只读 RPC 轮询将全部项目的待决策交互（`confirm` / `select` / `input`）推送到你的 Telegram 私聊，离开电脑也能随时确认决策并与浏览器双向同步。
 
 ---
 
 ## 🏗️ 系统架构
 
 ```text
-  浏览器 Web 工作台 ─── HTTP / SSE ───┐
-  (看板 / 对话流 / 文件画布 / 设置)    │
-                                     ▼
-  外部编码 Agent ──── stdio / /mcp ──► 常驻 Node.js Server（单实例管多项目）
-  (Codex / Claude Code / ...)        │
-                                     ├── SQLite WAL（项目、会话、Task、阶段、交互、报告账本）
-                                     ├── Pi 原生会话历史（独立 Session JSONL + 分角色工具集）
-                                     ├── 宿主完成门禁（计划契约、脏基线隔离、审查文件绑定、Git 提交核对）
-                                     └── 你的本地项目目录（直接就地工作，不克隆副本）
+  Web 工作台 (桌面 / 移动 v6) ─── HTTP / SSE ───┐
+  (看板 / 对话流 / 文件画布 / 设置)              │
+                                                ▼
+  外部编码 Agent ────────── stdio / /mcp ────► 常驻 Node.js Server（单实例管多项目）
+  (Codex / Claude Code / ...)                   │
+                                                ├── SQLite WAL（项目、会话、Task、阶段、交互、报告账本）
+  Telegram Bridge ───────── 本地 JSON-RPC ────► ├── Pi 原生会话历史（独立 Session JSONL + 分角色工具集）
+  (独立进程，私聊决策推送)                       ├── OS 执行沙箱（macOS sandbox-exec / Linux bwrap）
+                                                ├── 宿主完成门禁（计划契约、脏基线、审查绑定、Git 核对）
+                                                └── 本地项目仓库 & Task 级 Git Worktree
 ```
 
 ---
@@ -136,6 +137,7 @@ your-project/
 
 - **操作系统**：macOS 或 Linux（POSIX）
 - **Node.js**：**24 LTS**（推荐 `24.22.1+`，内置 `node:sqlite`，无需安装 Docker 或外部数据库）
+- **Git & OS 沙箱**：Git 2.25+；macOS 使用系统自带 `sandbox-exec`，Linux 需安装 `bubblewrap`（`bwrap`）
 - **模型服务**：任意 OpenAI 兼容端点、Anthropic API 或本地模型服务（DeepSeek、OpenAI、Claude 等）
 
 ### 2. 一键安装与启动
@@ -158,13 +160,19 @@ cd <repository-directory>
 
 ---
 
-## 🛠️ 日常运维与外部接入
+## 🛠️ 日常运维、部署与外部接入
 
 ### 常用命令
 
 ```bash
-# 启动常驻服务（生产或个人长期运行建议配合 tmux / systemd / launchd 托管）
+# 启动常驻服务（长期运行建议配置 launchd / systemd 托管，见部署指南）
 ./scripts/start.sh
+
+# 实时观察工作台派生的子进程树
+./scripts/watch-kaiming.sh
+
+# 启动可选的 Telegram 通知与决策桥接（独立进程）
+npm --prefix kaiming run bridge
 
 # 备份运行数据（停服后打包 SQLite、会话历史与模型配置，请按密钥级别妥善保管）
 tar -czf kaiming-backup-$(date +%Y%m%d).tgz -C kaiming .kaiming-data
@@ -193,7 +201,7 @@ git pull && ./scripts/setup.sh && ./scripts/start.sh
 }
 ```
 
-> `stdio` 进程会优先附着到已运行的开明 Server；完整环境变量、多项目 `/mcp` 端点及故障排查请查阅 **[安装与启动指南](docs/install.md)** 与 **[MCP 服务契约](docs/technicalnew/mcp-service.md)**。
+> `stdio` 进程会优先附着到已运行的开明 Server；完整 25+ 环境变量、多项目 `/mcp` 端点、Telegram Bridge 与故障排查请查阅 **[运行与日常运维指南](docs/operations.md)**，常驻进程托管（`launchd`/`systemd`）与反向代理 HTTPS 请查阅 **[部署与生产实践指南](docs/deployment.md)**。
 
 ---
 
@@ -207,15 +215,24 @@ git pull && ./scripts/setup.sh && ./scripts/start.sh
 
 ---
 
-## 📚 文档与开发指南
+## 📚 文档体系与开发指南
+
+### 运行与部署文档
+
+| 文档入口 | 适用阶段 | 内容说明 |
+| :--- | :--- | :--- |
+| **[安装与快速上手 (`docs/install.md`)](docs/install.md)** | 首次上手 | 环境要求、一键/手动安装、模型分层配置、Chromium/macOS GUI/检索扩展、Telegram 桥接安装与首启自检 |
+| **[运行与日常运维 (`docs/operations.md`)](docs/operations.md)** | 日常使用 | 进程拓扑、全量环境变量参考、数据目录布局、MCP 与 Telegram Bridge、沙箱/Worktree、监控、备份升级与故障排查 |
+| **[部署与生产实践 (`docs/deployment.md`)](docs/deployment.md)** | 长期托管 | 部署拓扑、Linux `bwrap` 环境准备、`launchd`/`systemd`/`tmux` 托管、Tailscale/Caddy/Nginx 反代、安全加固与升级回滚 |
+
+### 产品与技术契约
 
 | 文档入口 | 内容说明 |
 | :--- | :--- |
-| **[安装与启动 (`docs/install.md`)](docs/install.md)** | 环境要求、手动安装、模型配置、环境变量、备份恢复与故障排查 |
-| **[文档总索引 (`docs/INDEX.md`)](docs/INDEX.md)** | 全部产品需求、技术架构契约、当前已交付基线与下一轮路线图入口 |
+| **[文档总索引 (`docs/INDEX.md`)](docs/INDEX.md)** | 全部产品需求、技术架构契约、当前已交付基线与路线图入口 |
 | **[产品总览 (`docs/productnew/README.md`)](docs/productnew/README.md)** | 六大业务模块定义、核心对象模型与从意图到交付的完整主线 |
 | **[用户流程 (`docs/productnew/journeys.md`)](docs/productnew/journeys.md)** | 新项目起步、已有代码接入、设计切片、受控交付与外部 Agent 委派端到端流程 |
-| **[技术设计 (`docs/technicalnew/README.md`)](docs/technicalnew/README.md)** | 系统架构图、角色与工具契约、运行时恢复及前后端实现契约 |
+| **[技术设计 (`docs/technicalnew/README.md`)](docs/technicalnew/README.md)** | 系统架构图、角色与工具契约、运行时恢复、MCP、Telegram Bridge 及前后端实现契约 |
 | **[开发规范 (`AGENTS.md`)](AGENTS.md)** | 参与本项目开发的流程规范、验证档位要求与实战结算教训 |
 
 ### 本地开发与测试
