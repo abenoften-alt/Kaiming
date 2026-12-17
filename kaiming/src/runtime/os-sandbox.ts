@@ -411,14 +411,26 @@ export function sandboxPolicyFor(
     const hooks = [commonDir, gitDir]
       .filter((path): path is string => path !== null)
       .map((path) => canonical(join(path, 'hooks')));
+    const linked = gitDir !== null && commonDir !== null && canonical(gitDir) !== canonical(commonDir);
+    const gitWritable = linked
+      ? [
+          canonical(gitDir),
+          canonical(join(commonDir, 'objects')),
+          canonical(join(commonDir, 'refs')),
+          canonical(join(commonDir, 'logs')),
+        ]
+      : commonDir !== null
+        ? [canonical(commonDir)]
+        : gitDir !== null
+          ? [canonical(gitDir)]
+          : [];
     return {
       ...base,
       kind: 'workspace-write-git',
       toolchainEnv: toolchainEnvFor(runtime.cacheRoot),
       writableRoots: [
         projectCwd,
-        ...(gitDir !== null ? [gitDir] : []),
-        ...(commonDir !== null ? [commonDir] : []),
+        ...gitWritable,
         tempDir,
         ...cacheRoots(runtime),
         ...runtime.extraWritableRoots,
@@ -466,6 +478,13 @@ export function sandboxEnvironment(base: NodeJS.ProcessEnv, policy: SandboxPolic
   env['GIT_TERMINAL_PROMPT'] = '0';
   if (policy.kind === 'workspace-write' || policy.kind === 'workspace-write-git') {
     env['GIT_OPTIONAL_LOCKS'] = '0';
+  }
+  if (policy.kind === 'workspace-write-git') {
+    // A linked worktree settler cannot write the common .git root; keep git from spawning
+    // background maintenance (gc.log/packed-refs) after an otherwise successful commit.
+    env['GIT_CONFIG_COUNT'] = '1';
+    env['GIT_CONFIG_KEY_0'] = 'gc.auto';
+    env['GIT_CONFIG_VALUE_0'] = '0';
   }
   for (const [key, value] of Object.entries(policy.toolchainEnv ?? {})) {
     if (isSecretEnv(key)) continue;

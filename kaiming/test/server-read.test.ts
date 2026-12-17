@@ -991,11 +991,20 @@ describe('read-only query surface', () => {
     });
 
     const read = await h.call('task.workspace.mergePreview', { projectId: h.projectId, taskId: 't-preview' });
-    const preview = resultOf<{ preview: { canCleanMerge: boolean; mainTrackedClean: boolean; conflictFiles: string[]; branchTip: string } }>(read.body);
+    const preview = resultOf<{
+      preview: { canCleanMerge: boolean; mainTrackedClean: boolean; conflictFiles: string[]; branchTip: string };
+      main: { dirtyPaths: string[]; tasks: { taskId: string }[] };
+    }>(read.body);
     expect(preview.preview.canCleanMerge).toBe(true);
     expect(preview.preview.mainTrackedClean).toBe(true);
     expect(preview.preview.conflictFiles).toEqual([]);
     expect(preview.preview.branchTip).toBe(git(['rev-parse', 'kaiming/t-preview']));
+    expect(preview.main.dirtyPaths).toEqual([]);
+
+    writeFileSync(join(h.projectRoot, 'untracked-preview.txt'), 'x\n');
+    const dirty = await h.call('task.workspace.mergePreview', { projectId: h.projectId, taskId: 't-preview' });
+    const dirtyPreview = resultOf<{ main: { dirtyPaths: string[] } }>(dirty.body);
+    expect(dirtyPreview.main.dirtyPaths).toContain('untracked-preview.txt');
   });
 
 

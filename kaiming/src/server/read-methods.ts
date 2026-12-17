@@ -197,6 +197,7 @@ export function registerReadMethods(router: RpcRouter, options: ReadMethodsOptio
             workspaceRelPath: task.workspaceRelPath,
             worktreeRoot: task.worktreeRoot,
           }),
+          main: mergeMainFacts(store, project),
         };
       } catch (error) {
         throw new RpcError('WORKSPACE_BUSY', error instanceof Error ? error.message : String(error), {
@@ -1157,6 +1158,17 @@ function dirtyFilesOf(cwd: string): number | null {
   return paths === null ? null : paths.length;
 }
 
+function mergeMainFacts(store: Store, project: { readonly id: string; readonly realPath: string }): {
+  readonly dirtyPaths: readonly string[];
+  readonly tasks: readonly { readonly taskId: string; readonly goal: string; readonly status: string; readonly phase: string }[];
+} {
+  const tasks = store
+    .listTasks(project.id)
+    .filter((task) => OPEN_TASK_STATUSES.includes(task.status) && (task.workspaceState === 'legacy' || task.workspaceState === 'in_place'))
+    .map((task) => ({ taskId: task.id, goal: task.goal, status: task.status, phase: task.phase }));
+  return { dirtyPaths: dirtyPathsOf(project.realPath) ?? [], tasks };
+}
+
 function changedPathsOf(cwd: string, base: string | null, branch: string): readonly string[] {
   if (base === null) return [];
   const value = gitRead(cwd, ['diff', '--name-only', `${base}..${branch}`]);
@@ -1233,6 +1245,8 @@ function worktreesOf(
           task.workspaceState === 'removed' ||
           task.workspaceState === 'merged') &&
         (task.branchName !== null ||
+          (task.workspaceState === 'branch_kept' &&
+            task.workspacePath !== null && existsSync(task.workspacePath)) ||
           (task.workspaceState === 'merged' &&
             task.workspacePath !== null && existsSync(task.workspacePath))),
     )

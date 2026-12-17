@@ -39,6 +39,8 @@ import { asRecord, enrich, fail, messageOf, ok, readString, readStringArray, typ
 import { dispatchRefusalFacts, guidanceFor } from './guidance.ts';
 import { designCompletionGaps } from '../runtime/design-completion.ts';
 import { knowledgeBudgetWarnings } from '../runtime/knowledge-budget.ts';
+import { cleanupTerminalWorkspace } from '../runtime/workspace-cleanup.ts';
+import { mergeRetainedBranch } from '../runtime/workspace-merge.ts';
 import { titleOfPayload } from '../runtime/input-text.ts';
 import {
   branchTip,
@@ -82,7 +84,7 @@ export interface TaskToolContext {
    * Called after an op that changed the Task (or its members): the host pushes the change to the
    * browser instead of letting the UI poll for it. Never called for a refusal.
    */
-  readonly onTaskChange?: (taskId: string) => void;
+  readonly onTaskChange?: (targetSessionId: string, taskId: string) => void;
   readonly currentTaskId?: string;
 }
 
@@ -127,7 +129,7 @@ export function asToolDefinitions(tools: readonly DomainTool[]): ToolDefinition[
 
 const PHASES: readonly TaskPhase[] = ['clarify', 'analyze', 'design', 'plan', 'develop', 'review', 'test', 'settle'];
 
-const CHIEF_OPS = ['create', 'update', 'dispatch', 'control', 'end', 'get', 'list', 'adopt', 'recover'] as const;
+const CHIEF_OPS = ['create', 'update', 'dispatch', 'control', 'end', 'get', 'list', 'adopt', 'recover', 'merge', 'cleanup'] as const;
 const SPECIALIST_OPS = ['get'] as const;
 
 function taskSummaryJson(task: TaskRow): Record<string, unknown> {
@@ -184,7 +186,7 @@ export function createTaskTool(contextOf: TaskToolContextResolver, options: { re
     label: 'task',
     description: options.chief
       ? [
-          'Create and run one Task: create, update (phase/summary/plan), dispatch (start or continue the current step professional Sessions, then wait), control (pause/resume/cancel), end, get, list the project open Tasks, adopt, recover.',
+          'Create and run one Task: create, update (phase/summary/plan), dispatch (start or continue the current step professional Sessions, then wait), control (pause/resume/cancel), end, get, list the project open Tasks, adopt, recover, merge a retained branch, cleanup a terminal workspace.',
           'No version or digest is passed: the host records what it observed.',
           'The overall Plan is yours; each member decides its internal plan. Wait for the whole step before judging it.',
           'A dispatch timeout is a status snapshot, not a stop. If members are still running, call dispatch again with no sessions in the same turn; do not end the turn with a status update.',
@@ -306,7 +308,13 @@ export function createTaskTool(contextOf: TaskToolContextResolver, options: { re
       if (!outcome.isError && MUTATING_OPS.has(op) && context.onTaskChange !== undefined) {
         const changed = outcome.details['taskId'];
         const changedId = typeof changed === 'string' ? changed : taskId;
-        if (changedId !== undefined) context.onTaskChange(changedId);
+        if (changedId !== undefined) {
+          const targetSessionId =
+            op === 'merge' || op === 'cleanup'
+              ? context.store.getTask(changedId)?.chiefSessionId ?? context.sessionId
+              : context.sessionId;
+          context.onTaskChange(targetSessionId, changedId);
+        }
       }
       return outcome;
     },
@@ -348,8 +356,11 @@ async function runOp(
         return owned.refusal;
       }
       const task = owned.task;
-      // Every op except get changes the Task, and only its owning chief may do that.
-      if (op !== 'get' && task.chiefSessionId !== context.sessionId) {
+      // Every op except get changes the Task, and only its owning chief may do that. Merge and
+      // cleanup are host-owned terminal operations: any chief in the same project may finish a
+      // completed/cancelled Task left by an earlier chief session.
+      const terminalHostOp = op === 'merge' || op === 'cleanup';
+      if (op !== 'get' && !terminalHostOp && task.chiefSessionId !== context.sessionId) {
         return fail('FORBIDDEN', `Task ${taskId} is coordinated by another session`);
       }
       switch (op) {
@@ -368,6 +379,10 @@ async function runOp(
           return adoptOp(context, task, params);
         case 'recover':
           return recoverOp(context, task, params);
+        case 'merge':
+          return mergeOp(context, task);
+        case 'cleanup':
+          return cleanupOp(context, task);
         default:
           return getOp(context, task, params, chief);
       }
@@ -413,11 +428,28 @@ function listOp(context: TaskToolContext): ToolOutcome {
 }
 
 /** Ops that write the Task or its membership: the ones a browser view must be told about. */
-const MUTATING_OPS: ReadonlySet<string> = new Set(['create', 'update', 'dispatch', 'control', 'end', 'adopt', 'recover']);
+const MUTATING_OPS: ReadonlySet<string> = new Set(['create', 'update', 'dispatch', 'control', 'end', 'adopt', 'recover', 'merge', 'cleanup']);
 
 /** Specialists may only read their own Task (G1). */
 export function createTaskGetTool(contextOf: TaskToolContextResolver): DomainTool {
   return createTaskTool(contextOf, { chief: false });
+}
+
+function openInPlaceOccupant(
+  store: Store,
+  projectId: string,
+  excludeTaskId: string,
+): { readonly taskId: string; readonly status: TaskRow['status']; readonly workspacePath: string | null } | undefined {
+  const occupant = store.listTasks(projectId).find(
+    (task) =>
+      task.id !== excludeTaskId &&
+      task.type === 'write' &&
+      task.workspaceState === 'in_place' &&
+      OPEN_TASK_STATUSES.includes(task.status),
+  );
+  return occupant === undefined
+    ? undefined
+    : { taskId: occupant.id, status: occupant.status, workspacePath: occupant.workspacePath };
 }
 
 function createOp(context: TaskToolContext, params: Record<string, unknown>): Promise<ToolOutcome> | ToolOutcome {
@@ -611,6 +643,7 @@ function createOp(context: TaskToolContext, params: Record<string, unknown>): Pr
       explicitIsolation,
     });
     const task = created.task;
+    const occupiedBy = task.worktreeRoot === null ? undefined : openInPlaceOccupant(context.store, context.projectId, task.id);
     return ok(
       `Task ${task.id} created (${workKind}, requiresTest=${task.requiresTest}, profile=${task.verificationProfile ?? 'none'}); plan at ${created.target.path}`,
       {
@@ -621,6 +654,7 @@ function createOp(context: TaskToolContext, params: Record<string, unknown>): Pr
         planRef: task.planRef,
         planState: created.planState,
         scopeCheck: scopeCheckFor(created.taskCwd, planMarkdown, task.dirtyBaseline),
+        ...(occupiedBy !== undefined ? { workspaceOccupiedBy: occupiedBy } : {}),
         ...(created.warnings.length > 0 ? { warnings: created.warnings } : {}),
         ...guidanceFor(context.store, task),
       },
@@ -945,7 +979,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
           : {}),
         ...(cleanupError !== undefined ? { cleanupError } : {}),
         ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
-        nextActions: [],
+        nextActions: guidanceFor(context.store, result.task).nextActions,
       });
     };
     if (task.workspaceState === 'active') {
@@ -1019,6 +1053,65 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       ...(error instanceof StoreError ? error.details : {}),
       ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
     });
+  }
+}
+
+function workspaceProject(context: TaskToolContext, task: TaskRow) {
+  return context.store.getProject(task.projectId);
+}
+
+function mergeOp(context: TaskToolContext, task: TaskRow): ToolOutcome {
+  const project = workspaceProject(context, task);
+  if (project === undefined) {
+    return fail('NOT_FOUND', 'the Task project no longer exists', { taskId: task.id });
+  }
+  try {
+    const result = mergeRetainedBranch({
+      store: context.store,
+      project,
+      taskId: task.id,
+      expectedRevision: task.revision,
+      requireBaseHead: true,
+    });
+    return ok(`Task ${task.id} merged into ${task.baseBranch ?? 'main'}`, {
+      ...result,
+      nextActions: [],
+    });
+  } catch (error) {
+    if (error instanceof WorktreeError) {
+      return fail(error.code, error.message, error.details);
+    }
+    if (error instanceof StoreError) {
+      return fail(error.code, error.message, error.details);
+    }
+    return fail('STORAGE_UNAVAILABLE', messageOf(error), { taskId: task.id });
+  }
+}
+
+function cleanupOp(context: TaskToolContext, task: TaskRow): ToolOutcome {
+  const project = workspaceProject(context, task);
+  if (project === undefined) {
+    return fail('NOT_FOUND', 'the Task project no longer exists', { taskId: task.id });
+  }
+  try {
+    const result = cleanupTerminalWorkspace({
+      store: context.store,
+      project,
+      taskId: task.id,
+      expectedRevision: task.revision,
+    });
+    return ok(`Task ${task.id} terminal workspace cleaned up`, {
+      ...result,
+      nextActions: [],
+    });
+  } catch (error) {
+    if (error instanceof WorktreeError) {
+      return fail(error.code, error.message, error.details);
+    }
+    if (error instanceof StoreError) {
+      return fail(error.code, error.message, error.details);
+    }
+    return fail('STORAGE_UNAVAILABLE', messageOf(error), { taskId: task.id });
   }
 }
 
@@ -1156,6 +1249,7 @@ function getOp(
   const taskCwd = context.store.resolveTaskCwd(task);
   const scopeCheck = scopeCheckFor(taskCwd, plan.text, task.dirtyBaseline);
   const knowledgeWarnings = knowledgeBudgetWarnings(taskCwd);
+  const occupiedBy = task.worktreeRoot === null ? undefined : openInPlaceOccupant(context.store, task.projectId, task.id);
   return ok(`Task ${task.id}: ${task.phase} (${task.status})`, {
     task: taskSummaryJson(task),
     planText: plan.text,
@@ -1163,6 +1257,7 @@ function getOp(
     scopeCheck,
     scopeCheckText: scopeCheckText(scopeCheck),
     ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
+    ...(occupiedBy !== undefined ? { workspaceOccupiedBy: occupiedBy } : {}),
     ...(backlogHints.length > 0 ? { backlogHints } : {}),
     members,
     results,

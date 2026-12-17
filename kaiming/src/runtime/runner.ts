@@ -768,7 +768,7 @@ export class InputRunner {
                 },
                 ...(this.options.onTaskChange === undefined
                   ? {}
-                  : { onTaskChange: (taskId: string) => this.options.onTaskChange?.(sessionId, taskId) }),
+                  : { onTaskChange: (targetSessionId: string, taskId: string) => this.options.onTaskChange?.(targetSessionId, taskId) }),
               }), { chief: true }),
               ...backlogTools,
               ...projectTools,

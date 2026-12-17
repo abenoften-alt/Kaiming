@@ -2937,7 +2937,7 @@ export class Store {
       const result = this.stmt(`UPDATE tasks
         SET workspaceState = 'merged', status = 'paused', blockReason = ?,
             revision = revision + 1, updatedAt = ?
-        WHERE id = ? AND workspaceState = 'landing'`,)
+        WHERE id = ? AND workspaceState = 'landing' AND status NOT IN ('completed', 'cancelled')`,)
         .run(reason, this.clock(), taskId);
       if (result.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task is not landing', { taskId });
@@ -2970,7 +2970,7 @@ export class Store {
       const result = this.stmt(`UPDATE tasks
         SET workspaceState = 'branch_kept', landedCommit = NULL, status = 'paused', blockReason = ?,
             revision = revision + 1, updatedAt = ?
-        WHERE id = ? AND workspaceState = 'landing'`,)
+        WHERE id = ? AND workspaceState = 'landing' AND status NOT IN ('completed', 'cancelled')`,)
         .run(reason, this.clock(), taskId);
       if (result.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task is not landing', { taskId });
@@ -3018,12 +3018,18 @@ export class Store {
   }
 
   /** Successful merged cleanup: the branch is gone; keep the path as audit evidence. */
-  markWorkspaceBranchRemoved(taskId: string, expectedRevision: number): TaskRow {
+  markWorkspaceBranchRemoved(
+    taskId: string,
+    expectedRevision: number,
+    options: { readonly preserveReason?: boolean } = {},
+  ): TaskRow {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
-        SET branchName = NULL, blockReason = NULL, revision = revision + 1, updatedAt = ?
+        SET branchName = NULL,
+            blockReason = CASE WHEN ? = 1 THEN blockReason ELSE NULL END,
+            revision = revision + 1, updatedAt = ?
         WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
-        .run(this.clock(), taskId, expectedRevision);
+        .run(options.preserveReason === true ? 1 : 0, this.clock(), taskId, expectedRevision);
       if (result.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task is not a terminal Task with this revision', {
           taskId,
@@ -3055,11 +3061,17 @@ export class Store {
   ): TaskRow {
     return this.transaction(() => {
       const result = this.stmt(`UPDATE tasks
-        SET workspaceState = 'removed', blockReason = NULL,
+        SET workspaceState = 'removed',
+            blockReason = NULL,
             branchName = CASE WHEN ? = 1 THEN NULL ELSE branchName END,
             revision = revision + 1, updatedAt = ?
         WHERE id = ? AND revision = ? AND status IN ('completed', 'cancelled')`,)
-        .run(options.branchRemoved === true ? 1 : 0, this.clock(), taskId, expectedRevision);
+        .run(
+          options.branchRemoved === true ? 1 : 0,
+          this.clock(),
+          taskId,
+          expectedRevision,
+        );
       if (result.changes !== 1) {
         throw new StoreError('VERSION_CONFLICT', 'the Task is not a terminal Task with this revision', {
           taskId,

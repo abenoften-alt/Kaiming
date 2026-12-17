@@ -188,6 +188,8 @@ export async function startWorkbench(options: StartOptions): Promise<{
     reconciled.landingsMerged > 0 ||
     reconciled.landingsBranchKept > 0 ||
     reconciled.branchMergesRecovered > 0 ||
+    reconciled.terminalWorkspacesRemoved > 0 ||
+    reconciled.terminalBranchesCleared > 0 ||
     reconciled.activeMissing > 0 ||
     reconciled.orphanDirectories > 0 ||
     reconciled.deadTempRoots > 0
@@ -195,6 +197,7 @@ export async function startWorkbench(options: StartOptions): Promise<{
     log(
       `workspace reconcile: landing merged=${String(reconciled.landingsMerged)} ` +
         `branch_kept=${String(reconciled.landingsBranchKept)} branch_merges=${String(reconciled.branchMergesRecovered)} ` +
+        `terminal_removed=${String(reconciled.terminalWorkspacesRemoved)} terminal_branches=${String(reconciled.terminalBranchesCleared)} ` +
         `active_missing=${String(reconciled.activeMissing)} ` +
         `orphan_dirs=${String(reconciled.orphanDirectories)} dead_temp_roots=${String(reconciled.deadTempRoots)}`,
     );

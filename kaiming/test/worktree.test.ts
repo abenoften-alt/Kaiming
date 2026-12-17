@@ -307,6 +307,87 @@ describe('task worktrees', () => {
     });
   });
 
+  it('reports which in-place Task forced a new Task into a worktree', async () => {
+    const { root, project } = repo();
+    const store = new Store({ path: join(root, 'state.db'), serverEpoch: 1 });
+    stores.push(store);
+    store.createProject({ id: 'p-1', realPath: project });
+    store.createSession({ id: 'c-1', projectId: 'p-1', roleId: 'chief', cwd: project });
+    store.createSession({ id: 'c-2', projectId: 'p-1', roleId: 'chief', cwd: project });
+    store.acceptInput({
+      inputId: 'i-2',
+      projectId: 'p-1',
+      sessionId: 'c-2',
+      sourceKey: 'i-2',
+      requestKey: 'i-2',
+      method: 'session.input.submit',
+      kind: 'user',
+      payload: { content: [{ type: 'text', text: 'go' }] },
+    });
+    const first = createTaskWithWorkspace({
+      store,
+      projectId: 'p-1',
+      chiefSessionId: 'c-1',
+      inputId: 'i-1',
+      cwd: project,
+      serverWorkDir: join(root, 'server-work'),
+      worktreeRoot: join(root, 'worktrees'),
+      type: 'write',
+      workKind: 'document',
+      requiresTest: false,
+      goal: 'first in-place task',
+      scope: 'docs',
+      acceptanceRefs: [],
+      basisRefs: [],
+      backlogIds: [],
+      authorizationRefs: [],
+      planMarkdown: '# Plan\n\n## 验收\n- observable\n',
+      explicitIsolation: false,
+    });
+    const tool = createTaskTool(
+      () => ({
+        store,
+        sessionId: 'c-2',
+        projectId: 'p-1',
+        cwd: project,
+        roleId: 'chief',
+        inputId: 'i-2',
+        serverWorkDir: join(root, 'server-work'),
+        worktreeRoot: join(root, 'worktrees'),
+      }),
+      { chief: true },
+    );
+
+    const second = await tool.execute('c-create', {
+      op: 'create',
+      type: 'write',
+      workKind: 'document',
+      goal: 'second task',
+      scope: 'docs',
+      planMarkdown: '# Plan\n\n## 验收\n- observable\n',
+      authorizationRef: { inputId: 'i-2' },
+    });
+
+    expect(second.isError).toBe(false);
+    expect(second.details['workspaceOccupiedBy']).toEqual({
+      taskId: first.task.id,
+      status: 'active',
+      workspacePath: first.task.workspacePath,
+    });
+    const secondTask = store.listTasks('p-1').find((entry) => entry.id !== first.task.id);
+    if (secondTask?.worktreeRoot != null && secondTask.branchName != null) {
+      if (secondTask.workspacePath !== null) {
+        rmSync(join(secondTask.workspacePath, '.dev'), { recursive: true, force: true });
+      }
+      removeWorktree({
+        projectRoot: project,
+        worktreeRoot: secondTask.worktreeRoot,
+        branchName: secondTask.branchName,
+        deleteBranch: true,
+      });
+    }
+  });
+
 
   it('cleans up a provisioning failure without a zombie Task', () => {
     const { root, project } = repo();
@@ -477,6 +558,183 @@ describe('task worktrees', () => {
     if (completed === undefined || completed.planRef === null) throw new Error('completed Task missing plan');
     expect(readArtifact(store, completed, completed.planRef).current).toBe(true);
     expect(existsSync(created.task.worktreeRoot as string)).toBe(false);
+  });
+
+  it('merges a retained branch through the chief task(op=merge) when main is clean and unmoved', async () => {
+    const { root, project } = repo();
+    const store = new Store({ path: join(root, 'state.db'), serverEpoch: 1 });
+    stores.push(store);
+    store.createProject({ id: 'p-1', realPath: project });
+    store.createSession({ id: 'c-1', projectId: 'p-1', roleId: 'chief', cwd: project });
+    store.createSession({ id: 'c-2', projectId: 'p-1', roleId: 'chief', cwd: project });
+    const created = createTaskWithWorkspace({
+      store,
+      projectId: 'p-1',
+      chiefSessionId: 'c-1',
+      inputId: 'i-1',
+      cwd: project,
+      serverWorkDir: join(root, 'server-work'),
+      worktreeRoot: join(root, 'worktrees'),
+      type: 'write',
+      workKind: 'document',
+      requiresTest: false,
+      goal: 'document the change',
+      scope: 'docs',
+      acceptanceRefs: [],
+      basisRefs: [],
+      backlogIds: [],
+      authorizationRefs: [],
+      planMarkdown: '# Plan\n\n## 验收\n- observable\n',
+      explicitIsolation: true,
+    });
+    const workspace = created.task.workspacePath as string;
+    writeFileSync(join(workspace, 'branch.txt'), 'branch\n');
+    git(workspace, 'add', '--all');
+    git(workspace, 'commit', '--quiet', '-m', 'worktree delivery');
+    const delivery = snapshotDelivery(workspace);
+    const body = { storage: 'server' as const, path: join(root, 'body.md'), sha256: 'x' };
+    writeFileSync(join(project, 'dirty-main.txt'), 'dirty\n');
+    store.updateTask({ taskId: created.task.id, phase: 'review' });
+    store.createTaskSessions({
+      taskId: created.task.id,
+      members: [{
+        sessionId: 'm-review',
+        taskId: created.task.id,
+        roleId: 'reviewer',
+        phase: 'review',
+        label: 'review',
+        instructions: 'review it',
+        refs: [],
+        dependencies: [],
+        expectedKind: 'review',
+        inputId: 'i-review',
+        inputPayload: { content: [{ type: 'text', text: 'review it' }] },
+      }],
+    });
+    const reviewClaim = store.claimNextInput('m-review');
+    if (reviewClaim.kind !== 'claimed') throw new Error('review input was not claimed');
+    const reviewInput = store.getInput('i-review');
+    if (reviewInput === undefined) throw new Error('review input missing');
+    store.finishInput({ inputId: 'i-review', expectedRevision: reviewInput.revision, status: 'completed' });
+    store.recordResult({
+      resultId: 'r-review',
+      taskId: created.task.id,
+      sessionId: 'm-review',
+      inputId: 'i-review',
+      roleId: 'reviewer',
+      kind: 'review',
+      summary: 'pass',
+      verdict: 'passed',
+      deliveryState: delivery,
+      bodyRef: body,
+      basisRefs: [],
+      checks: [],
+    });
+    store.updateTask({ taskId: created.task.id, phase: 'settle' });
+    store.createTaskSessions({
+      taskId: created.task.id,
+      members: [{
+        sessionId: 'm-settle',
+        taskId: created.task.id,
+        roleId: 'settler',
+        phase: 'settle',
+        label: 'settle',
+        instructions: 'settle it',
+        refs: [],
+        dependencies: [],
+        expectedKind: 'settlement',
+        inputId: 'i-settle',
+        inputPayload: { content: [{ type: 'text', text: 'settle it' }] },
+      }],
+    });
+    const settleClaim = store.claimNextInput('m-settle');
+    if (settleClaim.kind !== 'claimed') throw new Error('settle input was not claimed');
+    const settleInput = store.getInput('i-settle');
+    if (settleInput === undefined) throw new Error('settle input missing');
+    store.finishInput({ inputId: 'i-settle', expectedRevision: settleInput.revision, status: 'completed' });
+    store.recordResult({
+      resultId: 'r-settle',
+      taskId: created.task.id,
+      sessionId: 'm-settle',
+      inputId: 'i-settle',
+      roleId: 'settler',
+      kind: 'settlement',
+      summary: 'settled',
+      bodyRef: body,
+      basisRefs: [],
+      checks: [],
+    });
+    const tool = createTaskTool(
+      () => ({
+        store,
+        sessionId: 'c-1',
+        projectId: 'p-1',
+        cwd: project,
+        roleId: 'chief',
+        inputId: 'i-1',
+        serverWorkDir: join(root, 'server-work'),
+      }),
+      { chief: true },
+    );
+    const otherChiefTool = createTaskTool(
+      () => ({
+        store,
+        sessionId: 'c-2',
+        projectId: 'p-1',
+        cwd: project,
+        roleId: 'chief',
+        inputId: 'i-2',
+        serverWorkDir: join(root, 'server-work'),
+      }),
+      { chief: true },
+    );
+    const ended = await tool.execute('c-end', {
+      op: 'end',
+      taskId: created.task.id,
+      completionResultId: 'r-settle',
+    });
+    expect(ended.isError).toBe(false);
+    expect(store.getTask(created.task.id)?.workspaceState).toBe('branch_kept');
+    rmSync(join(project, 'dirty-main.txt'), { force: true });
+
+    const merged = await otherChiefTool.execute('c-merge', { op: 'merge', taskId: created.task.id });
+
+    expect(merged.isError).toBe(false);
+    expect(store.getTask(created.task.id)?.workspaceState).toBe('merged');
+    expect(readFileSync(join(project, 'branch.txt'), 'utf8')).toBe('branch\n');
+    expect(git(project, 'branch', '--list', 'kaiming/*')).toBe('');
+    expect(existsSync(created.task.worktreeRoot as string)).toBe(false);
+  });
+
+  it('refuses an ff-only merge when main moved after the branch was created', () => {
+    const { root, project } = repo();
+    const layout = createWorktree({
+      projectRoot: project,
+      projectId: 'p-1',
+      taskId: 't-ff-moved',
+      root: join(root, 'worktrees'),
+    });
+    writeFileSync(join(layout.workspacePath, 'branch.txt'), 'branch\n');
+    git(layout.workspacePath, 'add', '--all');
+    git(layout.workspacePath, 'commit', '--quiet', '-m', 'branch');
+    const tip = git(layout.workspacePath, 'rev-parse', 'HEAD');
+    writeFileSync(join(project, 'main-moved.txt'), 'main\n');
+    git(project, 'add', '--all');
+    git(project, 'commit', '--quiet', '-m', 'main moved');
+    const moved = git(project, 'rev-parse', 'HEAD');
+
+    expect(() =>
+      mergeWorktree({
+        projectRoot: project,
+        branchName: layout.branchName,
+        baseBranch: layout.baseBranch,
+        baseCommit: layout.baseCommit,
+        expectedTip: tip,
+        expectedMainHead: moved,
+        ffOnly: true,
+      }),
+    ).toThrowError(WorktreeError);
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(moved);
   });
   it('keeps the branch when the worktree HEAD is not the branch tip or is dirty', () => {
     const { root, project } = repo();

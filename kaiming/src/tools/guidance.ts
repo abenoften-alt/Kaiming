@@ -22,7 +22,7 @@ export interface NextAction {
   /** A concrete call the caller can make now (an op name, or a one-line description). */
   readonly action: string;
   /** The operation the action belongs to. */
-  readonly op: 'create' | 'update' | 'dispatch' | 'control' | 'end' | 'get' | 'recover';
+  readonly op: 'create' | 'update' | 'dispatch' | 'control' | 'end' | 'get' | 'recover' | 'merge' | 'cleanup';
   /** Why it is allowed now (usually the fact that blocks everything else). */
   readonly reason: string;
 }
@@ -82,7 +82,17 @@ export function guidanceFor(
   options: { readonly chief: boolean } = { chief: true },
 ): TaskGuidance {
   if (task.status === 'completed' || task.status === 'cancelled') {
-    return { nextActions: [], gaps: [] };
+    const actions: NextAction[] =
+      options.chief && task.status === 'completed' && task.workspaceState === 'branch_kept' && task.branchName !== null
+        ? [
+            {
+              action: `task(op=merge, taskId=${task.id})`,
+              op: 'merge',
+              reason: 'the Task is completed with a retained branch; the host can try a safe ff-only merge',
+            },
+          ]
+        : [];
+    return { nextActions: actions, gaps: [] };
   }
   const results = latestResults(store, task.id);
   const gaps = completionFacts(store, task, results);

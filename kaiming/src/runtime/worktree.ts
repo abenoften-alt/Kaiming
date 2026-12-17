@@ -637,6 +637,8 @@ export function mergeWorktree(params: {
   readonly expectedMainHead?: string;
   readonly worktreeRoot?: string | null;
   readonly message?: string;
+  /** Fast-forward only the reviewed branch when main has not moved from baseCommit. */
+  readonly ffOnly?: boolean;
 }): MergeWorktreeOutcome {
   const projectRoot = canonical(params.projectRoot);
   const tip = branchTip(projectRoot, params.branchName);
@@ -672,6 +674,12 @@ export function mergeWorktree(params: {
   if (isAncestor(projectRoot, tip, params.baseBranch)) {
     return { outcome: 'already_merged', head: mainHead, branchTip: tip };
   }
+  if (params.ffOnly === true && mainHead !== params.baseCommit) {
+    throw new WorktreeError('WORKSPACE_BUSY', 'main moved after the branch was created; re-review the combined tree', {
+      baseCommit: params.baseCommit,
+      actualMainHead: mainHead,
+    });
+  }
   if (params.worktreeRoot !== undefined && params.worktreeRoot !== null) {
     const hasWorktree =
       existsSync(params.worktreeRoot) && worktreeRegistered(projectRoot, params.worktreeRoot);
@@ -701,10 +709,7 @@ export function mergeWorktree(params: {
       '-c',
       'commit.gpgsign=false',
       'merge',
-      '--no-ff',
-      '--no-edit',
-      '-m',
-      message,
+      ...(params.ffOnly === true ? ['--ff-only'] : ['--no-ff', '--no-edit', '-m', message]),
       params.branchName,
     ]);
   } catch (error) {
@@ -718,6 +723,12 @@ export function mergeWorktree(params: {
     });
   }
   const head = git(projectRoot, ['rev-parse', 'HEAD']);
+  if (params.ffOnly === true && head !== tip) {
+    throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'the fast-forward did not reach the reviewed branch tip', {
+      branchTip: tip,
+      head,
+    });
+  }
   if (!isAncestor(projectRoot, tip, head)) {
     throw new WorktreeError('WORKSPACE_MERGE_FAILED', 'the merge commit does not contain the branch tip', {
       branchTip: tip,

@@ -4,7 +4,7 @@
  * Real kernel child processes are used on macOS/Linux; no mock replaces the backend.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -74,6 +74,15 @@ describe('sandbox policy and environment', () => {
     expect(env['NPM_CONFIG_REGISTRY']).toBeUndefined();
     expect(env['TMPDIR']).toBe('/tmp/kaiming-test');
     expect(env['GIT_TERMINAL_PROMPT']).toBe('0');
+  });
+
+  it('disables git auto-gc only for workspace-write-git', () => {
+    const settlerEnv = sandboxEnvironment({}, policy({ kind: 'workspace-write-git' }));
+    expect(settlerEnv['GIT_CONFIG_COUNT']).toBe('1');
+    expect(settlerEnv['GIT_CONFIG_KEY_0']).toBe('gc.auto');
+    expect(settlerEnv['GIT_CONFIG_VALUE_0']).toBe('0');
+    const developerEnv = sandboxEnvironment({}, policy({ kind: 'workspace-write' }));
+    expect(developerEnv['GIT_CONFIG_COUNT']).toBeUndefined();
   });
 
   it('injects the shared toolchain environment while hard-denying secrets', () => {
@@ -491,5 +500,44 @@ describe.skipIf(realBackend === 'none')('real kernel boundary', () => {
       await run('git -c user.name=Test -c user.email=test@example.com commit -m worktree'),
     ).toBe(0);
     expect(await run(`printf x > ${JSON.stringify(join(main, '.git', 'hooks', 'pre-commit'))}`)).not.toBe(0);
+  });
+
+  it('does not let a sandboxed settler unregister another worktree', async () => {
+    const base = root();
+    const main = join(base, 'main');
+    const wt = join(base, 'wt');
+    const doomed = join(base, 'doomed');
+    mkdirSync(main, { recursive: true });
+    const git = (cwd: string, ...args: string[]): string =>
+      execFileSync(
+        'git',
+        ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ).trim();
+    git(main, 'init', '--quiet');
+    writeFileSync(join(main, 'base.txt'), 'base\n');
+    git(main, 'add', '--all');
+    git(main, 'commit', '--quiet', '-m', 'base');
+    git(main, 'worktree', 'add', wt, '-b', 'wtb');
+    git(main, 'worktree', 'add', doomed, '-b', 'doomed-b');
+    const before = git(main, 'worktree', 'list', '--porcelain');
+    const runtime = await createSandboxRuntime({
+      dataDir: join(base, 'data'),
+      agentDir: join(base, 'agent'),
+      tempRoot: join(base, 'tmp'),
+      mode: 'auto',
+    });
+    const operations = createSandboxedBashOperations(sandboxPolicyFor('settler', wt, runtime, 'set-wt-remove'));
+    const result = await operations.exec(
+      `git worktree remove --force ${JSON.stringify(doomed)}`,
+      wt,
+      { onData: () => undefined, timeout: 10 },
+    );
+    const after = git(main, 'worktree', 'list', '--porcelain');
+
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(doomed)).toBe(true);
+    expect(after).toContain(doomed);
+    expect(after).toBe(before);
   });
 });

@@ -35,6 +35,8 @@ Extract stable facts from the actual results and valid reports, and update the n
 
 Keep navigation bounded while updating it: `.dev/INDEX.md` records only path, one-line responsibility and when to read, and changes only when documents are added, removed, renamed or split. `.dev/PROJECT.md` records current state only, including the current schema version rather than a migration-by-migration history. Move implementation detail, function names, lock order, user-facing copy and historical narrative to the authoritative spec or `.dev/work/`; do not append them to navigation. Navigation-file budget warnings are advisory and non-blocking, but handle them with a minimal update or report the slimming need.
 
+Do not run `git worktree add/remove/prune/move` from bash; the host owns worktree cleanup and merge. Commit only the files delivered in your own worktree and report remaining workspace blockers to the supervisor.
+
 Remove stale statements from the affected body, revise the single source of truth and check references, avoiding appending a "new rule" at the end while leaving a contradictory old rule behind. Retain traceable history; express design, source existence and executed verification separately. When a new business decision or code fix is found to be needed, hand it to the supervisor; settlement content keeps to the facts confirmed this time.
 
 ## Saving and receipts

@@ -745,3 +745,13 @@
 **验证**：聚焦档。`test/knowledge-budget.test.ts`、`test/task-tools.test.ts`、`test/delegation.test.ts` **3 文件 / 62 用例通过**；覆盖双文件软/硬阈值、精确软阈值、缺失/目录负向控制、`end` 成功仍返回警告且无 `gaps`、超硬阈值仍可完成、信封角色隔离。`check:prompts` **15/15**；改动的 TS 文件 typecheck **0 条**，仓库仍有 12 条既有 Web UI/i18n 诊断；`git diff --check` 通过。独立 Review 复审 **PASS**（首轮非阻塞 P2/P3 已修），无全量套件/浏览器 E2E（focused）。
 
 **边界**：警告不做“只减不增”硬棘轮、不保存 Task 起始字节数、不新增 cron 或 schema；精确硬边界等值未单测（按“超过”语义为软警告）。提示词按进程缓存，生效需重启工作台；未自动改写已有超限项目。
+
+### 2026-12-17 · Worktree 分支生命周期、对账与受控合并
+
+**问题**：终态/取消 Worktree 记录会长期停在 active/branch_kept，与真实 Git 脱节；成员在沙箱里运行 `git worktree remove` 会留下 `.git/worktrees` 半注销；新 Chief 会话不能替旧终态 Task 合入/清理；主区脏或占用时合并入口信息不足，且自动 `git gc` 可能写只读 common `.git`。
+
+**实现**：`workspace-reconcile.ts` 幂等修复终态 active/landing/branch_kept 缺失记录（按磁盘存在性，不把缺失分支猜成 merged，不删仍存在目录；转 removed 时清旧 blockReason；终态 landing 不再被 recoverLandings 复活为 paused）。新增共享 `workspace-cleanup.ts` / `workspace-merge.ts`：宿主清理与 Chief `task(op=cleanup)` 共用、在 repo 锁内校验 revision，默认拒绝 dirty worktree/未合入分支；Chief `task(op=merge)` 对同项目任意 Chief 开放，同项目终态 Task 可收口，主分支未移动且干净时 ff-only，脏/前移/冲突/空分支返回 blocker 且主区零写入；跨 Chief 操作 invalidate 推给 Task owner。`deletion-gate.ts` 拒绝 Agent shell 的 `git worktree add/remove/prune/move/repair`；`os-sandbox.ts` 的 linked-worktree settler 只写自身 gitDir 与共享 objects/refs/logs，并注入 `gc.auto=0`。合并预览返回主区 dirtyPaths 与 in_place/legacy 占用 Task，Workspace 弹窗展示禁用原因与具体文件/占用者。
+
+**验证**：独立 Test **passed**（`.dev/work/worktree-branch-lifecycle-20261217/test.md`）：broad 命令 `npm --prefix kaiming test -- test/workspace-reconcile.test.ts test/worktree.test.ts test/task-tools.test.ts test/deletion-gate.test.ts test/runtime.test.ts test/os-sandbox.test.ts test/server-write.test.ts test/server-read.test.ts test/web-i18n-keys.test.ts` **9 文件 / 235 用例通过**；`check:prompts` **15/15**；webapp typecheck/build 通过；根 typecheck 仍为既有 12 条 Web UI/i18n 诊断（改动文件 0 条）；`git diff --check` clean。独立 Review 两轮 **passed**（首轮 blocking 终态 landing 复活已修；非阻塞跨 Chief invalidate、cleanup 锁、合并弹窗主区事实、陈旧 worktree 注册、测试记录均已修并复核）。独立 Node 探针覆盖 cleanup dirty/unmerged/lock、mergeRetainedBranch blockers、跨 Chief merge invalidate、preview occupants、settler 写根 allow-list。
+
+**边界**：Phase 2（自动迁移暂停 in_place、主区脏 stash/pop、主分支前移集成队列、MCP 新工具面、全量 Worktree-first）未实施；未跑全量套件和真实浏览器回归，WorkspacePage 仅 typecheck/build 验证。Test 报告记录若干非阻塞 committed 回归缺口（cleanup/mergeRetainedBranch 直接拒绝用例、跨 Chief merge invalidate、preview main.tasks、精确 settler 根 allow-list、completed terminal landing），行为已由独立探针覆盖。提示词和部分运行时改动需重启工作台生效；不新增数据库 schema、不放宽沙箱写权限。

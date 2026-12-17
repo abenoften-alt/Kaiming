@@ -382,6 +382,19 @@ export function historyCommandReason(command: string): string | undefined {
   return undefined;
 }
 
+/** Worktree lifecycle commands belong to the host, not a sandboxed agent shell. */
+const WORKTREE_GIT = String.raw`git\s+(?:(?:-c|-C)\s+\S+\s+)*worktree\s+(?:add|remove|prune|move|repair)(?=\s|$)`;
+
+export function worktreeCommandReason(command: string): string | undefined {
+  for (const segment of segmentsOf(withoutHeredocBodies(command))) {
+    if (segment.trim() === '') continue;
+    if (atCommandStart(segment, WORKTREE_GIT)) {
+      return 'git worktree lifecycle commands are host-owned; use task(op=cleanup) or task(op=merge) instead';
+    }
+  }
+  return undefined;
+}
+
 /** The choices shown by the gate. `TRUST` covers every later shell call in this session. */
 const APPROVE_ONCE = 'Approve once';
 const TRUST_SESSION = 'Trust all commands in this session';
@@ -418,6 +431,10 @@ export function createDeletionGate(options: DeletionGateOptions = {}): Extension
       const input = event.input as { command?: string };
       const command = input['command'];
       if (typeof command !== 'string' || command === '') return undefined;
+      const worktree = worktreeCommandReason(command);
+      if (worktree !== undefined) {
+        return { block: true, reason: worktree };
+      }
       const history =
         options.guardHistory === true || options.readOnlySandbox === true
           ? historyCommandReason(command)

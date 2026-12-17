@@ -134,6 +134,60 @@ describe('workspace reconcile', () => {
     expect(store.getTask(id)?.blockReason).toContain('task(op=end)');
   });
 
+  it('does not resurrect a cancelled landing; terminal reconcile removes it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-terminal-landing-'));
+    dirs.push(root);
+    const { project, base, tip, branch } = repo(root);
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'active',
+      workspacePath: join(root, 'gone-worktree'),
+      worktreeRoot: join(root, 'gone-worktree'),
+      branchName: 'kaiming/t-gone',
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    store.beginLanding(id, tip);
+    const landing = store.getTask(id);
+    if (landing === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: landing.revision, command: 'cancel' });
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+    const after = store.getTask(id);
+
+    expect(result.landingsMerged).toBe(0);
+    expect(result.landingsBranchKept).toBe(0);
+    expect(result.terminalWorkspacesRemoved).toBe(1);
+    expect(after?.status).toBe('cancelled');
+    expect(after?.workspaceState).toBe('removed');
+  });
+
+  it('removes a terminal Task with a stale worktree registration and deleted directory', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-stale-registration-'));
+    dirs.push(root);
+    const { project, base, branch } = repo(root);
+    const stale = join(root, 'stale-worktree');
+    git(project, 'worktree', 'add', '--detach', stale);
+    rmSync(stale, { recursive: true, force: true });
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'active',
+      workspacePath: stale,
+      worktreeRoot: stale,
+      branchName: 'kaiming/t-stale',
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    const before = store.getTask(id);
+    if (before === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: before.revision, command: 'cancel' });
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.terminalWorkspacesRemoved).toBe(1);
+    expect(store.getTask(id)?.workspaceState).toBe('removed');
+  });
+
 
 
   it('recovers a completed retained branch whose non-zero tip is already on the base', () => {
@@ -245,5 +299,83 @@ describe('workspace reconcile', () => {
     expect(result.orphanDirectories).toBe(1);
     expect(existsSync(join(worktrees, 'p-1', 'empty'))).toBe(false);
     expect(existsSync(join(worktrees, 'p-1', 'occupied', 'keep.txt'))).toBe(true);
+  });
+
+  it('repairs a cancelled Task whose worktree and branch are both gone', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-terminal-'));
+    dirs.push(root);
+    const { project, branch, base } = repo(root);
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'active',
+      workspacePath: join(root, 'missing-worktree'),
+      worktreeRoot: join(root, 'missing-worktree'),
+      branchName: 'kaiming/t-missing',
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    const before = store.getTask(id);
+    if (before === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: before.revision, command: 'cancel' });
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.terminalWorkspacesRemoved).toBe(1);
+    expect(store.getTask(id)?.workspaceState).toBe('removed');
+    expect(store.getTask(id)?.branchName).toBeNull();
+    expect(store.getTask(id)?.workspacePath).toContain('missing-worktree');
+  });
+
+  it('clears a missing branch from a terminal branch_kept Task without claiming it merged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-terminal-kept-'));
+    dirs.push(root);
+    const { project, branch, base } = repo(root);
+    const store = setup(root, project);
+    const id = task(store, {
+      workspaceState: 'branch_kept',
+      workspacePath: null,
+      worktreeRoot: null,
+      branchName: 'kaiming/t-deleted',
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    const before = store.getTask(id);
+    if (before === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: before.revision, command: 'cancel' });
+    store.markWorkspaceCleanupPending(id, 'stale pre-reconcile reason');
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.terminalWorkspacesRemoved).toBe(1);
+    expect(store.getTask(id)?.workspaceState).toBe('removed');
+    expect(store.getTask(id)?.branchName).toBeNull();
+    expect(store.getTask(id)?.blockReason).toBeNull();
+  });
+
+  it('keeps an existing terminal worktree when only its branch record is missing', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kaiming-reconcile-kept-worktree-'));
+    dirs.push(root);
+    const { project, branch, base } = repo(root);
+    const store = setup(root, project);
+    const path = join(root, 'retained-worktree');
+    mkdirSync(path);
+    const id = task(store, {
+      workspaceState: 'branch_kept',
+      workspacePath: path,
+      worktreeRoot: path,
+      branchName: 'kaiming/t-deleted-but-dir-exists',
+      baseCommit: base,
+      baseBranch: branch,
+    });
+    const before = store.getTask(id);
+    if (before === undefined) throw new Error('Task missing');
+    store.controlTask({ taskId: id, expectedRevision: before.revision, command: 'cancel' });
+
+    const result = reconcileWorkspaces(store, { worktreeRoot: join(root, 'worktrees') });
+
+    expect(result.terminalBranchesCleared).toBe(1);
+    expect(store.getTask(id)?.workspaceState).toBe('branch_kept');
+    expect(store.getTask(id)?.branchName).toBeNull();
+    expect(existsSync(path)).toBe(true);
   });
 });

@@ -44,6 +44,12 @@
 
 关闭浏览器或离开项目后，已启动工作继续。用户主动暂停或取消的含义见 [任务交付](delivery.md)。
 
+### 工作区隔离、合并与清理
+
+有 Git 的项目中，首个 write Task 默认使用主工作区；已有未结束 write Task 时，新 write Task 使用独立 Worktree 和分支。主工作区被暂停的 Task 占用时，新 Task 明确显示占用者，不自动迁移或丢弃其未提交文件。
+
+Task 完成后，若主分支未移动、主工作区干净且无冲突，主管可请求宿主执行受控合入并回收 Worktree/分支；否则保留 `branch_kept`。合入与清理由宿主完成，不新建一个 merge write Task，也不产生空合并分支；成员不能在沙箱里直接操作主工作区或其他 Worktree。终态缺失的 Worktree/分支由启动对账修正，但只修复可证明不存在的事实，不删除仍存在的目录或将缺失分支猜成已合并。
+
 ## P-05 模型配置与首次使用
 
 随产品交付安装、启动、取得访问凭证、进入浏览器工作台和停止工作台的使用说明。用户能够在首次使用时完成默认模型配置，并进行实际可用性检查。
@@ -70,7 +76,7 @@
 |---|---|---|
 | 主管 | 项目目录只读，`.git` 只读 | 仅可写会话临时目录与运维 socket（`auto`）；`ssh`、`curl`、`docker`、端口、日志、`git status` 可用；提交、历史改写、工作区丢弃直接拒绝并指向结算角色，不再弹确认（`off` 模式保留原确认） |
 | 设计 / 开发 / 测试 | 工作区可写，项目 `.git` 只读 | 可写项目文件、测试/构建产物与工具缓存；`git commit`、`.git/hooks` 被拒；测试角色对源码的写仍受交付摘要门禁约束，沙箱不替代该门禁 |
-| 结算 | 工作区可写，`.git` 可写 | 可执行 `git add`/`commit`；`<gitDir>/hooks` 只读，防止钩子注入 |
+| 结算 | 工作区可写，`.git` 可写 | 可执行 `git add`/`commit`；linked worktree 仅开放本工作树的 `gitDir` 与共享 `objects`/`refs`/`logs`，不开放其他 worktree 的管理目录；`<gitDir>/hooks` 只读，防止钩子注入 |
 | 审核 / 调查 / read Task / paused | 无 `bash` | 文件工具仍限制在项目内；`agentDir/work` 只读例外不变 |
 
 私有存储（数据目录、凭证目录）禁止读、写、列举，仅 `agentDir/work` 只读；每个会话使用独立 `TMPDIR`，子进程环境按 allowlist 清洗（保留 `PATH`、`HOME`、`USER`、`SHELL`、`LANG`、`LC_*`、`TERM`、`XDG_*`、`SSH_AUTH_SOCK`、`DOCKER_HOST`、`HTTP(S)_PROXY`、`NO_PROXY` 等基础与工具链变量，清掉访问口令、provider key 等秘密），不注入 `PI_SESSION_FILE`。内核拒绝是真实工具错误，说明原因，不弹提权窗；`Trust all` 只免后续确认，不解锁文件权限。

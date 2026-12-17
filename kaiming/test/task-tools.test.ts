@@ -605,7 +605,7 @@ describe('task change announcements', () => {
         roleId: 'chief',
         inputId: 'i-dec',
         serverWorkDir: w.serverWorkDir,
-        onTaskChange: (taskId) => announced.push(taskId),
+        onTaskChange: (_target, taskId) => announced.push(taskId),
         ...(currentTaskId != null ? { currentTaskId } : {}),
       };
     }, { chief: true });
@@ -894,5 +894,38 @@ describe('navigation budget warnings', () => {
     expect(refused.details['code']).toBe('COMPLETION_INCOMPLETE');
     expect(String((refused.details['warnings'] as string[]).join(' '))).toContain('.dev/PROJECT.md');
     expect(String((refused.details['gaps'] as string[]).join(' '))).not.toContain('PROJECT.md');
+  });
+
+  it('lets the chief clean a terminal workspace through the host op', async () => {
+    const w = world();
+    const created = await tool(w.tools).execute(
+      'call-1',
+      createArgs({ type: 'read', requiresTest: false, planMarkdown: '# survey\n' }),
+    );
+    const taskId = String(created.details['taskId']);
+    const task = w.store.getTask(taskId);
+    if (task === undefined) throw new Error('Task missing');
+    w.store.controlTask({ taskId, expectedRevision: task.revision, command: 'cancel' });
+    w.store.createSession({ id: 'c-2', projectId: w.projectId, roleId: 'chief', cwd: w.cwd });
+    const announced: Array<[string, string]> = [];
+    const otherChiefTool = createTaskTool(
+      (): TaskToolContext => ({
+        store: w.store,
+        sessionId: 'c-2',
+        projectId: w.projectId,
+        cwd: w.cwd,
+        roleId: 'chief',
+        inputId: 'i-2',
+        onTaskChange: (target, taskId) => announced.push([target, taskId]),
+        serverWorkDir: w.serverWorkDir,
+      }),
+      { chief: true },
+    );
+
+    const cleaned = await otherChiefTool.execute('call-2', { op: 'cleanup', taskId });
+
+    expect(cleaned.isError).toBe(false);
+    expect(announced).toEqual([['c-1', taskId]]);
+    expect(w.store.getTask(taskId)?.workspaceState).toBe('removed');
   });
 });

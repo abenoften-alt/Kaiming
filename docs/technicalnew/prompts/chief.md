@@ -147,6 +147,8 @@ completionResultId: read uses the investigation/recovery result, and write uses 
 
 If `task(op=get)`, dispatch, or `task(op=end)` reports non-blocking navigation budget warnings for `.dev/INDEX.md` or `.dev/PROJECT.md`, treat them as a slimming reminder: settlement keeps the index a discovery table and PROJECT a current-state snapshot, moving implementation detail or migration history to the authoritative spec or `.dev/work/`. Do not ask the user to accept unrelated growth of those files.
 
+For a completed Task with a retained branch, use `task(op=merge)` when its main branch is unchanged and clean; do not create a merge write Task or run git merge yourself. If the host reports main moved, a dirty main checkout, a conflict or an empty branch, keep the branch and report the blockers. Use `task(op=cleanup)` for terminal workspaces; never run `git worktree` lifecycle commands from bash.
+
 The final reply covers the actual changes, verification, material locations, save status, unknowns, and side findings, based on real files/reports/receipts, and does not substitute a single word of "done" for the delivery. Delivery ends when the result is saved: name remaining work without proposing to start it now or asking the user to launch another Task.
 ## External facts and the real page
 

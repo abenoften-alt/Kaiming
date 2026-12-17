@@ -98,6 +98,16 @@ interface MergePreviewView {
   readonly backlogIssues: readonly { readonly line: number; readonly excerpt: string; readonly reason: string; readonly id?: string }[];
 }
 
+interface MergeMainFacts {
+  readonly dirtyPaths: readonly string[];
+  readonly tasks: readonly {
+    readonly taskId: string;
+    readonly goal: string;
+    readonly status: string;
+    readonly phase: string;
+  }[];
+}
+
 interface MergePreviewResponse {
   readonly task: {
     readonly taskId: string;
@@ -110,6 +120,7 @@ interface MergePreviewResponse {
     readonly worktreeRoot: string | null;
   };
   readonly preview: MergePreviewView;
+  readonly main?: MergeMainFacts;
 }
 
 type CleanupTarget = WorktreeRow | ResidualRow;
@@ -700,6 +711,20 @@ function MergeDialog({
   const worktreeUsable = facts === undefined || facts.worktreeDirty !== true;
   const canHostMerge = facts !== undefined && worktreeUsable && !facts.emptyBranch && onBaseBranch && facts.canCleanMerge && facts.mainTrackedClean;
   const canStartAi = facts !== undefined && worktreeUsable && !facts.emptyBranch && onBaseBranch && facts.mainTrackedClean && (!facts.canCleanMerge || facts.conflictFiles.length > 0 || facts.backlogIssues.length > 0);
+  const mergeDisabledReason = facts === undefined
+    ? undefined
+    : facts.worktreeDirty === true
+      ? t('workspace.merge.worktreeDirty')
+      : facts.emptyBranch
+        ? t('workspace.merge.emptyBranch')
+        : !onBaseBranch
+          ? t('workspace.merge.wrongBranch', {
+              expected: facts.baseBranch,
+              actual: facts.mainBranch ?? 'detached',
+            })
+          : !facts.mainTrackedClean
+            ? t('workspace.merge.mainDirty')
+            : t('workspace.merge.needsAi');
 
   const mergeNow = async (): Promise<void> => {
     if (busy) return;
@@ -773,6 +798,12 @@ function MergeDialog({
                 {t('workspace.merge.branchAhead', { count: facts.branchAheadCount })}
               </span>
             </div>
+            {facts.worktreeDirty === true && (
+              <div className="ws-dialog-line">
+                <StateGlyph kind="block" />
+                <span>{t('workspace.merge.worktreeDirty')}</span>
+              </div>
+            )}
             <div className="ws-dialog-line">
               <StateGlyph kind={onBaseBranch ? 'done' : 'block'} />
               <span>
@@ -781,6 +812,30 @@ function MergeDialog({
                   : t('workspace.merge.wrongBranch', { expected: facts.baseBranch, actual: facts.mainBranch ?? 'detached' })}
               </span>
             </div>
+            {preview?.main !== undefined && (preview.main.dirtyPaths.length > 0 || preview.main.tasks.length > 0) && (
+              <>
+                {preview.main.tasks.length > 0 && (
+                  <div className="ws-dialog-block">
+                    <span className="t12 f2">
+                      {t('workspace.merge.mainOccupied', { count: preview.main.tasks.length })}
+                    </span>
+                    {preview.main.tasks.map((task) => (
+                      <div key={task.taskId} className="t12">
+                        {task.goal} · {taskStatusLabel(task.status, t)} · {task.taskId}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {preview.main.dirtyPaths.length > 0 && (
+                  <div className="ws-dialog-block">
+                    <span className="t12 f2">
+                      {t('workspace.merge.mainDirtyPaths', { count: preview.main.dirtyPaths.length })}
+                    </span>
+                    <div className="ws-dirty-list">{preview.main.dirtyPaths.join('\n')}</div>
+                  </div>
+                )}
+              </>
+            )}
             {facts.emptyBranch && (
               <div className="ws-dialog-line">
                 <StateGlyph kind="block" />
@@ -842,6 +897,16 @@ function MergeDialog({
         {canStartAi && !canHostMerge && (
           <button type="button" className="btn" disabled={busy} onClick={() => void startAi()}>
             {busy ? t('workspace.merge.busy') : t('workspace.merge.aiAction')}
+          </button>
+        )}
+        {!canHostMerge && !canStartAi && facts !== undefined && (
+          <button
+            type="button"
+            className="btn"
+            disabled
+            title={mergeDisabledReason}
+          >
+            {t('workspace.merge.action')}
           </button>
         )}
       </div>

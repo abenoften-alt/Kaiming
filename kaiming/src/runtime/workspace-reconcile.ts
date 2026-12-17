@@ -28,6 +28,8 @@ export interface ReconcileResult {
   readonly landingsMerged: number;
   readonly landingsBranchKept: number;
   readonly branchMergesRecovered: number;
+  readonly terminalWorkspacesRemoved: number;
+  readonly terminalBranchesCleared: number;
   readonly activeMissing: number;
   readonly orphanDirectories: number;
   readonly deadTempRoots: number;
@@ -41,6 +43,8 @@ function recoverLandings(store: Store, log?: (line: string) => void): { merged: 
   let merged = 0;
   let kept = 0;
   for (const task of store.listLandingTasks()) {
+    // Terminal rows are repaired by reconcileTerminalWorkspaces, never resurrected as paused.
+    if (task.status === 'completed' || task.status === 'cancelled') continue;
     const project = projectOf(store, task);
     if (project === undefined) continue;
     const landed = task.landedCommit;
@@ -97,6 +101,80 @@ function recoverMergedBranches(store: Store, log?: (line: string) => void): numb
     }
   }
   return merged;
+}
+
+function worktreePresent(task: TaskRow): boolean {
+  const path = task.workspacePath;
+  const root = task.worktreeRoot;
+  return (path !== null && existsSync(path)) || (root !== null && existsSync(root));
+}
+
+/**
+ * Repair terminal rows that can no longer point at a deliverable workspace. This is deliberately
+ * conservative: a missing branch is evidence of absence, never evidence that the branch was merged;
+ * existing directories and branches are left for explicit host cleanup.
+ */
+function reconcileTerminalWorkspaces(
+  store: Store,
+  log?: (line: string) => void,
+): { removed: number; branchesCleared: number } {
+  let removed = 0;
+  let branchesCleared = 0;
+  for (const project of store.listProjectSummaries()) {
+    for (const task of store.listTasks(project.id)) {
+      if (task.status !== 'completed' && task.status !== 'cancelled') continue;
+      const present = worktreePresent(task);
+      const branch = task.branchName;
+      const branchPresent = branch !== null && branchTip(project.realPath, branch) !== undefined;
+      if (task.workspaceState === 'active' || task.workspaceState === 'landing') {
+        if (present || branchPresent) continue;
+        try {
+          store.markWorkspaceRemoved(task.id, task.revision, {
+            branchRemoved: branch !== null,
+          });
+          removed += 1;
+          log?.(`recovered terminal Task ${task.id} as removed: worktree and branch are gone`);
+        } catch (error) {
+          log?.(`could not reconcile terminal Task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        continue;
+      }
+      if (task.workspaceState !== 'branch_kept') continue;
+      if (branch === null) {
+        if (present) continue;
+        try {
+          store.markWorkspaceRemoved(task.id, task.revision);
+          removed += 1;
+          log?.(`recovered terminal Task ${task.id} as removed: branch record and worktree are gone`);
+        } catch (error) {
+          log?.(`could not reconcile branch_kept Task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        continue;
+      }
+      if (branchPresent) {
+        if (!present) {
+          log?.(`terminal branch_kept Task ${task.id} keeps branch ${branch} but its worktree is missing`);
+        }
+        continue;
+      }
+      try {
+        if (present) {
+          store.markWorkspaceBranchRemoved(task.id, task.revision, {
+            preserveReason: task.blockReason !== null,
+          });
+          branchesCleared += 1;
+          log?.(`cleared missing branch reference for terminal Task ${task.id}; worktree remains for explicit cleanup`);
+        } else {
+          store.markWorkspaceRemoved(task.id, task.revision, { branchRemoved: true });
+          removed += 1;
+          log?.(`recovered terminal Task ${task.id} as removed: retained branch and worktree are gone`);
+        }
+      } catch (error) {
+        log?.(`could not reconcile branch_kept Task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return { removed, branchesCleared };
 }
 
 function pauseMissingWorktrees(store: Store, log?: (line: string) => void): number {
@@ -216,6 +294,7 @@ export function reconcileWorkspaces(
 ): ReconcileResult {
   const landings = recoverLandings(store, options.log);
   const branchMergesRecovered = recoverMergedBranches(store, options.log);
+  const terminal = reconcileTerminalWorkspaces(store, options.log);
   const activeMissing = pauseMissingWorktrees(store, options.log);
   const orphanDirectories = cleanOrphans(store, options.worktreeRoot ?? defaultWorktreeRoot(), options.log);
   const deadTempRoots = cleanDeadTempRoots(options.log);
@@ -223,6 +302,8 @@ export function reconcileWorkspaces(
     landingsMerged: landings.merged,
     landingsBranchKept: landings.kept,
     branchMergesRecovered,
+    terminalWorkspacesRemoved: terminal.removed,
+    terminalBranchesCleared: terminal.branchesCleared,
     activeMissing,
     orphanDirectories,
     deadTempRoots,

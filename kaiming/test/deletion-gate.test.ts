@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { createDeletionGate, deletionCommandFinding, deletionCommandReason, historyCommandReason } from '../src/runtime/deletion-gate.ts';
+import { createDeletionGate, deletionCommandFinding, deletionCommandReason, historyCommandReason, worktreeCommandReason } from '../src/runtime/deletion-gate.ts';
 
 describe('deletion command detection', () => {
   it('asks before the direct deletion commands, in every common shape', () => {
@@ -309,5 +309,40 @@ describe('workspace sandbox deletion gate', () => {
     const refusal = await active(command);
     expect(refusal).toMatchObject({ block: true });
     expect(JSON.stringify(refusal)).toContain('git clean -f deletes untracked files');
+  });
+});
+
+describe('host-owned worktree lifecycle gate', () => {
+  it('routes worktree mutations to the host and leaves read-only worktree commands alone', () => {
+    for (const command of [
+      'git worktree add ../wt feature',
+      'git worktree remove ../wt',
+      'git -C repo worktree prune',
+      'git worktree move ../a ../b',
+    ]) {
+      expect(worktreeCommandReason(command), command).toContain('host-owned');
+    }
+    for (const command of ['git worktree list', 'git status', 'git branch -a']) {
+      expect(worktreeCommandReason(command), command).toBeUndefined();
+    }
+  });
+
+  it('blocks worktree mutation even when unrelated shell trust is active', async () => {
+    let handler:
+      | ((event: { toolName: string; input: unknown }, ctx: { hasUI: boolean }) => Promise<unknown>)
+      | undefined;
+    const pi = {
+      on: (name: string, callback: typeof handler) => {
+        if (name === 'tool_call') handler = callback;
+      },
+    } as unknown as ExtensionAPI;
+    createDeletionGate({ isTrusted: () => true, sandboxActive: true })(pi);
+    expect(handler).toBeDefined();
+    const refusal = await handler!(
+      { toolName: 'bash', input: { command: 'git -C repo worktree remove ../wt' } },
+      { hasUI: false },
+    );
+    expect(refusal).toMatchObject({ block: true });
+    expect(JSON.stringify(refusal)).toContain('task(op=cleanup)');
   });
 });
