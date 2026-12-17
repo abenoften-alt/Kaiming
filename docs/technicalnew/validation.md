@@ -735,3 +735,13 @@
 **验证**：`test/bridge-{state,runner,rpc,telegram,e2e}.test.ts` **5 文件 / 26 用例通过**；`npm --prefix kaiming run typecheck` 的 bridge/test-bridge 诊断 **0**，既有 12 条无关诊断未动。独立 Test **passed**：真实 workbench + 假 Telegram/本地 HTTP，13 项负向控制通过（非白名单、VERSION_CONFLICT/INTERACTION_STALE/REQUEST_CONFLICT、重复 update、corrupt state、单项目 poll 失败隔离、稳定 requestId、slash input reply、私聊过滤、429 卡片回退）；真实 `node src/bridge/main.ts` strip-only smoke 通过（ready、offset+1、SIGTERM 释放锁）。独立 Review 两轮 **passed**，最后仅余非阻塞的收尾编辑 429 记录重试范围。
 
 **边界**：真实 Telegram Bot 人工门禁、真实代理与长跑 soak 未执行；一期 `answeredBy` 仍为 `local`，浏览器与 Telegram 审计不可区分；卡片仅私聊，`TG_CHAT_ID` 必须是白名单正数。未跑全量套件（focused）。
+
+### 2026-12-17 · 导航文件体积警告（INDEX / PROJECT）
+
+**问题**：`.dev/INDEX.md` 与 `.dev/PROJECT.md` 被每个新会话默认读取，但写入侧缺少体积反馈，容易把实现细节、文案和逐迁移历史累积成第二份规格/流水账；现有 K-02/K-06 只有文字约束，没有可观测提醒。
+
+**实现**：新增 `kaiming/src/runtime/knowledge-budget.ts`，按 Task 当前 cwd/worktree 的 `.dev/INDEX.md`（8 KiB 软 / 16 KiB 硬）与 `.dev/PROJECT.md`（12 KiB 软 / 24 KiB 硬）做 `statSync` 字节检查；缺失、不可读或非文件路径不告警。`task(op=get)` 与 `task(op=end)` 的缺项、成功和 catch 路径可返回 `warnings`；`task(op=dispatch)` 仅对 designer/settler 信封追加同一提醒。警告不进入 `gaps`、不拒绝 `end`、不改变 Review/Test 绑定，也不自动改写文件。同步更新 base/chief/designer/settler 提示词与项目知识/工具契约。
+
+**验证**：聚焦档。`test/knowledge-budget.test.ts`、`test/task-tools.test.ts`、`test/delegation.test.ts` **3 文件 / 62 用例通过**；覆盖双文件软/硬阈值、精确软阈值、缺失/目录负向控制、`end` 成功仍返回警告且无 `gaps`、超硬阈值仍可完成、信封角色隔离。`check:prompts` **15/15**；改动的 TS 文件 typecheck **0 条**，仓库仍有 12 条既有 Web UI/i18n 诊断；`git diff --check` 通过。独立 Review 复审 **PASS**（首轮非阻塞 P2/P3 已修），无全量套件/浏览器 E2E（focused）。
+
+**边界**：警告不做“只减不增”硬棘轮、不保存 Task 起始字节数、不新增 cron 或 schema；精确硬边界等值未单测（按“超过”语义为软警告）。提示词按进程缓存，生效需重启工作台；未自动改写已有超限项目。

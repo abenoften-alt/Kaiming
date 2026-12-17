@@ -901,3 +901,61 @@ describe('dispatch against the control rules', () => {
     expect(f.store.getTaskSession(memberRow?.sessionId ?? '')?.currentInputId).toBe(memberRow?.currentInputId);
   });
 });
+
+describe('navigation budget envelope', () => {
+  it('adds the advisory warning only for designer and settler dispatches', () => {
+    const task: TaskRow = {
+      id: 't-1',
+      projectId: 'p-1',
+      chiefSessionId: 'c-1',
+      ownerEpoch: 1,
+      requirementId: null,
+      backlogIds: [],
+      type: 'write',
+      workKind: 'implement',
+      flowVersion: 1,
+      reworkCount: 0,
+      requiresTest: true,
+      verificationProfile: null,
+      goal: 'implement the reset flow',
+      scope: 'account',
+      acceptanceRefs: [],
+      basisRefs: [],
+      planRef: null,
+      authorizationRefs: ['i-dec'],
+      phase: 'develop',
+      currentSessionIds: [],
+      status: 'active',
+      revision: 1,
+      summary: '',
+      nextStep: null,
+      blockReason: null,
+      completionResultId: null,
+      dirtyBaseline: null,
+      workspaceState: 'in_place',
+      worktreeRoot: null,
+      workspacePath: null,
+      workspaceRelPath: null,
+      branchName: null,
+      landedCommit: null,
+      baseCommit: null,
+      baseBranch: null,
+      sourceInputId: 'i-dec',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    const warning = '.dev/INDEX.md is 9000 bytes, above its 8192-byte soft warning budget (non-blocking warning)';
+    const envelope = (roleId: string, expectedKind: string, warnings?: readonly string[]): string =>
+      buildDispatchEnvelope(
+        task,
+        { roleId, expectedKind, writeScope: [], refs: [], isContinuation: false },
+        { upstream: [], ...(warnings !== undefined ? { knowledgeBudgetWarnings: warnings } : {}) },
+      );
+
+    expect(envelope('settler', 'settlement', [warning])).toContain(`Navigation budget warning (non-blocking): ${warning}`);
+    expect(envelope('designer', 'design', [warning])).toContain('Navigation budget warning (non-blocking):');
+    expect(envelope('developer', 'implementation', [warning])).not.toContain('Navigation budget warning');
+    expect(envelope('settler', 'settlement', [])).not.toContain('Navigation budget warning');
+    expect(envelope('settler', 'settlement')).not.toContain('Navigation budget warning');
+  });
+});

@@ -14,6 +14,7 @@ import { ROLE_PHASE, dispatchRefusalFacts, guidanceFor } from './guidance.ts';
 import type { TaskToolContext } from './task-tools.ts';
 import { readArtifact } from '../runtime/artifact-reader.ts';
 import { acceptanceText, declaredVerificationProfile, scopeCheckFor, scopeCheckText, type VerificationProfile } from '../runtime/plan-contract.ts';
+import { knowledgeBudgetWarnings } from '../runtime/knowledge-budget.ts';
 
 const ACCEPTANCE_LIMIT = 1_500;
 
@@ -28,6 +29,8 @@ export interface DispatchEnvelopeFacts {
   readonly verificationProfileFromTask?: boolean;
   /** Latest implementation/review/test reports of this Task, newest last. */
   readonly upstream: readonly ResultRow[];
+  /** Non-blocking warnings when navigation files exceed their advisory budgets. */
+  readonly knowledgeBudgetWarnings?: readonly string[];
 }
 
 const PROFILE_LIMITS: Record<VerificationProfile, string> = {
@@ -101,6 +104,13 @@ export function buildDispatchEnvelope(
       lines.push(`- ${result.kind} ${result.resultId} verdict=${result.verdict ?? 'none'} body=${result.bodyRef.path}`);
     }
   }
+  if (
+    (member.roleId === 'designer' || member.roleId === 'settler') &&
+    facts.knowledgeBudgetWarnings !== undefined &&
+    facts.knowledgeBudgetWarnings.length > 0
+  ) {
+    lines.push(`Navigation budget warning (non-blocking): ${facts.knowledgeBudgetWarnings.join('; ')}`);
+  }
   const verdict =
     member.expectedKind === 'review' || member.expectedKind === 'test'
       ? ', verdict: "passed" | "failed" | "blocked" required'
@@ -149,6 +159,7 @@ function envelopeFacts(context: DispatchContext, task: TaskRow): DispatchEnvelop
         })()
       : {}),
     upstream,
+    knowledgeBudgetWarnings: knowledgeBudgetWarnings(taskCwd),
   };
 }
 

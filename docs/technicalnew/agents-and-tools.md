@@ -60,6 +60,8 @@ task、agent_report、backlog、project 按工具级注册 Pi executionMode=sequ
 | recover | taskId、sessionId、evidenceRefs、resolution=completed/failed/stopped → 核对归属与证据后关闭该 Session 的中断输入；证据不足保持 interrupted |
 | list | 无必填参数 → 本项目未结束 Task 摘要（目标、类型/workKind、阶段/状态、范围、backlogIds、验证档、工作区/分支、主管会话；不含报告正文或版本） |
 
+**导航体积警告**：`task(op=get)` 与 `task(op=end)` 的缺项/成功结果可在 `warnings` 中返回非阻塞提醒：`.dev/INDEX.md` 超过 8 KB 软建议或 16 KB 硬建议，或 `.dev/PROJECT.md` 超过 12 KB 软建议或 24 KB 硬建议（按 Task 当前 cwd/worktree 的实际字节数；缺失或读取失败不告警）。`task(op=dispatch)` 的宿主信封在派发给 designer/settler 时附带同一提醒。警告不进入 `gaps`、不拒绝 `end`、不改变 Review/Test 绑定，也不自动改写文件。
+
 **create**：type 仍只有 read/write；workKind 选择完成链，不是新的用户任务类型。write 必须显式给 workKind；read 省略时取 investigate，禁止 write kind。type 与 kind 必须一致：design/implement/document 只能 write，investigate 只能 read。requiresTest：implement 必须显式 boolean；design/document/investigate 必须 false 或省略。verificationProfile：implement 必须显式给出，且与 requiresTest 配对（visual ⇒ false，focused/broad ⇒ true）；Plan 独立行（允许 `**bold**`）声明了不同值时 create/update 拒绝。旧 Task 无该字段时派发回退读 Plan。程序不从 goal 推断 kind、档位或测试责任。
 
 工作链：`design` 初始 design，允许 clarify/analyze/design/review/settle，requiresTest=false；`implement` 初始 plan，允许 plan/design/develop/review/test/settle，`design` 只用于 J-10 补充设计，test 只在 requiresTest=true 时合法；`document` 初始 plan，允许 plan/design/review/settle，requiresTest=false；`investigate` 初始 plan，允许 clarify/analyze/design/plan/settle，无 Review/Test。新 Task 写 `flowVersion=1`；迁移旧 Task 为 0，不校验阶段图。

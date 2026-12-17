@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -805,5 +805,94 @@ describe('verification profile contract', () => {
     });
     expect(plainPlan.isError).toBe(false);
     expect(w.store.getTask(legacy.id)?.verificationProfile).toBeNull();
+  });
+});
+
+describe('navigation budget warnings', () => {
+  it('warns on get and a successful read end without adding a gap or blocking', async () => {
+    const w = world();
+    const created = await tool(w.tools).execute(
+      'call-1',
+      createArgs({ type: 'read', requiresTest: false, planMarkdown: '# survey\n' }),
+    );
+    expect(created.isError).toBe(false);
+    const taskId = String(created.details['taskId']);
+
+    mkdirSync(join(w.cwd, '.dev'), { recursive: true });
+
+    const within = await tool(w.tools).execute('call-2', { op: 'get', taskId });
+    expect(within.isError).toBe(false);
+    expect(within.details['warnings']).toBeUndefined();
+
+    writeFileSync(join(w.cwd, '.dev', 'INDEX.md'), 'x'.repeat(8 * 1024 + 1), 'utf8');
+    const got = await tool(w.tools).execute('call-3', { op: 'get', taskId });
+    expect(got.isError).toBe(false);
+    expect(String((got.details['warnings'] as string[]).join(' '))).toContain('.dev/INDEX.md');
+    expect(String((got.details['gaps'] as string[]).join(' '))).not.toContain('INDEX.md');
+
+    w.store.createTaskSessions({
+      taskId,
+      members: [
+        {
+          sessionId: 'm-inv',
+          taskId,
+          roleId: 'investigator',
+          phase: 'plan',
+          label: 'investigate',
+          instructions: 'look',
+          refs: [],
+          dependencies: [],
+          expectedKind: 'investigation',
+          inputId: 'i-inv',
+          inputPayload: { content: [{ type: 'text', text: 'look' }] },
+        },
+      ],
+    });
+    const claimed = w.store.claimNextInput('m-inv');
+    if (claimed.kind !== 'claimed') throw new Error('the investigation input could not be claimed');
+    w.store.finishInput({
+      inputId: claimed.input.inputId,
+      expectedRevision: claimed.input.revision,
+      status: 'completed',
+    });
+    const reportPath = join(w.root, 'investigation.md');
+    writeFileSync(reportPath, '# finding\n', 'utf8');
+    w.store.recordResult({
+      resultId: 'r-inv',
+      taskId,
+      sessionId: 'm-inv',
+      inputId: 'i-inv',
+      roleId: 'investigator',
+      kind: 'investigation',
+      summary: 'finished',
+      bodyRef: { storage: 'server', path: reportPath, sha256: 'x' },
+      basisRefs: [],
+      checks: [],
+    });
+
+    writeFileSync(join(w.cwd, '.dev', 'INDEX.md'), 'x'.repeat(16 * 1024 + 1), 'utf8');
+    writeFileSync(join(w.cwd, '.dev', 'PROJECT.md'), 'x'.repeat(24 * 1024 + 1), 'utf8');
+
+    const ended = await tool(w.tools).execute('call-4', { op: 'end', taskId, completionResultId: 'r-inv' });
+    expect(ended.isError).toBe(false);
+    expect(String((ended.details['warnings'] as string[]).join(' '))).toContain('hard warning budget');
+    expect(String((ended.details['warnings'] as string[]).join(' '))).toContain('.dev/PROJECT.md');
+    expect(String((ended.details['warnings'] as string[]).join(' '))).toContain('.dev/INDEX.md');
+    expect(ended.details['gaps']).toBeUndefined();
+  });
+
+  it('carries warnings on a refused end without turning them into completion gaps', async () => {
+    const w = world();
+    const created = await tool(w.tools).execute('call-1', createArgs());
+    const taskId = String(created.details['taskId']);
+
+    mkdirSync(join(w.cwd, '.dev'), { recursive: true });
+    writeFileSync(join(w.cwd, '.dev', 'PROJECT.md'), 'x'.repeat(12 * 1024 + 1), 'utf8');
+
+    const refused = await tool(w.tools).execute('call-2', { op: 'end', taskId, completionResultId: 'r-missing' });
+    expect(refused.isError).toBe(true);
+    expect(refused.details['code']).toBe('COMPLETION_INCOMPLETE');
+    expect(String((refused.details['warnings'] as string[]).join(' '))).toContain('.dev/PROJECT.md');
+    expect(String((refused.details['gaps'] as string[]).join(' '))).not.toContain('PROJECT.md');
   });
 });

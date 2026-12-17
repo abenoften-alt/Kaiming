@@ -38,6 +38,7 @@ import { dispatchOp, type DelegationHost } from './delegation-tools.ts';
 import { asRecord, enrich, fail, messageOf, ok, readString, readStringArray, type ToolOutcome } from './tool-kit.ts';
 import { dispatchRefusalFacts, guidanceFor } from './guidance.ts';
 import { designCompletionGaps } from '../runtime/design-completion.ts';
+import { knowledgeBudgetWarnings } from '../runtime/knowledge-budget.ts';
 import { titleOfPayload } from '../runtime/input-text.ts';
 import {
   branchTip,
@@ -858,6 +859,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
   if (completionResultId === undefined) {
     return fail('INVALID_ARGUMENT', 'end needs completionResultId (the settlement, investigation or recovery report)');
   }
+  let knowledgeWarnings: readonly string[] = [];
   try {
     const project = context.store.getProject(task.projectId);
     if (project === undefined) {
@@ -868,6 +870,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
     const uncommitted = deliveryCommitGaps(context.store, task);
     const records = recordCommitGaps(context.store, task);
     const taskCwd = context.store.resolveTaskCwd(task);
+    knowledgeWarnings = knowledgeBudgetWarnings(taskCwd);
     const designGaps = designCompletionGaps(context.store, taskCwd, task);
     const completionGaps = context.store.taskCompletionGaps(task.id, completionResultId);
     const gaps = [...completionGaps, ...designGaps, ...uncommitted, ...records];
@@ -875,6 +878,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       return fail('COMPLETION_INCOMPLETE', `the Task is not complete yet; missing: ${gaps.join('; ')}`, {
         gaps,
         nextActions: guidanceFor(context.store, task).nextActions,
+        ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
       });
     }
     let workspaceState: 'merged' | 'branch_kept' | undefined;
@@ -890,6 +894,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
         return fail('COMPLETION_INCOMPLETE', `the Task is not complete yet; missing: ${result.gaps.join('; ')}`, {
           gaps: result.gaps,
           nextActions: guidanceFor(context.store, task).nextActions,
+          ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
         });
       }
       const finalState = workspaceState ?? result.task.workspaceState;
@@ -939,6 +944,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
             }
           : {}),
         ...(cleanupError !== undefined ? { cleanupError } : {}),
+        ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
         nextActions: [],
       });
     };
@@ -946,6 +952,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
       if (task.worktreeRoot === null || task.branchName === null || task.baseBranch === null || task.baseCommit === null) {
         return fail('COMPLETION_INCOMPLETE', 'the active Task has no worktree landing information', {
           taskId: task.id,
+          ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
         });
       }
       const tip = branchTip(projectRoot, task.branchName);
@@ -1010,6 +1017,7 @@ function endOp(context: TaskToolContext, task: TaskRow, params: Record<string, u
     return fail(code, messageOf(error), {
       taskId: task.id,
       ...(error instanceof StoreError ? error.details : {}),
+      ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
     });
   }
 }
@@ -1145,13 +1153,16 @@ function getOp(
       }
     }
   }
-  const scopeCheck = scopeCheckFor(context.store.resolveTaskCwd(task), plan.text, task.dirtyBaseline);
+  const taskCwd = context.store.resolveTaskCwd(task);
+  const scopeCheck = scopeCheckFor(taskCwd, plan.text, task.dirtyBaseline);
+  const knowledgeWarnings = knowledgeBudgetWarnings(taskCwd);
   return ok(`Task ${task.id}: ${task.phase} (${task.status})`, {
     task: taskSummaryJson(task),
     planText: plan.text,
     planCurrent: plan.current,
     scopeCheck,
     scopeCheckText: scopeCheckText(scopeCheck),
+    ...(knowledgeWarnings.length > 0 ? { warnings: knowledgeWarnings } : {}),
     ...(backlogHints.length > 0 ? { backlogHints } : {}),
     members,
     results,

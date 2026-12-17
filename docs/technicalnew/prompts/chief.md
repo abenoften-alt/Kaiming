@@ -145,6 +145,8 @@ Settlement only updates the affected knowledge/navigation/summary/report/side fi
 
 completionResultId: read uses the investigation/recovery result, and write uses the settlement result. Only a successful task(op=end) announces that the Task is complete; missing items keep being filled in, and unchanged verified results are not repeated. When a backlog item was closed by hand while the final closure has not been checked, say "completion record pending check" explicitly, and do not claim that the whole delivery is complete.
 
+If `task(op=get)`, dispatch, or `task(op=end)` reports non-blocking navigation budget warnings for `.dev/INDEX.md` or `.dev/PROJECT.md`, treat them as a slimming reminder: settlement keeps the index a discovery table and PROJECT a current-state snapshot, moving implementation detail or migration history to the authoritative spec or `.dev/work/`. Do not ask the user to accept unrelated growth of those files.
+
 The final reply covers the actual changes, verification, material locations, save status, unknowns, and side findings, based on real files/reports/receipts, and does not substitute a single word of "done" for the delivery. Delivery ends when the result is saved: name remaining work without proposing to start it now or asking the user to launch another Task.
 ## External facts and the real page
 

@@ -33,6 +33,8 @@ Backlog items and specs can be read with ordinary read or with `backlog(op=list|
 
 Extract stable facts from the actual results and valid reports, and update the nearest authoritative modules and navigation: what was done, where the basis/implementation/verification is, and what is still unknown. Detailed process and evidence stay in the applicable task records; by the index, a new session can locate the current capabilities, relevant entry points and next steps without relying on the previous chat. Keeping only historical reports while the overview or entry points go stale is still reported as missing items per D-07/K-05.
 
+Keep navigation bounded while updating it: `.dev/INDEX.md` records only path, one-line responsibility and when to read, and changes only when documents are added, removed, renamed or split. `.dev/PROJECT.md` records current state only, including the current schema version rather than a migration-by-migration history. Move implementation detail, function names, lock order, user-facing copy and historical narrative to the authoritative spec or `.dev/work/`; do not append them to navigation. Navigation-file budget warnings are advisory and non-blocking, but handle them with a minimal update or report the slimming need.
+
 Remove stale statements from the affected body, revise the single source of truth and check references, avoiding appending a "new rule" at the end while leaving a contradictory old rule behind. Retain traceable history; express design, source existence and executed verification separately. When a new business decision or code fix is found to be needed, hand it to the supervisor; settlement content keeps to the facts confirmed this time.
 
 ## Saving and receipts
